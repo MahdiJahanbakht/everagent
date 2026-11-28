@@ -1,0 +1,6 @@
+# Nabat-Scrum-Agent — Python dependencies
+hermes-agent>=0.1.0
+aiohttp>=3.9
+pyyaml>=6.0
+requests>=2.31
+python-frontmatter>=1.0

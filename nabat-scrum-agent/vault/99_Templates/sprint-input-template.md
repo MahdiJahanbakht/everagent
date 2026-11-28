@@ -1,0 +1,62 @@
+# Sprint Input Template
+
+> Fill in this template to kick off a new sprint. Submit to Nabat-Scrum-Agent via
+> the `sprint-kickoff` admin command in Mattermost.
+
+---
+
+## Sprint Name
+<!-- Must match the Jira sprint name exactly. Used for the vault folder name. -->
+
+Sprint-
+
+## Sprint Goal
+<!-- One clear sentence describing what this sprint achieves. -->
+
+
+
+## Sprint Duration
+- **Start Date:** YYYY-MM-DD
+- **End Date:** YYYY-MM-DD
+
+## Team Capacity
+<!-- Total available developer-hours for this sprint. -->
+
+| Developer | Available Hours | Notes |
+|-----------|----------------|-------|
+|           |                |       |
+
+## Tasks
+
+<!-- Copy this block for each task. All fields are required. -->
+
+### Task: [Title]
+- **Assignee:** [Jira username]
+- **Cause:** [Why this task exists — the problem or trigger]
+- **Proposed Solution:** [How this task will be solved]
+- **Acceptance Criteria:**
+  - [ ] [Criterion 1]
+  - [ ] [Criterion 2]
+- **Hours Needed:** [Estimated hours]
+
+---
+
+### Task: [Title]
+- **Assignee:** [Jira username]
+- **Cause:** [Why this task exists — the problem or trigger]
+- **Proposed Solution:** [How this task will be solved]
+- **Acceptance Criteria:**
+  - [ ] [Criterion 1]
+  - [ ] [Criterion 2]
+- **Hours Needed:** [Estimated hours]
+
+---
+
+## Risks & Dependencies
+<!-- Known risks, external dependencies, or blockers going into this sprint. -->
+
+-
+
+## Notes
+<!-- Any additional context for the Scrum Master. -->
+

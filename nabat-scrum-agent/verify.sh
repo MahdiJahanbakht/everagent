@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Nabat-Scrum-Agent — End-to-End Verification Script
+# =============================================================================
+# Automated smoke tests for each integration point.
+# Run inside the container or with appropriate env vars set.
+#
+# Usage:
+#   ./verify.sh              # run all checks
+#   ./verify.sh --section X  # run only section X (git, glab, jira, mattermost, vault)
+# =============================================================================
+set -euo pipefail
+
+PASS=0
+FAIL=0
+WARN=0
+
+pass() { echo "  ✅ $1"; PASS=$((PASS + 1)); }
+fail() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
+warn() { echo "  ⚠️  $1"; WARN=$((WARN + 1)); }
+
+section() { echo ""; echo "━━━ $1 ━━━"; }
+
+SECTION="${1:-all}"
+
+# ── Corporate CA / SSL ───────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "ssl" ]]; then
+    section "Corporate CA / SSL"
+
+    if [ -f /usr/local/share/ca-certificates/company-ca.crt ]; then
+        pass "Corporate CA certificate present"
+    else
+        fail "Corporate CA certificate missing at /usr/local/share/ca-certificates/company-ca.crt"
+    fi
+
+    if openssl x509 -in /usr/local/share/ca-certificates/company-ca.crt -noout 2>/dev/null; then
+        pass "Certificate is valid X.509"
+    else
+        fail "Certificate is not valid X.509"
+    fi
+
+    if [ -n "${REQUESTS_CA_BUNDLE:-}" ]; then
+        pass "REQUESTS_CA_BUNDLE is set: ${REQUESTS_CA_BUNDLE}"
+    else
+        warn "REQUESTS_CA_BUNDLE not set"
+    fi
+fi
+
+# ── Obsidian Vault Git ───────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "git" ]]; then
+    section "Obsidian Vault Git"
+
+    VAULT_PATH="${VAULT_PATH:-/workspace/vault}"
+
+    if [ -d "${VAULT_PATH}/.git" ]; then
+        pass "Vault is a Git repository"
+    else
+        fail "Vault at ${VAULT_PATH} is not a Git repository"
+    fi
+
+    if git -C "${VAULT_PATH}" remote -v | grep -q origin; then
+        pass "Vault has 'origin' remote"
+    else
+        fail "Vault missing 'origin' remote"
+    fi
+
+    # Test pull (read access)
+    if git -C "${VAULT_PATH}" fetch --dry-run 2>/dev/null; then
+        pass "Vault Git fetch (read access) works"
+    else
+        fail "Vault Git fetch failed — check OBSIDIAN_GIT_TOKEN"
+    fi
+
+    # Test push (write access) — dry run only
+    if git -C "${VAULT_PATH}" push --dry-run 2>/dev/null; then
+        pass "Vault Git push (write access) works (dry-run)"
+    else
+        warn "Vault Git push dry-run failed — might be a permissions issue"
+    fi
+
+    # Verify vault structure
+    for dir in "00_Agent_System" "01_Sprints" "02_Daily_Reports" "99_Templates"; do
+        if [ -d "${VAULT_PATH}/${dir}" ]; then
+            pass "Vault directory exists: ${dir}/"
+        else
+            fail "Vault directory missing: ${dir}/"
+        fi
+    done
+
+    for file in "00_Agent_System/SOUL.md" "00_Agent_System/team-mapping.yaml" "00_Agent_System/backlog.md" "00_Agent_System/capabilities.md"; do
+        if [ -f "${VAULT_PATH}/${file}" ]; then
+            pass "Vault file exists: ${file}"
+        else
+            fail "Vault file missing: ${file}"
+        fi
+    done
+fi
+
+# ── GitLab (glab CLI) ───────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "glab" ]]; then
+    section "GitLab (glab CLI)"
+
+    if command -v glab &>/dev/null; then
+        pass "glab CLI is installed ($(glab version 2>/dev/null | head -1))"
+    else
+        fail "glab CLI not found"
+    fi
+
+    if [ -n "${GITLAB_TOKEN:-}" ]; then
+        pass "GITLAB_TOKEN is set"
+    else
+        fail "GITLAB_TOKEN is not set"
+    fi
+
+    if [ -n "${GITLAB_BASE_URL:-}" ]; then
+        pass "GITLAB_BASE_URL is set: ${GITLAB_BASE_URL}"
+    else
+        fail "GITLAB_BASE_URL is not set"
+    fi
+
+    # Test API connectivity
+    GITLAB_HOST=$(echo "${GITLAB_BASE_URL:-}" | sed -n 's|https://\([^/]*\).*|\1|p')
+    if [ -n "${GITLAB_HOST}" ]; then
+        if curl -fsSk --max-time 10 "https://${GITLAB_HOST}/api/v4/version" \
+            -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" >/dev/null 2>&1; then
+            pass "GitLab API is reachable and authenticated"
+        else
+            fail "GitLab API unreachable or auth failed at ${GITLAB_HOST}"
+        fi
+    fi
+fi
+
+# ── Jira MCP ────────────────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "jira" ]]; then
+    section "Jira MCP Server"
+
+    if [ -n "${JIRA_MCP_URL:-}" ]; then
+        pass "JIRA_MCP_URL is set: ${JIRA_MCP_URL}"
+    else
+        fail "JIRA_MCP_URL is not set"
+    fi
+
+    if [ -n "${JIRA_TOKEN:-}" ]; then
+        pass "JIRA_TOKEN is set"
+    else
+        fail "JIRA_TOKEN is not set"
+    fi
+
+    # Test MCP server connectivity
+    if [ -n "${JIRA_MCP_URL:-}" ]; then
+        MCP_BASE="${JIRA_MCP_URL%/mcp}"
+        if curl -fsSk --max-time 10 "${MCP_BASE}/healthz" >/dev/null 2>&1 || \
+           curl -fsSk --max-time 10 "${JIRA_MCP_URL}" >/dev/null 2>&1; then
+            pass "Jira MCP server is reachable"
+        else
+            warn "Jira MCP server health check failed at ${JIRA_MCP_URL}"
+        fi
+    fi
+fi
+
+# ── Mattermost ──────────────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "mattermost" ]]; then
+    section "Mattermost"
+
+    if [ -n "${MATTERMOST_URL:-}" ]; then
+        pass "MATTERMOST_URL is set: ${MATTERMOST_URL}"
+    else
+        fail "MATTERMOST_URL is not set"
+    fi
+
+    if [ -n "${MATTERMOST_BOT_TOKEN:-}" ]; then
+        pass "MATTERMOST_BOT_TOKEN is set"
+    else
+        fail "MATTERMOST_BOT_TOKEN is not set"
+    fi
+
+    # Test Mattermost API connectivity (used by built-in Hermes Mattermost connection)
+    if [ -n "${MATTERMOST_URL:-}" ] && [ -n "${MATTERMOST_BOT_TOKEN:-}" ]; then
+        MM_CHECK_URL="${MATTERMOST_URL}"
+        if [ -f /.dockerenv ]; then
+            MM_CHECK_URL="${MM_CHECK_URL//localhost/host.docker.internal}"
+            MM_CHECK_URL="${MM_CHECK_URL//127.0.0.1/host.docker.internal}"
+        fi
+        if curl -fsSk --max-time 10 "${MM_CHECK_URL}/api/v4/users/me" \
+            -H "Authorization: Bearer ${MATTERMOST_BOT_TOKEN}" >/dev/null 2>&1; then
+            pass "Mattermost API is reachable and bot is authenticated"
+        else
+            fail "Mattermost API unreachable or bot auth failed"
+        fi
+    fi
+fi
+
+# ── RBAC / Permissions ──────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "rbac" ]]; then
+    section "RBAC & Permissions"
+
+    if [ -n "${MM_ADMIN_USERS:-}" ]; then
+        pass "MM_ADMIN_USERS is set: ${MM_ADMIN_USERS}"
+    else
+        fail "MM_ADMIN_USERS is not set — RBAC will not work"
+    fi
+
+    # Verify config.yaml has write_approval enabled
+    CONFIG_FILE="${CONFIG_FILE:-/app/config.yaml}"
+    if [ -f "${CONFIG_FILE}" ]; then
+        if grep -q "write_approval: true" "${CONFIG_FILE}"; then
+            pass "Write approval gates are enabled in config.yaml"
+        else
+            warn "Write approval may not be enabled in config.yaml"
+        fi
+    else
+        fail "config.yaml not found at ${CONFIG_FILE}"
+    fi
+fi
+
+# ── LiteLLM ─────────────────────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "llm" ]]; then
+    section "LiteLLM Backend"
+
+    if [ -n "${LITELLM_API_BASE:-}" ]; then
+        pass "LITELLM_API_BASE is set: ${LITELLM_API_BASE}"
+    else
+        fail "LITELLM_API_BASE is not set"
+    fi
+
+    # Test LiteLLM connectivity
+    if [ -n "${LITELLM_API_BASE:-}" ]; then
+        if curl -fsSk --max-time 10 "${LITELLM_API_BASE}/models" \
+            -H "Authorization: Bearer ${LITELLM_API_KEY:-}" >/dev/null 2>&1; then
+            pass "LiteLLM API is reachable"
+        else
+            warn "LiteLLM API unreachable — check network/auth"
+        fi
+    fi
+fi
+
+# ── Summary ─────────────────────────────────────────────────────────────────
+echo ""
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  Results: ✅ ${PASS} passed | ❌ ${FAIL} failed | ⚠️  ${WARN} warnings"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+if [ "${FAIL}" -gt 0 ]; then
+    echo "  Some checks FAILED. Fix the issues above before proceeding."
+    exit 1
+else
+    echo "  All critical checks passed."
+    exit 0
+fi

@@ -1,0 +1,13 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Corporate CA certificates (supplied per environment)
+certs/*.crt
+certs/*.pem
+
+# Python / OS artifacts
+__pycache__/
+*.pyc
+.DS_Store

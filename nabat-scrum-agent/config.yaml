@@ -1,0 +1,168 @@
+# =============================================================================
+# Nabat-Scrum-Agent — Hermes Configuration
+# =============================================================================
+# This file defines the agent's LLM backend, integrations, RBAC, scheduling,
+# and operational parameters. Environment variables are interpolated at startup.
+# =============================================================================
+
+# ── Agent Identity ───────────────────────────────────────────────────────────
+agent:
+  name: nabat-scrum-agent
+  persona: /workspace/vault/00_Agent_System/SOUL.md
+  team_mapping: /workspace/vault/00_Agent_System/team-mapping.yaml
+
+# ── LLM Backend (LiteLLM OpenAI-compatible proxy) ───────────────────────────
+model:
+  default: qwen-chat
+  provider: custom
+  base_url: ${LITELLM_API_BASE}
+
+providers:
+  litellm:
+    name: LiteLLM
+    base_url: ${LITELLM_API_BASE}
+    api_key: ${LITELLM_API_KEY}
+    models:
+      - qwen-chat
+
+llm:
+  provider: litellm
+  api_base: ${LITELLM_API_BASE}
+  api_key: ${LITELLM_API_KEY}
+  model: qwen-chat
+  temperature: 0.3
+  max_tokens: 4096
+
+# ── MCP Servers ──────────────────────────────────────────────────────────────
+mcp_servers:
+  jira:
+    url: ${JIRA_MCP_URL}
+    auth:
+      type: bearer
+      token: ${JIRA_TOKEN}
+    tools:
+      # Primitives
+      - name: getIssue
+        description: Fetch a single Jira issue by key
+        input: { key: string }
+        output: { issue: object }
+      - name: createIssue
+        description: Create a new Jira issue
+        input: { project: string, type: string, summary: string, description: string, assignee: string, fields: object }
+        output: { key: string, url: string }
+      - name: updateIssue
+        description: Update fields on an existing Jira issue
+        input: { key: string, fields: object }
+        output: { success: boolean }
+      - name: transitionIssue
+        description: Move an issue to a new status
+        input: { key: string, transition: string }
+        output: { success: boolean }
+      - name: searchIssues
+        description: Search issues via JQL
+        input: { jql: string, maxResults: int }
+        output: { issues: array }
+      # Convenience wrappers
+      - name: getActiveSprintTasks
+        description: Get all tasks in the active sprint
+        input: { project: string }
+        output: { tasks: array }
+      - name: getTasksByAssignee
+        description: Get tasks assigned to a specific user
+        input: { project: string, assignee: string }
+        output: { tasks: array }
+      - name: getSprintBoard
+        description: Get the sprint board overview (columns + task counts)
+        input: { project: string }
+        output: { board: object }
+
+# ── Mattermost Built-in Connection (Inbound & Outbound) ──────────────────────
+mattermost:
+  require_mention: true
+  allowed_channels: ${MM_TEAM_CHANNEL},${MM_MANAGEMENT_CHANNEL}
+  free_response_channels: ${MM_MANAGEMENT_CHANNEL}
+
+gateway:
+  mattermost:
+    url: ${MATTERMOST_URL}
+    bot_token: ${MATTERMOST_BOT_TOKEN}
+    listen_channels:
+      - ${MM_TEAM_CHANNEL}
+      - ${MM_MANAGEMENT_CHANNEL}
+    listen_dms: true
+    outbound_enabled: true            # channel posts, DMs, threads, DM history
+
+    # RBAC: who can invoke which skills
+    rbac:
+      admins: ${MM_ADMIN_USERS}       # comma-separated Mattermost usernames
+      allowlists:
+        admin_only:
+          - sprint-kickoff
+          - agent-backlog-groomer
+          - edit-skill
+          - edit-core-memory
+        all_users:
+          - check-sprint-status
+          - reply-clarification
+          - help
+
+# ── Skills ───────────────────────────────────────────────────────────────────
+skills:
+  external_dirs:
+    - /workspace/vault/00_Agent_System/skills
+  directory: /workspace/vault/00_Agent_System/skills
+  write_approval: true                # new/edited skills staged for admin MR
+
+# ── Memory Governance ────────────────────────────────────────────────────────
+memory:
+  write_approval: true                # core memory mutations require admin OK
+  core_paths:                         # locked — changes need admin approval
+    - /workspace/vault/00_Agent_System/SOUL.md
+    - /workspace/vault/00_Agent_System/team-mapping.yaml
+    - /workspace/vault/00_Agent_System/capabilities.md
+  operational_paths:                  # unlocked — agent writes freely
+    - /workspace/vault/01_Sprints/
+    - /workspace/vault/02_Daily_Reports/
+
+# ── Git (Obsidian Vault) ────────────────────────────────────────────────────
+git:
+  vault_repo: ${OBSIDIAN_GIT_REPO_URL}
+  vault_path: ${VAULT_PATH}
+  token: ${OBSIDIAN_GIT_TOKEN}
+  commit_strategy: batch-per-skill    # one commit per skill execution
+  conflict_resolution: rebase-retry   # pull --rebase, retry once, alert on fail
+  author_name: Nabat-Scrum-Agent
+  author_email: nabat-agent@noreply.local
+
+# ── GitLab (via glab CLI) ───────────────────────────────────────────────────
+gitlab:
+  base_url: ${GITLAB_BASE_URL}
+  token: ${GITLAB_TOKEN}
+
+# ── Jira ─────────────────────────────────────────────────────────────────────
+jira:
+  base_url: ${JIRA_BASE_URL}
+  project_keys:
+    - ${JIRA_PROJECT_KEY}
+
+# ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
+schedules:
+  nightly-audit:
+    cron: "0 20 * * *"                # 20:00 daily
+    skill: nightly-audit-and-ping
+    description: Cross-check Jira ↔ GitLab, DM developers on anomalies
+
+  daily-report:
+    cron: "0 12 * * *"                # 12:00 daily
+    skill: daily-management-report
+    description: Generate 48-hour management report with Mermaid diagrams
+
+# ── Thresholds (Anomaly Detection) ──────────────────────────────────────────
+thresholds:
+  stall_hours: 24                     # In Progress with no GitLab activity
+  mr_review_wait_hours: 48            # MR open without review activity
+  max_dms_per_cycle: 1                # max consolidated DMs per developer
+
+# ── Concurrency ─────────────────────────────────────────────────────────────
+concurrency:
+  mode: queue                         # queue inbound during scheduled skills

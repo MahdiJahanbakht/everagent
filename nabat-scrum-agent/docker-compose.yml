@@ -1,0 +1,72 @@
+# =============================================================================
+# Nabat-Scrum-Agent — Docker Compose (PoC)
+# =============================================================================
+# Usage:
+#   cp .env.example .env   # fill in real values
+#   mkdir -p certs && cp /path/to/company-ca.crt certs/
+#   docker compose up -d
+# =============================================================================
+
+services:
+  jira-mcp:
+    image: ghcr.io/sooperset/mcp-atlassian:latest
+    container_name: jira-mcp
+    restart: unless-stopped
+    environment:
+      - JIRA_URL=${JIRA_BASE_URL}
+      - JIRA_PERSONAL_TOKEN=${JIRA_TOKEN}
+      - JIRA_SSL_VERIFY=${JIRA_SSL_VERIFY:-true}
+      # For Jira Cloud instead of Server/DC PAT, set JIRA_USERNAME & JIRA_API_TOKEN in .env:
+      - JIRA_USERNAME=${JIRA_USERNAME:-}
+      - JIRA_API_TOKEN=${JIRA_API_TOKEN:-}
+      # Corporate CA support:
+      - REQUESTS_CA_BUNDLE=/etc/ssl/certs/company-ca.crt
+      - SSL_CERT_FILE=/etc/ssl/certs/company-ca.crt
+    volumes:
+      - ./certs/company-ca.crt:/etc/ssl/certs/company-ca.crt:ro
+    command: ["--transport", "streamable-http", "--port", "9000"]
+    networks:
+      - nabat-network
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  nabat-scrum-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nabat-scrum-agent
+    restart: unless-stopped
+    depends_on:
+      - jira-mcp
+    env_file: .env
+    volumes:
+      # Persistent vault (survives container recreation)
+      - vault-data:/workspace/vault
+      # Runtime CA override (optional — uncomment to override baked-in cert)
+      # - ./certs/company-ca.crt:/run/secrets/company-ca.crt:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - nabat-network
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qa hermes /proc/[0-9]*/cmdline"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+volumes:
+  vault-data:
+    driver: local
+
+networks:
+  nabat-network:
+    driver: bridge
