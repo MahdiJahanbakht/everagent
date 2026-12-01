@@ -81,6 +81,11 @@ if [ -f "${VAULT_PATH}/00_Agent_System/SOUL.md" ]; then
     ln -sf "${VAULT_PATH}/00_Agent_System/SOUL.md" "${HERMES_HOME}/SOUL.md"
 fi
 
+# Sync team-mapping.yaml from Keycloak if configured (opt-in, non-fatal)
+if [ -n "${KEYCLOAK_URL:-}" ] && [ -n "${KEYCLOAK_REALM:-}" ]; then
+    python3 /app/sync_keycloak_team.py --commit || log "WARNING: Keycloak team sync failed; using existing team-mapping.yaml"
+fi
+
 # Map custom .env names to Hermes built-in env vars
 export OPENAI_API_KEY="${OPENAI_API_KEY:-${LITELLM_API_KEY:-}}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-${LITELLM_API_BASE:-}}"
@@ -89,21 +94,19 @@ if [ -n "${MATTERMOST_URL:-}" ]; then
     export MATTERMOST_URL="${MATTERMOST_URL//127.0.0.1/host.docker.internal}"
 fi
 export MATTERMOST_TOKEN="${MATTERMOST_TOKEN:-${MATTERMOST_BOT_TOKEN:-}}"
-export MATTERMOST_HOME_CHANNEL="${MATTERMOST_HOME_CHANNEL:-${MM_TEAM_CHANNEL:-}}"
-if [ -n "${MM_TEAM_CHANNEL:-}" ] || [ -n "${MM_MANAGEMENT_CHANNEL:-}" ]; then
-    export MATTERMOST_ALLOWED_CHANNELS="${MATTERMOST_ALLOWED_CHANNELS:-${MM_TEAM_CHANNEL:-},${MM_MANAGEMENT_CHANNEL:-}}"
-fi
 export MATTERMOST_ALLOW_ALL_USERS="${MATTERMOST_ALLOW_ALL_USERS:-true}"
 
-# Ensure bot is a member of the configured Mattermost team and public channels (best-effort)
+# Ensure bot is a member of the configured Mattermost team & channels, and resolve
+# human-readable channel names (MM_TEAM_CHANNEL, MM_MANAGEMENT_CHANNEL) to IDs for Hermes.
 if [ -n "${MATTERMOST_URL:-}" ] && [ -n "${MATTERMOST_TOKEN:-}" ] && [ -n "${MM_TEAM_NAME:-}" ]; then
-    python3 - <<'PYEOF' || true
-import os, json, urllib.request, urllib.error
+    eval "$(python3 - <<'PYEOF' || true
+import os, json, shlex, urllib.request, urllib.error
 
 base = os.environ["MATTERMOST_URL"].rstrip("/")
 token = os.environ["MATTERMOST_TOKEN"]
 team_name = os.environ["MM_TEAM_NAME"]
-channels = [c for c in [os.environ.get("MM_TEAM_CHANNEL"), os.environ.get("MM_MANAGEMENT_CHANNEL")] if c]
+team_ch_name = os.environ.get("MM_TEAM_CHANNEL", "").strip()
+mgmt_ch_name = os.environ.get("MM_MANAGEMENT_CHANNEL", "").strip()
 
 def api(method, path, body=None):
     req = urllib.request.Request(
@@ -116,23 +119,37 @@ def api(method, path, body=None):
         return json.loads(resp.read().decode())
 
 try:
-    me = api("GET", "/users/me")
-    uid = me["id"]
-    team = api("GET", f"/teams/name/{team_name}")
-    tid = team["id"]
+    uid = api("GET", "/users/me")["id"]
+    tid = api("GET", f"/teams/name/{team_name}")["id"]
     try:
         api("POST", f"/teams/{tid}/members", {"team_id": tid, "user_id": uid})
     except urllib.error.HTTPError:
         pass
-    for ch_name in channels:
+    resolved = {}
+    for key, ch_name in [("team", team_ch_name), ("mgmt", mgmt_ch_name)]:
+        if not ch_name:
+            continue
         try:
             ch = api("GET", f"/teams/{tid}/channels/name/{ch_name}")
-            api("POST", f"/channels/{ch['id']}/members", {"user_id": uid})
+            resolved[key] = ch["id"]
+            try:
+                api("POST", f"/channels/{ch['id']}/members", {"user_id": uid})
+            except urllib.error.HTTPError:
+                pass
         except urllib.error.HTTPError:
             pass
+    if "team" in resolved:
+        print(f"export MATTERMOST_HOME_CHANNEL={shlex.quote(resolved['team'])}")
+    allowed = [resolved[k] for k in ("team", "mgmt") if k in resolved]
+    if allowed:
+        print(f"export MATTERMOST_ALLOWED_CHANNELS={shlex.quote(','.join(allowed))}")
+    if "mgmt" in resolved:
+        print(f"export MATTERMOST_FREE_RESPONSE_CHANNELS={shlex.quote(resolved['mgmt'])}")
 except Exception as e:
-    print(f"[entrypoint] Note: Mattermost auto-join skipped ({e})")
+    import sys
+    print(f"[entrypoint] Note: Mattermost auto-join/resolve skipped ({e})", file=sys.stderr)
 PYEOF
+)"
 fi
 
 # Register default cron schedules if not already present

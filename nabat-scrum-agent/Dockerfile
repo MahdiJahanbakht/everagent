@@ -43,7 +43,8 @@ WORKDIR /workspace
 COPY config.yaml /app/config.yaml
 COPY entrypoint.sh /app/entrypoint.sh
 COPY verify.sh /app/verify.sh
-RUN chmod +x /app/entrypoint.sh /app/verify.sh
+COPY sync_keycloak_team.py /app/sync_keycloak_team.py
+RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py
 
 # ── Initial vault scaffold (used for auto-scaffolding new/empty vault repos) ─
 COPY vault/ /app/vault-scaffold/

@@ -79,8 +79,8 @@ mcp_servers:
 # ── Mattermost Built-in Connection (Inbound & Outbound) ──────────────────────
 mattermost:
   require_mention: true
-  allowed_channels: ${MM_TEAM_CHANNEL},${MM_MANAGEMENT_CHANNEL}
-  free_response_channels: ${MM_MANAGEMENT_CHANNEL}
+  # allowed_channels and free_response_channels are resolved to Mattermost
+  # channel IDs at startup in entrypoint.sh from MM_TEAM_CHANNEL / MM_MANAGEMENT_CHANNEL.
 
 gateway:
   mattermost:
