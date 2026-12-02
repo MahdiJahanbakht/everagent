@@ -68,6 +68,11 @@ Watch the log in one terminal:
 docker logs -f nabat-scrum-agent
 ```
 
+Observed results are from the `nabat` deployment on 2026-12-01 (A–D) and
+2026-12-02 (E). Log timestamps are UTC; Mattermost post timelines are ~88 s
+behind the gateway clock. Baseline allowlist: 4 users (`m.jahanbakht` (admin),
+`e.davoudi`, `a.mehrabani`, `m.moradi`).
+
 **A. Admin `add`** — in a `MM_TEAM_NAME` channel (e.g. `nabat/off-topic`), as a
 member of `MM_ADMIN_USERS`, send:
 
@@ -75,10 +80,14 @@ member of `MM_ADMIN_USERS`, send:
 @nabat_bot add @m.siadati
 ```
 
-- [ ] Bot replies: `✅ added: @m.siadati` / `Effective allowlist: N+1 user(s).`
-- [ ] INFO log line: `Mattermost scope: @<admin> added m.siadati (effective allowlist=N+1)`
+- [x] Bot replies: `✅ added: @m.siadati` / `Effective allowlist: 5 user(s).`
+      — observed post `9befufbx8fbhtjysw7qbeetboo`.
+- [x] INFO log line: `Mattermost scope: @<admin> added m.siadati (effective allowlist=N+1)`
+      — observed `2026-12-01 15:59:24,490 INFO … Mattermost scope: @m.jahanbakht added m.siadati (effective allowlist=5)`.
 - [ ] `m.siadati` can now DM the bot and gets a reply (authz allows the DM).
-- [ ] No agent turn for the command itself (no `conversation turn: … msg='add …'`).
+      **Not exercised** — no DM was sent by `m.siadati` during this window.
+- [x] No agent turn for the command itself (no `conversation turn: … msg='add …'`)
+      — no `inbound message` line and 0 `conversation turn` entries in that container.
 
 **B. Admin `remove`** — in the same channel:
 
@@ -86,11 +95,15 @@ member of `MM_ADMIN_USERS`, send:
 @nabat_bot remove @m.siadati
 ```
 
-- [ ] Bot replies: `✅ removed: @m.siadati` / `Effective allowlist: N user(s).`
-- [ ] INFO log line: `Mattermost scope: @<admin> removed m.siadati (effective allowlist=N)`
+- [x] Bot replies: `✅ removed: @m.siadati` / `Effective allowlist: 4 user(s).`
+      — observed post `c8ja7k98w3ds5m5hnoay4psqww`.
+- [x] INFO log line: `Mattermost scope: @<admin> removed m.siadati (effective allowlist=N)`
+      — observed `2026-12-01 15:59:39,126 INFO … Mattermost scope: @m.jahanbakht removed m.siadati (effective allowlist=4)`.
 - [ ] A DM from `m.siadati` is now denied (**and their channel messages too** —
       the allowlist gates every sender); gateway logs `Unauthorized user: … on mattermost`
-      and does not answer.
+      and does not answer. **Pending**: no DM was received from `m.siadati`
+      (DM channel `zsr1b41w7jgftb31rer6wxgcpo` had no posts and no
+      `Unauthorized user` line appeared).
 
 **C. Out-of-team channel** — in `arman/town-square` send:
 
@@ -98,17 +111,22 @@ member of `MM_ADMIN_USERS`, send:
 @nabat_bot status
 ```
 
-- [ ] INFO log line appears with the **arman** channel id (`nh6ydymfjfgtpck5s6yr3wtwac`
+- [x] INFO log line appears with the **arman** channel id (`nh6ydymfjfgtpck5s6yr3wtwac`
       in the current deployment, not `tnp6k1q3zpbnuxkoy35a69x9pr`):
       `Mattermost scope: ignored message in non-allowed channel 'town-square' (<id>) from @<user> post=<post-id>`
-- [ ] **No** `inbound message: … chat=<id>` line for that channel id and **no** bot reply.
-- [ ] The `nabat/town-square` id (`tnp6k1q3zpbnuxkoy35a69x9pr`) still produces
-      `inbound message: … msg='status'` when used.
+      — observed `2026-12-01 16:00:31,436 INFO … ignored message in non-allowed channel 'town-square' (nh6ydymfjfgtpck5s6yr3wtwac) from @m.jahanbakht post=rme9f5xkfi8pmqd5yfmzh6ubzh`.
+- [x] **No** `inbound message: … chat=<id>` line for that channel id and **no** bot reply.
+- [x] The `nabat/town-square` id (`tnp6k1q3zpbnuxkoy35a69x9pr`) still produces
+      `inbound message: …` when used — observed `2026-12-01 16:05:30,140 inbound message: … user=m.moradi chat=tnp6k1q3zpbnuxkoy35a69x9pr`.
 
 **D. Non-admin attempt** — send `@nabat_bot add @someone` as a non-admin:
 
-- [ ] Bot replies `⛔ Only Mattermost admins (MM_ADMIN_USERS) can change the allowlist.`
-- [ ] No allowlist change, no agent turn.
+- [x] Bot replies `⛔ Only Mattermost admins (MM_ADMIN_USERS) can change the allowlist.`
+      — observed post `gmms9b7cmif7zdp5u98t18sd6c` from `m.moradi`'s
+      `@nabat_bot add @m.siadati` (post `np4piiu4epgxzey4d54nmb7kda`).
+- [x] No allowlist change (`added: []`, `removed: ["qfusr135wpfht8znn8nggay6dw"]`,
+      `members: 4`) and no agent turn for the command (no `inbound message`,
+      no `Mattermost scope: … added/removed` line).
 
 **E. Durability across recreation** (automated):
 
@@ -116,8 +134,31 @@ member of `MM_ADMIN_USERS`, send:
 ./verify_scope_persistence.sh
 ```
 
-- [ ] Confirms the state dir is a mounted volume, injects a delta, recreates the
+- [x] Confirms the state dir is a mounted volume, injects a delta, recreates the
       container, and verifies the delta is re-applied while base membership is recomputed.
+      — observed 2026-12-02 04:48Z, exit code 0:
+
+      ```
+        state path: /var/lib/nabat-scope/mattermost_scope.json
+        PASS  /var/lib/nabat-scope is backed by a docker volume
+        base members: 4, updated_at: 2026-12-01T16:09:51.593609+00:00
+        persisted added: scopetest-1796186897
+        PASS  gateway reconnected after recreation
+        PASS  MATTERMOST_ALLOWED_USERS contains persisted delta
+        PASS  MATTERMOST_ALLOWED_CHANNELS resolved (3 channels)
+        PASS  state re-applied: members=4, channels=3, added contains scopetest-1796186897
+      ```
+
+      After the script's cleanup recreate: `added: []`,
+      `removed: ["qfusr135wpfht8znn8nggay6dw"]`, `members: 4`,
+      `channels: 3` (`town-square`, `off-topic`, `engineering-leads`),
+      `MATTERMOST_ALLOWED_USERS` = the same 4 users, `MATTERMOST_ALLOW_ALL_USERS=false`,
+      gateway `running` with `mattermost: connected`, and 0 ERROR/Traceback lines
+      in `gateway.log`/`errors.log` (only the pre-existing root / non-persistent
+      `~/.hermes` security-audit warnings).
+
+      Note: each recreate resets `/root/.hermes`, so earlier gateway logs are lost;
+      the scope state on the `scope-state` volume is not.
 
 
 ### 5. RBAC & Permissions
