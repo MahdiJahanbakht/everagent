@@ -79,8 +79,17 @@ mcp_servers:
 # ── Mattermost Built-in Connection (Inbound & Outbound) ──────────────────────
 mattermost:
   require_mention: true
-  # allowed_channels and free_response_channels are resolved to Mattermost
-  # channel IDs at startup in entrypoint.sh from MM_TEAM_CHANNEL / MM_MANAGEMENT_CHANNEL.
+  # Scoping is derived at startup in entrypoint.sh from MM_TEAM_NAME:
+  #   MATTERMOST_ALLOWED_CHANNELS      = every channel of that team the bot is in
+  #   MATTERMOST_FREE_RESPONSE_CHANNELS = MM_MANAGEMENT_CHANNEL (no @mention needed)
+  #   MATTERMOST_ALLOWED_USERS         = members of those channels (DM allowlist),
+  #                                      updated at runtime by admins:
+  #                                      "@<bot> add @user" / "@<bot> remove @user"
+  # The sentinel below is a fail-closed default: when Hermes is started outside
+  # entrypoint.sh (so the env vars above are not resolved) no channel matches,
+  # and the agent answers nowhere instead of in every channel it belongs to.
+  allowed_channels:
+    - "__scope_unresolved__"
 
 gateway:
   mattermost:

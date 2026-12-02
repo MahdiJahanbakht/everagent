@@ -90,17 +90,29 @@ fi
 export OPENAI_API_KEY="${OPENAI_API_KEY:-${LITELLM_API_KEY:-}}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-${LITELLM_API_BASE:-}}"
 if [ -n "${MATTERMOST_URL:-}" ]; then
+    # Hermes' REST/WebSocket client needs an explicit scheme.
+    case "${MATTERMOST_URL}" in
+        http://*|https://*) ;;
+        *) export MATTERMOST_URL="https://${MATTERMOST_URL}" ;;
+    esac
     export MATTERMOST_URL="${MATTERMOST_URL//localhost/host.docker.internal}"
     export MATTERMOST_URL="${MATTERMOST_URL//127.0.0.1/host.docker.internal}"
 fi
 export MATTERMOST_TOKEN="${MATTERMOST_TOKEN:-${MATTERMOST_BOT_TOKEN:-}}"
-export MATTERMOST_ALLOW_ALL_USERS="${MATTERMOST_ALLOW_ALL_USERS:-true}"
+# Default-deny: DMs are limited to members of the bot's team channels, which
+# are resolved into MATTERMOST_ALLOWED_USERS below.
+export MATTERMOST_ALLOW_ALL_USERS="${MATTERMOST_ALLOW_ALL_USERS:-false}"
 
-# Ensure bot is a member of the configured Mattermost team & channels, and resolve
-# human-readable channel names (MM_TEAM_CHANNEL, MM_MANAGEMENT_CHANNEL) to IDs for Hermes.
+# Scope the bot to the MM_TEAM_NAME team only:
+#   - join the configured channels (MM_TEAM_CHANNEL, MM_MANAGEMENT_CHANNEL)
+#   - whitelist every channel of that team the bot is a member of
+#   - allow DMs only from members of those channels
+# Hermes reads MATTERMOST_ALLOWED_CHANNELS / _FREE_RESPONSE_CHANNELS /
+# _ALLOWED_USERS, so a failed resolution must fail closed (sentinel values)
+# rather than leave the agent talking anywhere it happens to be a member.
 if [ -n "${MATTERMOST_URL:-}" ] && [ -n "${MATTERMOST_TOKEN:-}" ] && [ -n "${MM_TEAM_NAME:-}" ]; then
     eval "$(python3 - <<'PYEOF' || true
-import os, json, shlex, urllib.request, urllib.error
+import os, json, shlex, sys, urllib.request, urllib.error
 
 base = os.environ["MATTERMOST_URL"].rstrip("/")
 token = os.environ["MATTERMOST_TOKEN"]
@@ -115,8 +127,12 @@ def api(method, path, body=None):
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         method=method,
     )
-    with urllib.request.urlopen(req, timeout=5) as resp:
-        return json.loads(resp.read().decode())
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        payload = resp.read().decode()
+        return json.loads(payload) if payload else {}
+
+def log(msg):
+    print(f"[entrypoint] Mattermost: {msg}", file=sys.stderr)
 
 try:
     uid = api("GET", "/users/me")["id"]
@@ -125,29 +141,111 @@ try:
         api("POST", f"/teams/{tid}/members", {"team_id": tid, "user_id": uid})
     except urllib.error.HTTPError:
         pass
-    resolved = {}
-    for key, ch_name in [("team", team_ch_name), ("mgmt", mgmt_ch_name)]:
-        if not ch_name:
+
+    joined = {c["id"] for c in api("GET", "/users/me/channels")}
+
+    # Ensure the bot is a member of the two configured channels.
+    for name in (team_ch_name, mgmt_ch_name):
+        if not name:
             continue
         try:
-            ch = api("GET", f"/teams/{tid}/channels/name/{ch_name}")
-            resolved[key] = ch["id"]
+            ch = api("GET", f"/teams/{tid}/channels/name/{name}")
+        except urllib.error.HTTPError:
+            log(f"configured channel not found in team {team_name}: {name}")
+            continue
+        if ch["id"] not in joined:
             try:
                 api("POST", f"/channels/{ch['id']}/members", {"user_id": uid})
+                joined.add(ch["id"])
             except urllib.error.HTTPError:
-                pass
-        except urllib.error.HTTPError:
-            pass
-    if "team" in resolved:
-        print(f"export MATTERMOST_HOME_CHANNEL={shlex.quote(resolved['team'])}")
-    allowed = [resolved[k] for k in ("team", "mgmt") if k in resolved]
-    if allowed:
-        print(f"export MATTERMOST_ALLOWED_CHANNELS={shlex.quote(','.join(allowed))}")
-    if "mgmt" in resolved:
-        print(f"export MATTERMOST_FREE_RESPONSE_CHANNELS={shlex.quote(resolved['mgmt'])}")
+                log(f"could not join channel {name}")
+
+    # Scope: only this team's public/private channels the bot is in.
+    team_channels = api("GET", f"/users/me/teams/{tid}/channels")
+    allowed = [
+        c for c in team_channels
+        if c["id"] in joined
+        and not c.get("delete_at")
+        and c.get("type") in ("O", "P")
+    ]
+    allowed.sort(key=lambda c: c["name"])
+
+    if not allowed:
+        raise RuntimeError(f"bot is not a member of any channel in team {team_name}")
+
+    ids = [c["id"] for c in allowed]
+
+    def find_id(name):
+        return next((c["id"] for c in allowed if c["name"] == name), None)
+
+    home = find_id(team_ch_name) or ids[0]
+    mgmt = find_id(mgmt_ch_name)
+
+    # DM scope: only members of the channels above.
+    member_ids = set()
+    for cid in ids:
+        for m in api("GET", f"/channels/{cid}/members"):
+            if m.get("user_id"):
+                member_ids.add(m["user_id"])
+    member_ids.discard(uid)
+
+    # Persist scope state. Startup membership is authoritative; admin
+    # add/remove deltas are layered on top and survive restarts AND container
+    # recreation (the path is on a docker volume, see docker-compose.yml).
+    legacy_state_path = os.path.join(
+        os.environ.get("HERMES_HOME") or "/root/.hermes", "mattermost_scope.json"
+    )
+    state_path = (
+        os.environ.get("NABAT_SCOPE_STATE_PATH") or legacy_state_path
+    )
+    previous = {}
+    for candidate in (state_path, legacy_state_path):
+        try:
+            with open(candidate) as fh:
+                previous = json.load(fh)
+            break
+        except Exception:
+            continue
+    added = {u for u in previous.get("added") or [] if u}
+    removed = {u for u in previous.get("removed") or [] if u}
+    effective = sorted((member_ids | added) - removed)
+
+    import datetime
+    state = {
+        "team": team_name,
+        "channels": {c["id"]: c["name"] for c in allowed},
+        "members": sorted(member_ids),
+        "admins": [
+            a.strip().lstrip("@")
+            for a in os.environ.get("MM_ADMIN_USERS", "").split(",")
+            if a.strip()
+        ],
+        "added": sorted(added),
+        "removed": sorted(removed),
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    try:
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path + ".tmp", "w") as fh:
+            json.dump(state, fh, indent=2, sort_keys=True)
+        os.replace(state_path + ".tmp", state_path)
+    except Exception as e:
+        log(f"could not persist scope state: {e}")
+
+    print(f"export MATTERMOST_HOME_CHANNEL={shlex.quote(home)}")
+    print(f"export MATTERMOST_ALLOWED_CHANNELS={shlex.quote(','.join(ids))}")
+    if mgmt:
+        print(f"export MATTERMOST_FREE_RESPONSE_CHANNELS={shlex.quote(mgmt)}")
+    if effective:
+        print(f"export MATTERMOST_ALLOWED_USERS={shlex.quote(','.join(effective))}")
+    log(
+        f"team={team_name} channels={[c['name'] for c in allowed]} "
+        f"dm_users={len(effective)} (+{len(added)} added, -{len(removed)} removed)"
+    )
 except Exception as e:
-    import sys
-    print(f"[entrypoint] Note: Mattermost auto-join/resolve skipped ({e})", file=sys.stderr)
+    log(f"auto-join/resolve failed ({e}); running fail-closed")
+    print(f"export MATTERMOST_ALLOWED_CHANNELS={shlex.quote('__scope_unresolved__')}")
+    print(f"export MATTERMOST_ALLOWED_USERS={shlex.quote('__scope_unresolved__')}")
 PYEOF
 )"
 fi

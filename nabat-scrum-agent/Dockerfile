@@ -44,7 +44,21 @@ COPY config.yaml /app/config.yaml
 COPY entrypoint.sh /app/entrypoint.sh
 COPY verify.sh /app/verify.sh
 COPY sync_keycloak_team.py /app/sync_keycloak_team.py
-RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py
+COPY mattermost_scope.py /app/mattermost_scope.py
+RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py \
+    && mkdir -p /var/lib/nabat-scope
+
+# ── Mattermost scope guard (inbound/outbound/allowlist enforcement) ─────────
+# Hermes has no outbound allowlist and no runtime allowlist management, so the
+# guard module is appended to the Mattermost adapter at build time. Rebuilds
+# re-apply it; the marker keeps the append idempotent.
+RUN python3 -c "\
+from pathlib import Path; \
+adapter = Path('/usr/local/lib/python3.11/site-packages/plugins/platforms/mattermost/adapter.py'); \
+src = adapter.read_text(); \
+marker = '# ===== NABAT SCOPE GUARD (appended at build) ====='; \
+src = src if marker in src else src.rstrip() + '\n\n' + marker + '\n' + Path('/app/mattermost_scope.py').read_text(); \
+adapter.write_text(src)"
 
 # ── Initial vault scaffold (used for auto-scaffolding new/empty vault repos) ─
 COPY vault/ /app/vault-scaffold/
@@ -54,6 +68,8 @@ COPY vault/ /workspace/vault/
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    MATTERMOST_ALLOW_ALL_USERS=false \
+    NABAT_SCOPE_STATE_PATH=/var/lib/nabat-scope/mattermost_scope.json
 
 ENTRYPOINT ["/app/entrypoint.sh"]

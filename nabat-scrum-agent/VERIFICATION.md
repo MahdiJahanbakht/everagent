@@ -56,6 +56,70 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section llm
 - [ ] Bot can create a thread and reply to it
 - [ ] DM reply from a user is received by the gateway
 
+### 4b. Mattermost Scope & Runtime Allowlist (live, human-triggered)
+
+Scope: only channels of `MM_TEAM_NAME` the bot belongs to, DMs from members of
+those channels, and outbound posts inside that scope. Run these from a human
+Mattermost account; the bot cannot trigger them itself.
+
+Watch the log in one terminal:
+
+```bash
+docker logs -f nabat-scrum-agent
+```
+
+**A. Admin `add`** — in a `MM_TEAM_NAME` channel (e.g. `nabat/off-topic`), as a
+member of `MM_ADMIN_USERS`, send:
+
+```text
+@nabat_bot add @m.siadati
+```
+
+- [ ] Bot replies: `✅ added: @m.siadati` / `Effective allowlist: N+1 user(s).`
+- [ ] INFO log line: `Mattermost scope: @<admin> added m.siadati (effective allowlist=N+1)`
+- [ ] `m.siadati` can now DM the bot and gets a reply (authz allows the DM).
+- [ ] No agent turn for the command itself (no `conversation turn: … msg='add …'`).
+
+**B. Admin `remove`** — in the same channel:
+
+```text
+@nabat_bot remove @m.siadati
+```
+
+- [ ] Bot replies: `✅ removed: @m.siadati` / `Effective allowlist: N user(s).`
+- [ ] INFO log line: `Mattermost scope: @<admin> removed m.siadati (effective allowlist=N)`
+- [ ] A DM from `m.siadati` is now denied (**and their channel messages too** —
+      the allowlist gates every sender); gateway logs `Unauthorized user: … on mattermost`
+      and does not answer.
+
+**C. Out-of-team channel** — in `arman/town-square` send:
+
+```text
+@nabat_bot status
+```
+
+- [ ] INFO log line appears with the **arman** channel id (`nh6ydymfjfgtpck5s6yr3wtwac`
+      in the current deployment, not `tnp6k1q3zpbnuxkoy35a69x9pr`):
+      `Mattermost scope: ignored message in non-allowed channel 'town-square' (<id>) from @<user> post=<post-id>`
+- [ ] **No** `inbound message: … chat=<id>` line for that channel id and **no** bot reply.
+- [ ] The `nabat/town-square` id (`tnp6k1q3zpbnuxkoy35a69x9pr`) still produces
+      `inbound message: … msg='status'` when used.
+
+**D. Non-admin attempt** — send `@nabat_bot add @someone` as a non-admin:
+
+- [ ] Bot replies `⛔ Only Mattermost admins (MM_ADMIN_USERS) can change the allowlist.`
+- [ ] No allowlist change, no agent turn.
+
+**E. Durability across recreation** (automated):
+
+```bash
+./verify_scope_persistence.sh
+```
+
+- [ ] Confirms the state dir is a mounted volume, injects a delta, recreates the
+      container, and verifies the delta is re-applied while base membership is recomputed.
+
+
 ### 5. RBAC & Permissions
 - [ ] Admin user can trigger `sprint-kickoff` command
 - [ ] Non-admin user is rejected from `sprint-kickoff` with a polite message
