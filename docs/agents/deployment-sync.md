@@ -1,0 +1,73 @@
+# Deployment sync
+
+After every change, the image, the running container, and the GitLab vault match
+the committed repo state. Two repos are involved: this code repo (`everagent`)
+and the vault (`nabat/nabat-knowledge`).
+
+## What "in sync" means
+
+- `everagent` `main` contains the change and matches `origin/main`.
+- The image was built from the committed files. A change to anything the
+  Dockerfile copies needs a rebuild: `Dockerfile`, `entrypoint.sh`, `verify.sh`,
+  `config.yaml`, `requirements.txt`, `mattermost_scope.py`,
+  `sync_keycloak_team.py`, `certs/`, `vault/`.
+- The running container was recreated from that image.
+- `nabat/nabat-knowledge` `main` contains the vault content under
+  `nabat-scrum-agent/vault/`, and the live vault is clean at `origin/main`.
+
+Runtime-only vault files stay out of this mirror: `01_Sprints/sprint-registry.yaml`
+(sprint state), `02_Daily_Reports/` (generated reports), `__pycache__/`.
+
+## Sync a change
+
+1. Commit and push the code repo.
+
+   ```bash
+   git push origin main
+   ```
+
+   Done when `git status` shows `## main...origin/main` with no ahead/behind.
+
+2. If vault content changed, push it, then mirror it back into the repo so the
+   image scaffold stays identical. Run vault git as `hermes`, which keeps
+   `/tmp/.git-credentials` owned by the agent (a root-run git rewrites it as
+   `root:root` and the agent loses push access):
+
+   ```bash
+   docker exec -u hermes nabat-scrum-agent sh -lc \
+     'cd /workspace/vault && git add -A && git commit -m "<message>" && git push origin main'
+   ```
+
+   Copy changed tracked files to `nabat-scrum-agent/vault/`. Done when
+   `diff -r --exclude=.git --exclude=__pycache__ nabat-scrum-agent/vault <live vault>`
+   reports only the runtime-only files above.
+
+3. Rebuild and recreate.
+
+   ```bash
+   cd nabat-scrum-agent
+   docker compose build
+   docker compose up -d --force-recreate
+   ```
+
+   Done when `docker inspect` reports `healthy` and the image ID of the
+   container equals the image tag.
+
+4. Verify.
+
+   ```bash
+   docker compose exec -T nabat-scrum-agent /app/verify.sh
+   ```
+
+   Done when the suite reports `0 failed`. Its git section proves vault
+   `HEAD == origin/main`, a clean vault worktree, and hermes-owned credentials.
+
+## Gotchas
+
+- Vault git commands run as `hermes`. If a root command does re-own the
+  credentials, restore them with
+  `docker exec nabat-scrum-agent chown hermes:hermes /tmp/.git-credentials`.
+- Space out recreates: more than ~5 gateway starts in 120 seconds logs the
+  respawn-storm backoff warnings in `errors.log`.
+- The vault lives on a volume, so a rebuild alone does not change its content;
+  push vault edits to GitLab and let the entrypoint pull them.

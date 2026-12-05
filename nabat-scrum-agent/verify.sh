@@ -107,30 +107,67 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "git" ]]; 
 
     VAULT_PATH="${VAULT_PATH:-/workspace/vault}"
 
+    # Vault git must run as the runtime user. Running it as root makes Git's
+    # credential store rewrite /tmp/.git-credentials root-owned, which locks
+    # the agent (hermes) out of the vault.
+    if [ "$(id -u)" = "0" ]; then
+        VAULT_RUN_AS=(setpriv --reuid=hermes --regid=hermes --init-groups env HOME=/home/hermes)
+    else
+        VAULT_RUN_AS=()
+    fi
+    vault_git() { "${VAULT_RUN_AS[@]}" git -C "${VAULT_PATH}" "$@"; }
+
     if [ -d "${VAULT_PATH}/.git" ]; then
         pass "Vault is a Git repository"
     else
         fail "Vault at ${VAULT_PATH} is not a Git repository"
     fi
 
-    if git -C "${VAULT_PATH}" remote -v | grep -q origin; then
+    if vault_git remote -v | grep -q origin; then
         pass "Vault has 'origin' remote"
     else
         fail "Vault missing 'origin' remote"
     fi
 
+    creds_file="/tmp/.git-credentials"
+    if [ -f "${creds_file}" ]; then
+        creds_owner=$(stat -c '%U:%G' "${creds_file}" 2>/dev/null || true)
+        if [ "${creds_owner}" = "hermes:hermes" ]; then
+            pass "Vault Git credentials are owned by hermes:hermes"
+        else
+            fail "Vault Git credentials are owned by ${creds_owner:-unknown}, expected hermes:hermes (run: chown hermes:hermes ${creds_file})"
+        fi
+    else
+        warn "Vault Git credentials file ${creds_file} not found"
+    fi
+
     # Test pull (read access)
-    if git -C "${VAULT_PATH}" fetch --dry-run 2>/dev/null; then
+    if vault_git fetch --dry-run 2>/dev/null; then
         pass "Vault Git fetch (read access) works"
     else
         fail "Vault Git fetch failed — check OBSIDIAN_GIT_TOKEN"
     fi
 
     # Test push (write access) — dry run only
-    if git -C "${VAULT_PATH}" push --dry-run 2>/dev/null; then
+    if vault_git push --dry-run 2>/dev/null; then
         pass "Vault Git push (write access) works (dry-run)"
     else
         warn "Vault Git push dry-run failed — might be a permissions issue"
+    fi
+
+    # Vault must match the GitLab remote and have no uncommitted changes.
+    head_local=$(vault_git rev-parse HEAD 2>/dev/null || true)
+    head_remote=$(vault_git ls-remote origin refs/heads/main 2>/dev/null | awk '{print $1}')
+    if [ -n "${head_local}" ] && [ "${head_local}" = "${head_remote}" ]; then
+        pass "Vault is in sync with origin/main (${head_local:0:7})"
+    else
+        fail "Vault HEAD ${head_local:0:7} does not match origin/main ${head_remote:0:7} — commit and push the vault"
+    fi
+
+    if [ -z "$(vault_git status --porcelain 2>/dev/null)" ]; then
+        pass "Vault working tree is clean"
+    else
+        fail "Vault has uncommitted changes — commit and push the vault"
     fi
 
     # Verify vault structure
