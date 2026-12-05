@@ -250,24 +250,34 @@ PYEOF
 )"
 fi
 
-# Register default cron schedules if not already present
-if ! hermes cron list 2>/dev/null | grep -q "nightly-audit-and-ping"; then
-    hermes cron create --name "nightly-audit-and-ping" --schedule "0 20 * * *" \
-        --prompt "Run the nightly-audit-and-ping skill: cross-check active Jira tasks against GitLab activity, send at most one polite Mattermost DM per developer with anomalies, and log results in 01_Daily_Clarifications.md." \
-        2>/dev/null || true
+# Register default cron schedules if not already present.
+# Hermes v0.19.0 takes the schedule and prompt as positional arguments.
+cron_exists() {
+    local jobs
+    jobs="$(hermes cron list 2>/dev/null || true)"
+    grep -Fq "$1" <<< "$jobs"
+}
+
+if ! cron_exists "nightly-audit-and-ping"; then
+    if ! hermes cron create --name "nightly-audit-and-ping" "0 20 * * *" \
+        "Run the nightly-audit-and-ping skill: cross-check active Jira tasks against GitLab activity, send at most one polite Mattermost DM per developer with anomalies, and log results in 01_Daily_Clarifications.md."; then
+        log "ERROR: failed to register nightly-audit-and-ping cron"
+    fi
 fi
-if ! hermes cron list 2>/dev/null | grep -q "daily-management-report"; then
-    hermes cron create --name "daily-management-report" --schedule "0 12 * * *" \
-        --prompt "Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, and post to Mattermost." \
-        2>/dev/null || true
+if ! cron_exists "daily-management-report"; then
+    if ! hermes cron create --name "daily-management-report" "0 12 * * *" \
+        "Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, and post to Mattermost."; then
+        log "ERROR: failed to register daily-management-report cron"
+    fi
 fi
 # Sprint lifecycle tick. The scheduler runs in the container timezone
 # (docker-compose sets TZ=$SPRINT_TIMEZONE), so 00:05 here is 00:05 in the
 # team's configured zone.
-if ! hermes cron list 2>/dev/null | grep -q "sprint-lifecycle-tick"; then
-    hermes cron create --name "sprint-lifecycle-tick" --schedule "5 0 * * *" \
-        --prompt "Run the sprint-lifecycle skill in tick mode: execute its tick helper, post pending start/end/rollover announcements, create the 14-day rollover sprint when no next sprint exists, migrate unfinished tasks to the new Jira sprint, alert admins and the team, and commit/push the registry and sprint folders." \
-        2>/dev/null || true
+if ! cron_exists "sprint-lifecycle-tick"; then
+    if ! hermes cron create --name "sprint-lifecycle-tick" "5 0 * * *" \
+        "Run the sprint-lifecycle skill in tick mode: execute its tick helper, post pending start/end/rollover announcements, create the 14-day rollover sprint when no next sprint exists, migrate unfinished tasks to the new Jira sprint, alert admins and the team, and commit/push the registry and sprint folders."; then
+        log "ERROR: failed to register sprint-lifecycle-tick cron"
+    fi
 fi
 
 # ── 5. Start Hermes gateway ──────────────────────────────────────────────────

@@ -215,6 +215,70 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] Admin receives Mattermost notification with MR link
 - [ ] Admin can request edits via chat and agent applies them
 
+## Sprint Board-Alias Activation & Rollback
+
+### Post-recreation verification
+
+Run the read-only verifier after intentionally recreating the services:
+
+```bash
+cd nabat-scrum-agent
+./verify_sprint_activation.sh
+```
+
+It checks service status, agent environment, live vault skill files, live board
+resolution (alias, direct name, and board-ID precedence), Jira MCP TLS/tools,
+the lifecycle cron, and recent logs. It **does not** start, stop, build,
+recreate, or restart services.
+
+Overrides if your deployment differs:
+
+```bash
+BOARD_NAME=NAB-Scrum BOARD_ALIAS=nabat-scrum \
+BOARD_ALIASES=nabat-scrum=NAB-Scrum \
+EXPECTED_BOARD_ID=36 PRECEDENCE_BOARD_ID=35 LOG_SINCE=10m \
+./verify_sprint_activation.sh
+```
+
+### Rollback verification (read-only)
+
+After an intentional rollback, verify the restored state without recreating services:
+
+- [ ] **`.env` restored** — compare with the pre-activation backup:
+  ```bash
+  cmp -s .env .env.bak-YYYY-MM-DD && echo "env matches backup"
+  ```
+  Or diff only `JIRA_BOARD_NAME`, `JIRA_BOARD_ALIASES`, and `JIRA_BOARD_ID`.
+- [ ] **Previous image tag exists**:
+  ```bash
+  docker image inspect nabat-scrum-agent-nabat-scrum-agent:pre-04f0a67 --format '{{.Id}}'
+  ```
+- [ ] **Running agent uses that image**:
+  ```bash
+  test "$(docker inspect nabat-scrum-agent --format '{{.Image}}')" = \
+       "$(docker image inspect nabat-scrum-agent-nabat-scrum-agent:pre-04f0a67 --format '{{.Id}}')"
+  ```
+- [ ] **Vault state restored** — the live vault is at the pre-activation commit and
+  does not contain the new board helper/alias markers:
+  ```bash
+  git -C <vault-path> rev-parse HEAD
+  test ! -f <vault-path>/00_Agent_System/skills/sprint-lifecycle/jira_board.py
+  ! grep -q JIRA_BOARD_ALIASES <vault-path>/00_Agent_System/skills/sprint-lifecycle/REFERENCE.md
+  ```
+  Replace `<vault-path>` with the host vault repo or `/workspace/vault` inside the container.
+- [ ] **Services healthy**:
+  ```bash
+  docker compose ps
+  docker inspect nabat-scrum-agent --format '{{.State.Health.Status}}'   # healthy
+  ```
+- [ ] **No board-alias config remains in the running agent**:
+  ```bash
+  docker compose exec -T nabat-scrum-agent env | grep -E 'JIRA_BOARD_(NAME|ALIASES|ID)' || true
+  ```
+  Expect the restored/pre-activation values.
+- [ ] These checks are read-only. Do not run `docker compose up`, `down`, or
+  `restart` merely to verify rollback.
+
 ## Post-Verification
 
 - [ ] Delete test Jira issues
