@@ -54,6 +54,8 @@ services:
       # Durable Mattermost scope state (allowlist add/remove deltas survive
       # container recreation, not just restarts)
       - scope-state:/var/lib/nabat-scope
+      # Persistent Hermes data dir (sessions, memory, skills, auth, cron)
+      - hermes-home:/home/hermes/.hermes
       # Runtime CA override (optional — uncomment to override baked-in cert)
       # - ./certs/company-ca.crt:/run/secrets/company-ca.crt:ro
     extra_hosts:
@@ -76,6 +78,8 @@ volumes:
   vault-data:
     driver: local
   scope-state:
+    driver: local
+  hermes-home:
     driver: local
 
 networks:

@@ -34,6 +34,17 @@ RUN ARCH=$(dpkg --print-architecture | sed 's/amd64/x86_64/') && \
     install -m 755 "$(find /tmp -name glab -type f | head -n1)" /usr/local/bin/glab && \
     rm -rf /tmp/*
 
+# ── Unprivileged runtime user ────────────────────────────────────────────────
+# Placed after glab so the cached glab download layer stays valid. The
+# entrypoint starts as root only long enough to trust the runtime CA and
+# repair volume ownership, then drops to this user with setpriv (util-linux,
+# already present in the base image) before running Hermes.
+RUN groupadd --gid 1000 hermes \
+    && useradd --uid 1000 --gid 1000 --create-home \
+        --home-dir /home/hermes --shell /bin/bash hermes \
+    && mkdir -p /home/hermes/.hermes \
+    && chown -R hermes:hermes /home/hermes
+
 # ── Python dependencies ─────────────────────────────────────────────────────
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
@@ -46,7 +57,8 @@ COPY verify.sh /app/verify.sh
 COPY sync_keycloak_team.py /app/sync_keycloak_team.py
 COPY mattermost_scope.py /app/mattermost_scope.py
 RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py \
-    && mkdir -p /var/lib/nabat-scope
+    && mkdir -p /var/lib/nabat-scope /home/hermes/.hermes \
+    && chown -R hermes:hermes /var/lib/nabat-scope /home/hermes
 
 # ── Mattermost scope guard (inbound/outbound/allowlist enforcement) ─────────
 # Hermes has no outbound allowlist and no runtime allowlist management, so the
@@ -61,14 +73,16 @@ src = src if marker in src else src.rstrip() + '\n\n' + marker + '\n' + Path('/a
 adapter.write_text(src)"
 
 # ── Initial vault scaffold (used for auto-scaffolding new/empty vault repos) ─
-COPY vault/ /app/vault-scaffold/
-COPY vault/ /workspace/vault/
+COPY --chown=hermes:hermes vault/ /app/vault-scaffold/
+COPY --chown=hermes:hermes vault/ /workspace/vault/
 
 # ── Runtime configuration ────────────────────────────────────────────────────
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
     PYTHONUNBUFFERED=1 \
+    HOME=/home/hermes \
+    HERMES_HOME=/home/hermes/.hermes \
     MATTERMOST_ALLOW_ALL_USERS=false \
     NABAT_SCOPE_STATE_PATH=/var/lib/nabat-scope/mattermost_scope.json
 

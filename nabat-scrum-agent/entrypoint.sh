@@ -2,28 +2,48 @@
 # =============================================================================
 # Nabat-Scrum-Agent — Container entrypoint
 # =============================================================================
-# 1. Trusts corporate CA (runtime override if mounted)
-# 2. Configures Git + glab for non-interactive HTTPS auth
-# 3. Clones / pulls the Obsidian vault
-# 4. Starts the Hermes agent
+# 1. Reconciles runtime CA and volume ownership as root
+# 2. Drops to the unprivileged hermes user
+# 3. Configures Git + glab for non-interactive HTTPS auth
+# 4. Clones / pulls the Obsidian vault
+# 5. Starts the Hermes agent
 # =============================================================================
 set -euo pipefail
 
 log() { echo "[entrypoint] $(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
-# ── 1. Corporate CA (runtime override) ───────────────────────────────────────
-if [ -f "/run/secrets/company-ca.crt" ]; then
-    log "Installing runtime CA certificate from /run/secrets/company-ca.crt"
-    cp /run/secrets/company-ca.crt /usr/local/share/ca-certificates/company-ca.crt
-    update-ca-certificates --fresh >/dev/null 2>&1
+# ── 0. Root bootstrap, then drop privileges ─────────────────────────────────
+if [ "$(id -u)" = "0" ]; then
+    VAULT_PATH="${VAULT_PATH:-/workspace/vault}"
+    HERMES_HOME="${HERMES_HOME:-/home/hermes/.hermes}"
+
+    # Runtime CA override requires root. The baked CA is already trusted.
+    if [ -f "/run/secrets/company-ca.crt" ]; then
+        log "Installing runtime CA certificate from /run/secrets/company-ca.crt"
+        cp /run/secrets/company-ca.crt /usr/local/share/ca-certificates/company-ca.crt
+        update-ca-certificates --fresh >/dev/null 2>&1
+    fi
+
+    # Named volumes are created root-owned; hand them to the runtime user.
+    mkdir -p "${VAULT_PATH}" "${HERMES_HOME}" /var/lib/nabat-scope
+    log "Reconciling volume ownership for hermes..."
+    chown -R hermes:hermes "${VAULT_PATH}" "${HERMES_HOME}" /var/lib/nabat-scope
+
+    # Maintenance/verification commands run as root need to read the
+    # hermes-owned vault without Git's dubious-ownership guard tripping.
+    git config --global --add safe.directory "${VAULT_PATH}" 2>/dev/null || true
+
+    exec setpriv --reuid=hermes --regid=hermes --init-groups \
+        env HOME=/home/hermes HERMES_HOME="${HERMES_HOME}" VAULT_PATH="${VAULT_PATH}" "$0" "$@"
 fi
 
-# ── 2. Git configuration ────────────────────────────────────────────────────
+# ── 1. Git configuration (runs as hermes) ───────────────────────────────────
 log "Configuring Git credentials..."
 git config --global http.sslCAInfo /etc/ssl/certs/ca-certificates.crt
 git config --global user.name "Nabat-Scrum-Agent"
 git config --global user.email "nabat-agent@noreply.local"
 git config --global credential.helper 'store --file=/tmp/.git-credentials'
+git config --global --add safe.directory "${VAULT_PATH}" 2>/dev/null || true
 
 # Vault Git credentials (HTTPS token)
 if [ -n "${OBSIDIAN_GIT_TOKEN:-}" ] && [ -n "${OBSIDIAN_GIT_REPO_URL:-}" ]; then
@@ -73,8 +93,8 @@ if [ -d "/app/vault-scaffold" ]; then
     fi
 fi
 
-# ── 4. Wire Hermes home (/root/.hermes) & environment mappings ───────────────
-HERMES_HOME="${HERMES_HOME:-/root/.hermes}"
+# ── 4. Wire Hermes home (/home/hermes/.hermes) & environment mappings ───────
+HERMES_HOME="${HERMES_HOME:-/home/hermes/.hermes}"
 mkdir -p "${HERMES_HOME}"
 ln -sf /app/config.yaml "${HERMES_HOME}/config.yaml"
 if [ -f "${VAULT_PATH}/00_Agent_System/SOUL.md" ]; then
@@ -193,7 +213,7 @@ try:
     # add/remove deltas are layered on top and survive restarts AND container
     # recreation (the path is on a docker volume, see docker-compose.yml).
     legacy_state_path = os.path.join(
-        os.environ.get("HERMES_HOME") or "/root/.hermes", "mattermost_scope.json"
+        os.environ.get("HERMES_HOME") or "/home/hermes/.hermes", "mattermost_scope.json"
     )
     state_path = (
         os.environ.get("NABAT_SCOPE_STATE_PATH") or legacy_state_path

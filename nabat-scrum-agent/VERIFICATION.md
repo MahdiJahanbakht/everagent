@@ -34,6 +34,12 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section llm
 
 ## Manual Verification
 
+### 0. Runtime Security Posture
+- [ ] Hermes runs as UID 1000: `docker exec nabat-scrum-agent grep '^Uid' /proc/1/status`
+- [ ] `HERMES_HOME` is on a persistent volume: `docker exec nabat-scrum-agent grep ' /home/hermes/.hermes ' /proc/mounts`
+- [ ] Startup logs contain no security-audit warnings for root or non-persistent data dir
+- [ ] `vault-data`, `scope-state`, and `hermes-home` volumes are owned by `hermes:hermes`
+
 ### 1. Obsidian Vault Git Sync
 - [ ] Agent can clone the vault repo on startup (check container logs)
 - [ ] Agent can commit and push a test file
