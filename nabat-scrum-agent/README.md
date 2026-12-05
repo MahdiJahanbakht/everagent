@@ -22,6 +22,12 @@ docker compose exec nabat-scrum-agent /app/verify.sh
 
 See [VERIFICATION.md](VERIFICATION.md) for the full verification checklist.
 
+## Troubleshooting
+
+### `docker compose build` fails downloading `glab` (HTTP 403)
+
+If the build stops at the `glab` download step with a `403`, the build host is being blocked from `gitlab.com` (for example, by a country/IP block). Keep the Dockerfile's apt layer unchanged: the base image already includes OS `tzdata`, and adding it again changes an earlier layer, invalidating the cached `glab` layer and forcing the blocked download. `tzdata` remains in `requirements.txt` so Python's `zoneinfo` can still resolve zones such as `Asia/Tehran`.
+
 ## Architecture
 
 ```
