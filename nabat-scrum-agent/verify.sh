@@ -7,7 +7,7 @@
 #
 # Usage:
 #   ./verify.sh              # run all checks
-#   ./verify.sh --section X  # run only section X (git, glab, jira, mattermost, vault)
+#   ./verify.sh --section X  # run only section X (git, glab, jira, mattermost, vault, posture)
 # =============================================================================
 set -euo pipefail
 
@@ -43,6 +43,61 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "ssl" ]]; 
         pass "REQUESTS_CA_BUNDLE is set: ${REQUESTS_CA_BUNDLE}"
     else
         warn "REQUESTS_CA_BUNDLE not set"
+    fi
+fi
+
+# ── Runtime Security Posture ─────────────────────────────────────────────────
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "posture" ]]; then
+    section "Runtime Security Posture"
+
+    home="${HERMES_HOME:-/home/hermes/.hermes}"
+    pid_uid=$(awk '/^Uid:/{print $2; exit}' /proc/1/status 2>/dev/null || true)
+    pid_gid=$(awk '/^Gid:/{print $2; exit}' /proc/1/status 2>/dev/null || true)
+
+    if [ "$pid_uid" = "1000" ] && [ "$pid_gid" = "1000" ]; then
+        pass "Hermes runs as UID/GID 1000"
+    else
+        fail "Hermes process UID/GID is ${pid_uid:-unknown}/${pid_gid:-unknown}, expected 1000/1000"
+    fi
+
+    if [ "$HOME" = "/home/hermes" ] && [ "$home" = "/home/hermes/.hermes" ]; then
+        pass "HOME and HERMES_HOME use the unprivileged Hermes home"
+    else
+        fail "HOME/HERMES_HOME is not the expected /home/hermes and /home/hermes/.hermes"
+    fi
+
+    mount_line=$(awk -v target="$home" '$2 == target {print; exit}' /proc/mounts 2>/dev/null || true)
+    if [ -n "$mount_line" ]; then
+        pass "$home is a mount point"
+        fstype=$(printf '%s\n' "$mount_line" | awk '{print $3}')
+        src=$(printf '%s\n' "$mount_line" | awk '{print $1}')
+        case "$fstype" in
+            overlay|tmpfs|aufs)
+                fail "$home is on ephemeral $fstype storage"
+                ;;
+            *)
+                pass "$home is on persistent $fstype storage"
+                ;;
+        esac
+        case "$src" in
+            /dev/*) pass "$home is backed by a host device ($src), not container overlay" ;;
+            *) warn "Cannot confirm the hermes-home volume name from inside the container (source: $src)" ;;
+        esac
+    else
+        fail "$home is not a mount point — data would be ephemeral"
+    fi
+
+    owner=$(stat -c '%U:%G' "$home" 2>/dev/null || true)
+    if [ "$owner" = "hermes:hermes" ]; then
+        pass "$home is owned by hermes:hermes"
+    else
+        fail "$home ownership is ${owner:-unknown}, expected hermes:hermes"
+    fi
+
+    if [ -e /root/.hermes ]; then
+        warn "/root/.hermes still exists — confirm the legacy path is not in use"
+    else
+        pass "Legacy /root/.hermes is absent"
     fi
 fi
 
