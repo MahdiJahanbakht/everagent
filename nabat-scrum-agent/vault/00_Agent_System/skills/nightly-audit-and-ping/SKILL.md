@@ -123,7 +123,7 @@ Check if there are developer replies to DMs from the **previous** audit cycle:
 
 ## Error Handling
 
-- If `glab` commands fail (network, auth), log the failure and proceed with Jira-only audit. Note in the audit log that GitLab data was unavailable.
+- If `glab` commands fail (network, auth), log the failure and proceed with Jira-only audit. Note in the audit log that GitLab data was unavailable. If the failure is a credential or permission denial (401/403), send the partial-completion report from `SOUL.md` to the admins and management channel; do not treat it as a routine outage.
 - If Mattermost DM fails for a developer, log the failure and continue with others.
 - If Git push fails after retry, alert admin via Mattermost.
 - Never skip the audit log write — even if all external calls fail, record what was attempted.

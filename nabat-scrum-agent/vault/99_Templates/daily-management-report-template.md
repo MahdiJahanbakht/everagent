@@ -44,6 +44,12 @@ graph LR
 |---------|-------------------|-------|-------------------|-------------------|
 <!-- Populated by the daily-management-report skill -->
 
+## Agent Operational Blockers
+
+| What is out of sync | Error | Likely cause | Fix | Retry |
+|---------------------|-------|--------------|-----|-------|
+<!-- Permission/integration failures from the last 48h; write "None" when clear -->
+
 ## MR Review Status
 
 | MR | Author | Reviewer(s) | Hours Waiting | Status |

@@ -213,6 +213,6 @@ After the admin merges the MR (detected via gateway or manual trigger):
 ## Error Handling
 
 - If Git branch creation fails (branch exists), append a suffix: `feature/skill-<name>-v2`
-- If MR creation fails, alert admin with the error and provide manual instructions
-- If push fails, rebase-retry once, then alert admin
+- If MR creation fails, alert admin with the error and provide manual instructions. If the failure is a permission/credential denial, use the partial-completion report from `SOUL.md` and state which branch/commit exists locally.
+- If push fails, rebase-retry once, then alert admin. A permission denial is not retried; report it with the local/remote split.
 - Always keep `backlog.md` as the source of truth — even if Git operations fail, update the backlog

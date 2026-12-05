@@ -179,6 +179,11 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] `SPRINT_TIMEZONE=Asia/Tehran` makes the tick and date logic use Tehran time
 - [ ] A failed announcement post is retried by the next tick
 - [ ] `sprint update` changes only the fields the admin named
+- [ ] A Jira sprint-create permission denial leaves the sprint in the vault, leaves `jira_sprint_id` unset, and sends a partial-completion report naming the missing Jira side and the fix
+- [ ] A partially completed sprint is not announced as active or described as synced to Jira
+- [ ] A Jira 403 after the sprint is written to the vault produces a partial-completion report: vault sprint exists, Jira sprint is missing, `jira_sprint_id` is unset, the fix is stated, and the next tick will retry
+- [ ] A permission failure is not announced to the team as a normal sprint start/end; it goes to the requester, admins, and management channel
+- [ ] The agent does not call `attach-jira` when the Jira sprint was not created or reused
 
 ### 5. RBAC & Permissions
 - [ ] Admin user can trigger `sprint-kickoff` command
@@ -186,6 +191,8 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] Non-admin user is rejected from `sprint-lifecycle` mutations with a polite message
 - [ ] Non-admin user can use `check-sprint-status` (all_users allowlist)
 - [ ] Write-approval gate prevents unauthorized skill modifications
+- [ ] A simulated integration 403 produces the SOUL.md partial-completion report with Done / Not done / Why / Current state / Fix / Next step
+- [ ] The daily management report lists unresolved agent permission failures under "Agent Operational Blockers"
 
 ### 6. Sprint Kickoff (End-to-End)
 - [ ] Submit a test sprint plan via Mattermost
@@ -193,6 +200,7 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] Jira tasks are created/updated correctly
 - [ ] Sprint folder scaffolded in the vault
 - [ ] Kickoff summary posted in team channel
+- [ ] A Jira permission denial leaves the vault scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
 
 ### 7. Nightly Audit (Simulated)
 - [ ] Manually trigger the nightly audit skill

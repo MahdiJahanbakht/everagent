@@ -21,6 +21,7 @@
 |------------|--------|-------------|
 | Vault Git sync | active | Batch commit/push per skill execution |
 | RBAC enforcement | active | Admin vs. user permission separation |
+| Permission-failure reporting | active | Immediate partial-completion report to the requester and management: what succeeded, what was denied, exact state, and a fix when known |
 | Write-approval gate | active | Core memory/skill mutations require admin MR |
 | Conflict resolution | active | Rebase-retry on vault push conflicts |
 | DM consolidation | active | Max one DM per developer per audit cycle |

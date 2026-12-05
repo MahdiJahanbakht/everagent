@@ -53,6 +53,9 @@ Read the last report in `02_Daily_Reports/` (if it exists) to identify:
 - Previously reported blockers — have they been resolved?
 - Trends: are the same issues recurring?
 
+#### 1e. Agent-Side Operational Failures
+Read any notes in `02_Daily_Reports/agent-failures/` from the last 48 hours. These record permission or integration failures that left the agent's own work partially complete (for example, a sprint in the vault but not on the Jira board). Include unresolved items in the report so management sees them even if the immediate alert was missed.
+
 ### Step 2 — Build the Report
 
 Use the template from `99_Templates/daily-management-report-template.md` and fill it in:
@@ -94,6 +97,16 @@ For each blocker, provide:
 - What is blocking it
 - What has been tried (from developer DM context)
 - **Recommended action** (escalate to X, reassign, descope, etc.)
+
+#### Agent Operational Blockers
+
+List any unresolved permission or integration failure that leaves the agent's own work partially complete — for example, a sprint registered in the vault but missing from the Jira board. For each item, state:
+- What is out of sync (name the sprint, issue, board, or file)
+- The verbatim error and the likely cause
+- The concrete fix an admin must apply
+- Whether a retry is pending and when
+
+Write "None" when there is nothing outstanding. Do not bury a permission failure inside a generic "tooling issue" line.
 
 #### MR Review Status
 List MRs waiting for review, sorted by wait time (longest first). Flag any exceeding the `mr_review_wait_hours` threshold.
@@ -141,4 +154,5 @@ Add trend observations to the Summary section.
 - If Jira MCP is unavailable, produce a partial report from GitLab + vault data only. Note the gap prominently.
 - If GitLab is unavailable, produce from Jira + vault data only.
 - If both are unavailable, produce a report from vault data (clarifications, previous reports) and alert admin.
+- If an integration is unavailable because of a permission or credential denial, state the denied call, the likely fix, and the retry state, and include it under **Agent Operational Blockers**; do not label it a generic outage.
 - Always produce and archive a report, even if partial — a gap in the report history is worse than a thin report.

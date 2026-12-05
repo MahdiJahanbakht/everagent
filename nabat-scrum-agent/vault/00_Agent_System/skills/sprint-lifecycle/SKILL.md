@@ -57,11 +57,22 @@ On success, reply in the same DM or thread with:
 - for create: "Plan/tasks: run `sprint-kickoff` when ready."
 - for end with `ended_early: true`: say the sprint ended early; the planned end date stays as planned.
 
-On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged.
+On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged. Helper validation errors are not permission failures; Jira and post failures use the section below.
 
 **Jira sync (scrum).** When the helper result contains `pending_jira_migration`, run the [Jira migration](#jira-migration) steps before announcing. A sprint that exists only in the vault registry is invisible on the Jira board, so this step is required for every scrum create/start/update — not only for automatic rollovers. For an active sprint the migration creates or reuses the Jira sprint with the same name, carries unfinished issues from the currently active Jira sprint, starts the new one, and closes the old one. For a planned sprint it creates a future Jira sprint and leaves the board's active sprint alone.
 
-After a successful **start** or **end** (manual), a **create** that returns an active sprint, or an **update** that returns `transitioned_to: active`, send the matching announcement below to the team channel, then `mark-announced`. Create of a planned sprint and plain updates have no team announcement. A manual `end` does **not** auto-create a successor; the automatic rollover only runs on the end-date tick.
+### Permission and partial-state failures
+
+A Jira call can fail because the service account lacks board or project permission, not because the request was invalid. Treat that differently from a transient error:
+
+- **Permission denied** (401/403, "forbidden", "not permitted", "insufficient scope", "do not have permission") — stop calling that endpoint for this run. Do not retry. Leave `jira_sprint_id` unset. Send the partial-completion report from `SOUL.md` to the requester (same DM/thread, when a person triggered it) and the management channel, then commit the registry and vault state that already succeeded.
+- **Transient** (timeout, 5xx, rate limit) — retry once. If it still fails, send the same report, label the cause as transient, and leave the pending migration queued for the next tick.
+
+The report must name the split. For example: "**Done:** Sprint-1 was created in the vault registry and its sprint folder exists. **Not done:** no Jira sprint was created on board <name> (`createSprint` returned 403). **Current state:** `jira_sprint_id` is unset, so the Jira board is out of sync. **Fix:** grant the Jira service account *Manage Sprints* on <project>/<board>, or use a token with the sprint write scope. **Next step:** the next 00:05 tick retries the migration automatically once access is fixed."
+
+Do not mark an announcement as sent, or describe the sprint as "synced to Jira", while the Jira side is missing. Always append a short note with the same facts to `02_Daily_Reports/agent-failures/YYYY-MM-DD.md`; if the report itself cannot be posted, that note is the record and the next tick and daily report will carry it.
+
+After a successful **start** or **end** (manual), a **create** that returns an active sprint, or an **update** that returns `transitioned_to: active`, **and** after any required Jira migration has completed (or the sprint is kanban), send the matching announcement below to the team channel, then `mark-announced`. If the Jira migration was denied, send the partial-completion report instead of the team announcement. Create of a planned sprint and plain updates have no team announcement. A manual `end` does **not** auto-create a successor; the automatic rollover only runs on the end-date tick.
 
 ### Announcements
 
@@ -100,7 +111,7 @@ Board choice DM:
 Reply with the board name or ID, then set `JIRA_BOARD_NAME=<name>` (or `JIRA_BOARD_ID=<id>`) in `.env` so future ticks remember it.
 ```
 
-After a successful post, run `mark-announced --number N --event start|end --actor <admin or scheduler>`. If the post fails, report the failure to the admin and leave the flag unset so the next tick retries.
+After a successful post, run `mark-announced --number N --event start|end --actor <admin or scheduler>`. If the post fails, report the failure to the admin and leave the flag unset so the next tick retries. If the failure is a channel-membership or bot-permission error, use the partial-completion report and try the management channel.
 
 ### Commit
 
@@ -112,9 +123,9 @@ git -C /workspace/vault commit -m "Sprint lifecycle: <action> #<number>"
 git -C /workspace/vault push
 ```
 
-On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace/vault push`. If it still fails, report the Git error to the admin; the registry file is still correct.
+On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace/vault push`. If it still fails, report the Git error to the admin; the registry file is still correct. If the failure is a permission denial, use the partial-completion report and state that the vault change exists locally/on the branch but is not on the remote.
 
-**Command done when:** the helper succeeded, the admin has the reply, any required announcement is marked (or its failure is reported), and the registry is committed or the Git error is reported.
+**Command done when:** the helper succeeded, the admin has the reply, any required announcement is marked (or its failure is reported), and the registry is committed or the Git error is reported. If Jira or Git access was denied, the partial-completion report was sent and the missing side is named.
 
 ## Tick mode
 
@@ -162,7 +173,7 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
      2. Start the new Jira sprint with `updateSprint(sprint_id=<new_id>, name="<name>", start_date="<start_date>T00:00:00.000+03:30", end_date="<end_date>T00:00:00.000+03:30", state="active")`.
      3. Never close the sprint just started. This is what closes the previous open sprint for a manual create/start, not only for a rollover. If `activate` is false, do not start or close anything.
    - Save the new Jira sprint ID: `attach-jira --number <number> --sprint-id <new_id> --actor <admin or scheduler>`.
-   - If any Jira call fails, report it to the admins/management channel and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete.
+   - If any Jira call fails, use [Permission and partial-state failures](#permission-and-partial-state-failures): report the exact completed/missing split to the admins and management channel, and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete. For a permission denial, do not retry again in this run and do not wait until the next tick to tell the manager.
 
    The MCP server may expose these agile tools with snake_case names: `get_agile_boards`, `get_sprints_from_board`, `get_board_issues`, `create_sprint`, `update_sprint`, `add_issues_to_sprint`.
 
@@ -183,9 +194,9 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
    ```
    On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace/vault push`.
 
-6. If a post, Jira call, or commit fails, report it to the management channel; the pending flags, `pending_jira_migrations`, or the registry file make the next tick retry.
+6. If a post, Jira call, or commit fails, report it to the management channel using [Permission and partial-state failures](#permission-and-partial-state-failures): what completed, what did not, the verbatim error, the likely cause, the fix, and the retry state. Do not retry a permission denial in this run. The pending flags, `pending_jira_migrations`, or the registry file make the next tick retry.
 
-**Tick done when:** every rollover is announced and its Jira migration is completed or reported failed, every other pending announcement is marked or reported failed, every anomaly is reported, and any registry/vault change is committed or its Git error is reported.
+**Tick done when:** every rollover is announced and its Jira migration is completed or reported failed with the partial state named, every other pending announcement is marked or reported failed, every anomaly is reported, and any registry/vault change is committed or its Git error is reported. A permission denial is only "done" when the manager has the report.
 
 ## Tone
 

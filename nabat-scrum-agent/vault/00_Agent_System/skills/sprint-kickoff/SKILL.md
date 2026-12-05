@@ -67,6 +67,7 @@ The sprint registry (`01_Sprints/sprint-registry.yaml`) is the source of truth f
    ```
    The helper assigns the next number, validates the dates, and rejects overlaps with another non-completed sprint. If it returns `ERROR:`, report it to the admin and stop. If `sprint.timezone` is empty or unresolved, omit `--timezone` so the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`.
 4. Record the sprint number for the kickoff summary. Do not create Jira tasks until the sprint is registered.
+5. If the helper result contains `pending_jira_migration`, the sprint exists in the vault but not yet on the Jira board: run the `sprint-lifecycle` Jira migration steps before Step 3. If Jira denies the sprint creation, follow the permission-failure handling in Error Handling and report the partial state; do not call the sprint synced.
 
 ### Step 3 — Create/Update Jira Tasks
 
@@ -167,8 +168,12 @@ Sprint plan synced to Jira and Obsidian. Let's go! 💪
 
 Send the summary via Hermes's built-in Mattermost channel messaging. Map Jira usernames to Mattermost usernames via `team-mapping.yaml`.
 
+Never send the line "Sprint plan synced to Jira and Obsidian" when the Jira sprint or tasks are missing. Use a per-deliverable status instead, for example `Vault: registered · Jira sprint: pending permission · Jira tasks: 0 created`, and send the partial-completion report from Error Handling.
+
 ## Error Handling
 
-- If any MCP tool call fails, log the error, continue with remaining tasks, and report partial results to the admin.
-- If Git operations fail after retry, report the error but don't block the Jira sync.
-- Always report a final summary to the admin, even if partial.
+- If any MCP tool call fails, log the error and continue with the remaining independent work (for example, vault scaffolding and commit). Do not abandon the vault registration or the rest of the plan because one Jira call failed, and do not keep retrying a denied integration.
+- **Permission failure** (401/403, "Forbidden", "not authorized", "insufficient privileges", missing scope/role/membership): stop retrying that call, then report immediately using the partial-completion protocol in `SOUL.md`. State exactly which parts succeeded and which did not — for example, "Sprint-1 is registered in the vault (`01_Sprints/sprint-registry.yaml`) and the sprint folder exists, but the Jira sprint and tasks were not created because the service account lacks Manage Sprints on the board." If some Jira tasks were created before the denial, list their keys and the number of tasks left. Include the verbatim error, the current state, the concrete fix, and when/if the agent will retry.
+- If a Jira sprint or task cannot be created because of permissions, still finish the vault scaffolding and commit it. Do not post a kickoff summary that says the plan was "synced to Jira"; either mark the Jira portion as pending in the summary or report the partial state first.
+- If Git operations fail after retry, report the error but don't block the Jira sync. If the failure is a repository permission denial, name the local/remote split.
+- Always report a final summary to the admin, even if partial. A partial summary must include the status of each deliverable: vault registry, vault folder, Jira sprint, Jira tasks, and Git push.

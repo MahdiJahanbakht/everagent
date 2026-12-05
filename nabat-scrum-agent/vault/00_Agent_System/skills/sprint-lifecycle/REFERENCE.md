@@ -101,6 +101,18 @@ The skill never silently picks the first board. Kanban iterations do not use a J
 
 Helper: `python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/jira_board.py --boards <json> [--board-id ID] [--board-name NAME] [--aliases "a=b,c=d"]`. Tests: `test_jira_board.py`.
 
+### Permission failures
+
+Any Jira write — `createSprint`, `updateSprint`, `addIssuesToSprint` — can be refused for permissions. When that happens:
+
+- stop retrying in the same run;
+- keep the registry and vault state that already succeeded;
+- leave `jira_sprint_id` unset;
+- send the partial-completion report from `SOUL.md` to the requester and the management channel, naming what is in the vault but missing in Jira, the verbatim error, the fix, and the retry timing;
+- do not announce the sprint as active or say it is synced to Jira.
+
+The next tick retries `pending_jira_migrations` after access is fixed. A board-resolution failure keeps the existing behavior: list the available scrum boards and ask the admin to set `JIRA_BOARD_NAME`/`JIRA_BOARD_ID`.
+
 ## Rollover
 
 When the tick completes an active sprint on its end date and **no other non-completed sprint exists**, it creates a 14-day successor automatically:
