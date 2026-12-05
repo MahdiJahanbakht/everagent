@@ -443,6 +443,38 @@ class SprintStateTest(unittest.TestCase):
             "rollover_window_missed", {item["type"] for item in result["anomalies"]}
         )
 
+    def test_manual_scrum_sprint_queues_jira_migration(self):
+        created = self.create(start="2026-01-05", end="2026-01-19")
+        self.assertEqual(
+            created["pending_jira_migration"]["name"], "Sprint-1"
+        )
+        self.assertFalse(created["pending_jira_migration"]["activate"])
+
+        tick = self.ok("tick", "--today", "2026-01-01")
+        self.assertEqual(
+            [item["number"] for item in tick["pending_jira_migrations"]], [1]
+        )
+
+    def test_active_manual_scrum_sprint_requests_activation(self):
+        created = self.create(start="2026-01-01", end="2026-01-19", today="2026-01-05")
+        self.assertTrue(created["pending_jira_migration"]["activate"])
+
+        tick = self.ok("tick", "--today", "2026-01-05")
+        self.assertEqual(
+            [item["number"] for item in tick["pending_jira_migrations"]], [1]
+        )
+
+    def test_manual_kanban_sprint_has_no_jira_migration(self):
+        created = self.create(method="kanban")
+        self.assertIsNone(created["pending_jira_migration"])
+        tick = self.ok("tick", "--today", "2026-01-01")
+        self.assertEqual(tick["pending_jira_migrations"], [])
+
+    def test_start_queues_jira_migration_for_planned_scrum_sprint(self):
+        self.create(start="2026-01-05", end="2026-01-19")
+        started = self.ok("start", "--number", "1", "--today", "2026-01-05")
+        self.assertTrue(started["pending_jira_migration"]["activate"])
+
     def test_attach_jira_clears_pending_migration(self):
         self.create(start="2026-01-05", end="2026-01-19")
         self.ok("tick", "--today", "2026-01-05")

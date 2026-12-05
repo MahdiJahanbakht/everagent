@@ -187,6 +187,33 @@ def _next_number(data: dict) -> int:
     return max((sprint["number"] for sprint in data["sprints"]), default=0) + 1
 
 
+def _jira_pending(sprint: dict) -> dict | None:
+    """Describe the Jira sync a scrum sprint still needs, if any.
+
+    Any non-completed scrum sprint without an attached Jira sprint needs one:
+    a planned sprint gets a future Jira sprint, an active one is created and
+    started on the board. Completed sprints are historical and skipped.
+    """
+    if sprint.get("method") != "scrum":
+        return None
+    if sprint.get("jira_sprint_id"):
+        return None
+    if sprint.get("status") not in ("planned", "active"):
+        return None
+    return {
+        "number": sprint["number"],
+        "name": sprint["name"],
+        "method": sprint["method"],
+        "status": sprint["status"],
+        "activate": sprint["status"] == "active",
+        "start_date": sprint["start_date"],
+        "end_date": sprint["end_date"],
+        "goal": sprint["goal"],
+        "carried_from": sprint.get("carried_from") or "",
+        "carried_task_keys": sprint.get("carried_task_keys") or [],
+    }
+
+
 def _active(data: dict, exclude: int | None = None) -> dict | None:
     return next(
         (
@@ -404,7 +431,12 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
     }
     data["sprints"].append(sprint)
     save(args.registry, data)
-    return {"action": "created", "today": today.isoformat(), "sprint": sprint}
+    return {
+        "action": "created",
+        "today": today.isoformat(),
+        "sprint": sprint,
+        "pending_jira_migration": _jira_pending(sprint),
+    }
 
 
 def cmd_start(args: argparse.Namespace, data: dict) -> dict:
@@ -440,7 +472,12 @@ def cmd_start(args: argparse.Namespace, data: dict) -> dict:
     sprint["updated_by"] = _actor(args)
     sprint["announcements"]["start"] = False
     save(args.registry, data)
-    return {"action": "started", "today": today.isoformat(), "sprint": sprint}
+    return {
+        "action": "started",
+        "today": today.isoformat(),
+        "sprint": sprint,
+        "pending_jira_migration": _jira_pending(sprint),
+    }
 
 
 def cmd_end(args: argparse.Namespace, data: dict) -> dict:
@@ -543,6 +580,7 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
         "today": today.isoformat(),
         "transitioned_to": transitioned_to,
         "sprint": sprint,
+        "pending_jira_migration": _jira_pending(sprint),
     }
 
 
@@ -752,23 +790,9 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
 
     pending_jira: list[dict] = []
     for sprint in sorted(data["sprints"], key=lambda item: item["number"]):
-        if (
-            sprint.get("origin") == "auto-rollover"
-            and sprint.get("method") == "scrum"
-            and not sprint.get("jira_sprint_id")
-        ):
-            pending_jira.append(
-                {
-                    "number": sprint["number"],
-                    "name": sprint["name"],
-                    "method": sprint.get("method"),
-                    "start_date": sprint["start_date"],
-                    "end_date": sprint["end_date"],
-                    "goal": sprint["goal"],
-                    "carried_from": sprint.get("carried_from") or "",
-                    "carried_task_keys": sprint.get("carried_task_keys") or [],
-                }
-            )
+        migration = _jira_pending(sprint)
+        if migration:
+            pending_jira.append(migration)
 
     if transitions:
         save(args.registry, data)

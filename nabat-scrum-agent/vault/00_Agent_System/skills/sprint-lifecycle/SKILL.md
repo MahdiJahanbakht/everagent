@@ -59,6 +59,8 @@ On success, reply in the same DM or thread with:
 
 On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged.
 
+**Jira sync (scrum).** When the helper result contains `pending_jira_migration`, run the [Jira migration](#jira-migration) steps before announcing. A sprint that exists only in the vault registry is invisible on the Jira board, so this step is required for every scrum create/start/update — not only for automatic rollovers. For an active sprint the migration creates or reuses the Jira sprint with the same name, carries unfinished issues from the currently active Jira sprint, starts the new one, and closes the old one. For a planned sprint it creates a future Jira sprint and leaves the board's active sprint alone.
+
 After a successful **start** or **end** (manual), a **create** that returns an active sprint, or an **update** that returns `transitioned_to: active`, send the matching announcement below to the team channel, then `mark-announced`. Create of a planned sprint and plain updates have no team announcement. A manual `end` does **not** auto-create a successor; the automatic rollover only runs on the end-date tick.
 
 ### Announcements
@@ -136,7 +138,7 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
      `mark-announced --number <new.number> --event start --actor scheduler`
    - Do not send the generic start/end messages for these two events.
 
-2. **Jira migration.** For each item in `pending_jira_migrations` (these are scrum-only):
+2. **Jira migration.** Process every item in `pending_jira_migrations` (tick) and every `pending_jira_migration` returned by a command with the same steps. These are scrum-only.
    - Resolve the board with the board helper:
      1. Call `getAgileBoards` with `limit=50` (no project filter) and write the JSON to `/tmp/jira-boards.json`.
      2. Run:
@@ -149,16 +151,22 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
         ```
         The helper applies board-ID precedence, aliases, and normalized scrum-board matching. Use the returned `board.id`/`board.name`.
      3. If it exits non-zero, its stderr lists the available scrum boards. DM the admins with that list and the Board choice DM, and stop the Jira migration. Do not pick the first board. Leave `jira_sprint_id` unset so the next tick retries after `.env` is updated.
-   - Look for a Jira sprint named `<name>` with `getSprintsFromBoard`; use it if it is `future` or `active`. If none exists (or only a closed one does), create it with `createSprint` using `board_id`, `name`, `start_date="<start_date>T00:00:00.000+03:30"`, `end_date="<end_date>T00:00:00.000+03:30"`, and the registry goal (empty is fine).
-   - If `carried_task_keys` is empty, call `getBoardIssues` with JQL `sprint = "<carried_from>" AND statusCategory != Done` and use the returned issue keys.
+   - List the board's sprints with `getSprintsFromBoard`. Look for a Jira sprint named exactly `<name>`; reuse it if it is `future` or `active`. If none exists (or only a closed one does), create it with `createSprint` using `board_id`, `name`, `start_date="<start_date>T00:00:00.000+03:30"`, `end_date="<end_date>T00:00:00.000+03:30"`, and the registry goal (empty is fine). A planned sprint stays `future`.
+   - Determine the unfinished issue keys to carry:
+     - Use `carried_task_keys` when it is non-empty.
+     - Else if `carried_from` is set, call `getBoardIssues` with JQL `sprint = "<carried_from>" AND statusCategory != Done`.
+     - Else if another sprint on the board is `active`, query that sprint's issues with `sprint = "<its id>" AND statusCategory != Done` and carry those. This is the manual-create case: the old open Jira sprint is the one being replaced.
    - Move the keys with `addIssuesToSprint(sprint_id=<new_id>, issue_keys="<comma-separated>")`.
-   - Start the new Jira sprint with `updateSprint(sprint_id=<new_id>, state="active")`. If a Jira sprint named `<carried_from>` exists, close it with `updateSprint(..., state="closed")`.
-   - Save the new Jira sprint ID: `attach-jira --number <number> --sprint-id <new_id> --actor scheduler`.
+   - If `activate` is true:
+     1. Close every **other** Jira sprint on the board that is still `active` **before** starting the new one — Jira allows only one active sprint per board. Pass the existing values back, because Jira rejects a partial update: `updateSprint(sprint_id=<other_id>, name="<other.name>", start_date="<other.startDate>", end_date="<other.endDate>", state="closed")`.
+     2. Start the new Jira sprint with `updateSprint(sprint_id=<new_id>, name="<name>", start_date="<start_date>T00:00:00.000+03:30", end_date="<end_date>T00:00:00.000+03:30", state="active")`.
+     3. Never close the sprint just started. This is what closes the previous open sprint for a manual create/start, not only for a rollover. If `activate` is false, do not start or close anything.
+   - Save the new Jira sprint ID: `attach-jira --number <number> --sprint-id <new_id> --actor <admin or scheduler>`.
    - If any Jira call fails, report it to the admins/management channel and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete.
 
    The MCP server may expose these agile tools with snake_case names: `get_agile_boards`, `get_sprints_from_board`, `get_board_issues`, `create_sprint`, `update_sprint`, `add_issues_to_sprint`.
 
-   Kanban rollovers do **not** appear in `pending_jira_migrations`; do not create a Jira sprint for them. The registry and vault iteration are the record of a kanban iteration.
+   Kanban sprints do **not** appear in `pending_jira_migrations`; do not create a Jira sprint for them. The registry and vault iteration are the record of a kanban iteration.
 
 3. **Other pending announcements.** For each `pending_announcements` item not covered by a rollover:
    - If it is a `start` event whose sprint has `origin: auto-rollover`, use the rollover template and DM admins. This is a retry of a failed rollover announcement.
