@@ -14,12 +14,17 @@
 # Usage:
 #   ./verify_scope_persistence.sh
 #   SERVICE=nabat-scrum-agent CONTAINER=nabat-scrum-agent ./verify_scope_persistence.sh
+#
+# Hermes runs as the unprivileged RUN_USER (default: hermes). State reads and
+# writes are executed as that user so the script never leaves root-owned files
+# on the scope-state or hermes-home volumes.
 # =============================================================================
 set -euo pipefail
 
 COMPOSE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE="${SERVICE:-nabat-scrum-agent}"
 CONTAINER="${CONTAINER:-nabat-scrum-agent}"
+RUN_USER="${RUN_USER:-hermes}"
 TEST_ID="${TEST_ID:-scopetest-$(date +%s)}"
 INJECTED=0
 
@@ -30,10 +35,23 @@ pass() { printf '  PASS  %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*" >&2; exit 1; }
 
 wait_connected() {
-    for _ in $(seq 1 60); do
-        state=$(docker exec "$CONTAINER" sh -c 'cat /root/.hermes/gateway_state.json 2>/dev/null' || true)
+    local deadline=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        state=$(docker exec -u "$RUN_USER" "$CONTAINER" sh -c \
+            'cat "${HERMES_HOME:-/home/hermes/.hermes}/gateway_state.json" 2>/dev/null' || true)
         case "$state" in
-            *'"mattermost":{"state":"connected"'*) return 0 ;;
+            *'"mattermost":{"state":"connected"'*)
+                # gateway_state.json lives on a persistent volume, so the
+                # pre-recreate copy also says "connected". Only accept a state
+                # file written after this container started.
+                started=$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER" 2>/dev/null || true)
+                updated=$(printf '%s' "$state" | sed -n 's/.*"updated_at":"\([^"]*\)".*/\1/p')
+                started_epoch=$(date -d "$started" +%s 2>/dev/null || echo 0)
+                updated_epoch=$(date -d "$updated" +%s 2>/dev/null || echo 0)
+                if [ "$updated_epoch" -ge "$started_epoch" ] && [ "$started_epoch" -gt 0 ]; then
+                    return 0
+                fi
+                ;;
         esac
         sleep 2
     done
@@ -43,7 +61,7 @@ wait_connected() {
 cleanup() {
     if [ "$INJECTED" = "1" ]; then
         say "cleanup: removing $TEST_ID and restoring the container"
-        docker exec -i "$CONTAINER" python3 - "$TEST_ID" <<'PY' >/dev/null 2>&1 || true
+        docker exec -i -u "$RUN_USER" "$CONTAINER" python3 - "$TEST_ID" <<'PY' >/dev/null 2>&1 || true
 import sys
 import plugins.platforms.mattermost.adapter as guard
 
@@ -83,7 +101,7 @@ echo "  base members: $MEMBERS_BEFORE, updated_at: $UPDATED_BEFORE"
 
 say "inject persisted delta via the guard (test id: $TEST_ID)"
 INJECTED=1
-docker exec -i "$CONTAINER" python3 - "$TEST_ID" <<'PY'
+docker exec -i -u "$RUN_USER" "$CONTAINER" python3 - "$TEST_ID" <<'PY'
 import sys
 import plugins.platforms.mattermost.adapter as guard
 
@@ -101,11 +119,25 @@ wait_connected
 pass "gateway reconnected after recreation"
 
 say "assert persisted delta + recomputed membership"
-ENV_USERS=$(docker exec "$CONTAINER" sh -c 'tr "\0" "\n" < /proc/1/environ | sed -n "s/^MATTERMOST_ALLOWED_USERS=//p"')
+ENV_USERS=""
+for _ in $(seq 1 15); do
+    ENV_USERS=$(docker exec -u "$RUN_USER" "$CONTAINER" sh -c \
+        'tr "\0" "\n" < /proc/1/environ | sed -n "s/^MATTERMOST_ALLOWED_USERS=//p"' 2>/dev/null || true)
+    case ",$ENV_USERS," in
+        *",$TEST_ID,"*) break ;;
+    esac
+    sleep 2
+done
 grep -q "$TEST_ID" <<<",$ENV_USERS," || fail "persisted delta missing from MATTERMOST_ALLOWED_USERS after recreation"
 pass "MATTERMOST_ALLOWED_USERS contains persisted delta"
 
-ENV_CHANNELS=$(docker exec "$CONTAINER" sh -c 'tr "\0" "\n" < /proc/1/environ | sed -n "s/^MATTERMOST_ALLOWED_CHANNELS=//p"')
+ENV_CHANNELS=""
+for _ in $(seq 1 15); do
+    ENV_CHANNELS=$(docker exec -u "$RUN_USER" "$CONTAINER" sh -c \
+        'tr "\0" "\n" < /proc/1/environ | sed -n "s/^MATTERMOST_ALLOWED_CHANNELS=//p"' 2>/dev/null || true)
+    [ -n "$ENV_CHANNELS" ] && break
+    sleep 2
+done
 [ -n "$ENV_CHANNELS" ] || fail "MATTERMOST_ALLOWED_CHANNELS is empty after recreation"
 pass "MATTERMOST_ALLOWED_CHANNELS resolved ($(tr ',' '\n' <<<"$ENV_CHANNELS" | wc -l | tr -d ' ') channels)"
 

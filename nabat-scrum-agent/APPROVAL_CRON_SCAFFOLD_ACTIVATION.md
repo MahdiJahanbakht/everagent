@@ -103,7 +103,7 @@ this checklist), based on `a800272`. The previous target/image commit
   docker inspect nabat-scrum-agent --format '{{.Image}}'
   docker compose exec -T nabat-scrum-agent hermes cron list
   docker compose exec -T nabat-scrum-agent \
-    sh -c 'test -f /root/.hermes/cron/jobs.json && echo jobs-present || echo jobs-absent'
+    sh -c 'test -f "${HERMES_HOME:-/home/hermes/.hermes}/cron/jobs.json" && echo jobs-present || echo jobs-absent'
   ```
 - [ ] Confirm the activation candidate `94908a9` is based on `a800272` and
   contains the entrypoint fix plus approved sync/verifier/checklist changes.
@@ -181,7 +181,7 @@ this checklist), based on `a800272`. The previous target/image commit
 - [ ] Cron registry exists:
   ```bash
   docker compose exec -T nabat-scrum-agent \
-    test -f /root/.hermes/cron/jobs.json && echo present
+    sh -c 'test -f "${HERMES_HOME:-/home/hermes/.hermes}/cron/jobs.json" && echo present'
   ```
 - [ ] No registration failures or startup errors:
   ```bash

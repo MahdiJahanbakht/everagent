@@ -160,11 +160,13 @@ member of `MM_ADMIN_USERS`, send:
       `channels: 3` (`town-square`, `off-topic`, `engineering-leads`),
       `MATTERMOST_ALLOWED_USERS` = the same 4 users, `MATTERMOST_ALLOW_ALL_USERS=false`,
       gateway `running` with `mattermost: connected`, and 0 ERROR/Traceback lines
-      in `gateway.log`/`errors.log` (only the pre-existing root / non-persistent
-      `~/.hermes` security-audit warnings).
+      in `gateway.log`/`errors.log` (only the root / non-persistent `~/.hermes`
+      security-audit warnings that this run started with; both are fixed now).
 
-      Note: each recreate resets `/root/.hermes`, so earlier gateway logs are lost;
-      the scope state on the `scope-state` volume is not.
+      Note: the Hermes home (`/home/hermes/.hermes`) and the scope state
+      (`/var/lib/nabat-scope`) both live on docker volumes, so gateway logs and
+      allowlist deltas survive recreation. Older runs used the ephemeral
+      `/root/.hermes`, which no longer exists.
 
 
 ### 4c. Sprint Lifecycle
