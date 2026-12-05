@@ -21,9 +21,10 @@ services:
       # For Jira Cloud instead of Server/DC PAT, set JIRA_USERNAME & JIRA_API_TOKEN in .env:
       - JIRA_USERNAME=${JIRA_USERNAME:-}
       - JIRA_API_TOKEN=${JIRA_API_TOKEN:-}
-      # Corporate CA support:
-      - REQUESTS_CA_BUNDLE=/etc/ssl/certs/company-ca.crt
-      - SSL_CERT_FILE=/etc/ssl/certs/company-ca.crt
+      # Use the system CA bundle for Jira's public certificate; the corporate CA
+      # remains mounted below for other internal endpoints.
+      - REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
     volumes:
       - ./certs/company-ca.crt:/etc/ssl/certs/company-ca.crt:ro
     command: ["--transport", "streamable-http", "--port", "9000"]
