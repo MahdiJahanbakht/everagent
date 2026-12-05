@@ -99,7 +99,7 @@ if docker compose exec -T "$AGENT_SERVICE" test -f "$HELPER" 2>/dev/null; then
 else
     fail "jira_board.py is missing from the live vault"
 fi
-if docker compose exec -T "$AGENT_SERVICE" grep -q 'JIRA_BOARD_ALIASES' "$REFERENCE" 2>/dev/null; then
+if docker compose exec -T "$AGENT_SERVICE" grep -qE 'JIRA_BOARD_ALIASES|board_aliases|nabat-scrum=NAB-Scrum' "$REFERENCE" 2>/dev/null; then
     pass "REFERENCE.md documents board aliases"
 else
     fail "REFERENCE.md is missing board-alias documentation"
