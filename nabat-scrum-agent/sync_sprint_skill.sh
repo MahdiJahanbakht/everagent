@@ -12,12 +12,13 @@
 #   ./sync_sprint_skill.sh
 #
 # Optional:
-#   TARGET_REF=04f0a67 AGENT_SERVICE=nabat-scrum-agent ./sync_sprint_skill.sh
+#   TARGET_REF=HEAD JIRA_BOARD_REF=04f0a67 AGENT_SERVICE=nabat-scrum-agent ./sync_sprint_skill.sh
 
 set -uo pipefail
 cd "$(dirname "$0")"
 
-TARGET_REF="${TARGET_REF:-04f0a67}"
+TARGET_REF="${TARGET_REF:-HEAD}"
+JIRA_BOARD_REF="${JIRA_BOARD_REF:-04f0a67}"
 AGENT_SERVICE="${AGENT_SERVICE:-nabat-scrum-agent}"
 SKILL_REL="vault/00_Agent_System/skills/sprint-lifecycle"
 LIVE_BASE="/workspace/vault/00_Agent_System/skills/sprint-lifecycle"
@@ -40,15 +41,18 @@ if [[ -z "$(docker compose ps -q "$AGENT_SERVICE" 2>/dev/null || true)" ]]; then
 fi
 mkdir -p "$BACKUP_DIR"
 echo "Backups: $BACKUP_DIR"
-echo "Target ref: $TARGET_REF"
+echo "Docs/helper target ref: $TARGET_REF"
+echo "jira_board.py target ref: $JIRA_BOARD_REF"
 
 for file in "${FILES[@]}"; do
     target="$BACKUP_DIR/target-$file"
     live="$BACKUP_DIR/live-$file"
     scaffold="$BACKUP_DIR/scaffold-$file"
+    ref="$TARGET_REF"
+    [[ "$file" == "jira_board.py" ]] && ref="$JIRA_BOARD_REF"
 
-    if ! git show "$TARGET_REF:nabat-scrum-agent/$SKILL_REL/$file" > "$target"; then
-        fail "$file: cannot read $TARGET_REF:$SKILL_REL/$file"
+    if ! git show "$ref:nabat-scrum-agent/$SKILL_REL/$file" > "$target"; then
+        fail "$file: cannot read $ref:$SKILL_REL/$file"
         continue
     fi
 

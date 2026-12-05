@@ -21,24 +21,28 @@ recreate, restart, or cron creation.
 
 ## Known dependency / conflict
 
-The enhanced docs and helper behavior are now committed together in `a800272`
+The enhanced docs and helper behavior are committed in `a800272`
 (`REFERENCE.md`, `SKILL.md`, `sprint_state.py`, `test_sprint_state.py`).
-The previous target/image commit `04f0a67` does **not** contain those helper
-enhancements, so do not build from `04f0a67` alone.
+The activation candidate is `94908a9` (entrypoint cron fix, sync/verifier, and
+this checklist), based on `a800272`. The previous target/image commit
+`04f0a67` does **not** contain the helper enhancements, so do not build from
+`04f0a67` alone.
 
 `jira_board.py` remains unchanged at `04f0a67` (hash
-`26d978aa7a9f…`).
+`26d978aa7a9f…`). The sync helper now defaults to `TARGET_REF=HEAD` for docs and
+`JIRA_BOARD_REF=04f0a67` for `jira_board.py`.
 
 ## Pre-checks
 
-- [ ] Review and approve commit `a800272` together with the working-tree
-  `entrypoint.sh` cron diff:
+- [ ] Review and approve commits `a800272` and `94908a9`:
   - `a800272`: docs, `sprint_state.py`, and tests.
-  - `entrypoint.sh`: positional cron registration and visible failures.
+  - `94908a9`: positional cron registration, visible failures, sync/verifier,
+    and this checklist.
   - `jira_board.py` is unchanged from `04f0a67`.
-- [ ] Confirm the approved docs patch is committed and matches the live vault:
+- [ ] Confirm the approved commits are pushed and the live vault matches them:
   ```bash
   git log -1 --oneline
+  git show --stat 94908a9
   git diff --check
   git diff --stat a800272^..a800272
   sha256sum nabat-scrum-agent/vault/00_Agent_System/skills/sprint-lifecycle/{REFERENCE.md,SKILL.md}
@@ -101,9 +105,9 @@ enhancements, so do not build from `04f0a67` alone.
   docker compose exec -T nabat-scrum-agent \
     sh -c 'test -f /root/.hermes/cron/jobs.json && echo jobs-present || echo jobs-absent'
   ```
-- [ ] Confirm the activation candidate commit exists and contains the entrypoint
-  fix plus approved sync/verifier/checklist changes, on top of `a800272`. Do not
-  rebuild from uncommitted files (or from `04f0a67` alone).
+- [ ] Confirm the activation candidate `94908a9` is based on `a800272` and
+  contains the entrypoint fix plus approved sync/verifier/checklist changes.
+  Do not rebuild from uncommitted files (or from `04f0a67` alone).
 - [ ] Back up safely (do not commit `.env`):
   ```bash
   cp .env .env.bak-$(date +%F)
@@ -115,15 +119,15 @@ enhancements, so do not build from `04f0a67` alone.
   docker compose ps
   docker compose exec -T nabat-scrum-agent hermes cron list
   ```
-- [ ] Record explicit approval: approver, date, commit(s) (`a800272` plus the
-  activation commit containing the entrypoint fix), and the exact
-  build/recreate commands approved.
+- [ ] Record explicit approval: approver, date, commits (`a800272` and
+  `94908a9`), and the exact build/recreate commands approved.
 
 ## Rebuild / recreate steps (only after approval)
 
-- [ ] Commit the activation candidate on top of `a800272` (entrypoint fix +
-  sync/verifier/checklist changes). Do not build from `04f0a67` alone; that
-  commit lacks the helper enhancements.
+- [ ] Use commit `94908a9`; it is already committed and pushed. If any approved
+  file changed during review, commit a new activation candidate and update this
+  checklist. Do not build from `04f0a67` alone; that commit lacks the helper
+  enhancements.
 - [ ] Build the agent image:
   ```bash
   cd nabat-scrum-agent
@@ -219,9 +223,8 @@ enhancements, so do not build from `04f0a67` alone.
 ## Rollback
 
 - [ ] Keep commit `a800272` (docs/helper/tests) unless the docs/helper are also
-  implicated. Roll back the runtime image and, if needed, revert only the
-  activation candidate commit containing the entrypoint/sync/verifier/checklist
-  changes.
+  implicated. If the activation candidate itself must be undone, revert only
+  `94908a9`; keep `a800272` and the live vault docs.
 - [ ] Restore `.env` from the pre-activation backup.
 - [ ] Restore the previous image:
   ```bash
