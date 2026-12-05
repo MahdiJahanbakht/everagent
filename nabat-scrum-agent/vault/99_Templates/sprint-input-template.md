@@ -18,6 +18,7 @@ Sprint-
 ## Sprint Duration
 - **Start Date:** YYYY-MM-DD
 - **End Date:** YYYY-MM-DD
+  <!-- Close date: the sprint is completed at 00:05 on this date. Must be after Start Date. -->
 
 ## Team Capacity
 <!-- Total available developer-hours for this sprint. -->

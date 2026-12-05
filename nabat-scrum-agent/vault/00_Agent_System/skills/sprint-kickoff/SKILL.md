@@ -1,6 +1,6 @@
 ---
 name: sprint-kickoff
-description: Parse a Markdown sprint plan, validate completeness, sync to Jira, scaffold the sprint folder in the Obsidian vault, commit/push to Git, and post a kickoff summary in Mattermost. Admin-only.
+description: Parse a Markdown sprint plan, register the sprint, validate completeness, sync to Jira, scaffold the sprint folder in the Obsidian vault, commit/push to Git, and post a kickoff summary in Mattermost. Admin-only.
 trigger: admin-only
 schedule: manual
 ---
@@ -44,6 +44,27 @@ If there are **blocking** validation errors (missing required fields, unknown as
 
 If there are only **warnings** (capacity overload), report them and ask the admin to confirm proceeding.
 
+### Step 2.5 — Register the Sprint
+
+The sprint registry (`01_Sprints/sprint-registry.yaml`) is the source of truth for sprint number, dates, and lifecycle. Register the plan before creating Jira tasks. The plan's **End Date is the close date**: the sprint is completed at 00:05 on that date, and it must be after the Start Date.
+
+1. Read `01_Sprints/sprint-registry.yaml`.
+2. If a sprint with the plan's **Sprint Name** exists:
+   - Require its `start_date` and `end_date` to match the plan. If they differ, stop and ask the admin to fix the plan or update the sprint with `sprint-lifecycle`.
+   - If its `goal` differs from the plan, update it with `sprint-lifecycle update --number <number> --goal "<Sprint Goal>"`.
+   - Use its `number`.
+3. If no sprint with that name exists, create it with the `sprint-lifecycle` helper:
+   ```bash
+   python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py create \
+     --start "<Start Date>" --end "<End Date>" \
+     --name "<Sprint Name>" --goal "<Sprint Goal>" \
+     --actor "<admin>" \
+     --registry /workspace/vault/01_Sprints/sprint-registry.yaml \
+     --timezone "<config sprint.timezone>"
+   ```
+   The helper assigns the next number, validates the dates, and rejects overlaps with another non-completed sprint. If it returns `ERROR:`, report it to the admin and stop. If `sprint.timezone` is empty or unresolved, omit `--timezone` so the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`.
+4. Record the sprint number for the kickoff summary. Do not create Jira tasks until the sprint is registered.
+
 ### Step 3 — Create/Update Jira Tasks
 
 For each task in the plan:
@@ -73,6 +94,7 @@ Create the following structure in the vault:
 ```markdown
 # <Sprint_Name>
 
+**Sprint:** #<number>
 **Goal:** <Sprint Goal>
 **Duration:** <Start Date> → <End Date>
 
@@ -109,7 +131,7 @@ Create the following structure in the vault:
 
 ### Step 5 — Git Commit & Push
 
-1. Stage all new/modified vault files: `git add 01_Sprints/<Sprint_Name>/`
+1. Stage all new/modified vault files: `git add 01_Sprints/sprint-registry.yaml 01_Sprints/<Sprint_Name>/`
 2. Commit: `git commit -m "Sprint kickoff: <Sprint_Name>"`
 3. Push: `git push origin main`
 4. If push fails: `git pull --rebase && git push`. If that also fails, alert the admin via Mattermost with the error details.
@@ -119,7 +141,7 @@ Create the following structure in the vault:
 Post to the **team channel** (`config.yaml → gateway.mattermost.listen_channels[0]`):
 
 ```markdown
-🚀 **Sprint Kickoff: <Sprint_Name>**
+🚀 **Sprint Kickoff: <Sprint_Name>** (#<number>)
 
 **Goal:** <Sprint Goal>
 **Duration:** <Start Date> → <End Date>

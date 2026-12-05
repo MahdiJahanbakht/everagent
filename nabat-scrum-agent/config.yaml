@@ -107,6 +107,7 @@ gateway:
       allowlists:
         admin_only:
           - sprint-kickoff
+          - sprint-lifecycle
           - agent-backlog-groomer
           - edit-skill
           - edit-core-memory
@@ -154,6 +155,11 @@ jira:
   project_keys:
     - ${JIRA_PROJECT_KEY}
 
+# ── Sprint Lifecycle ────────────────────────────────────────────────────────
+sprint:
+  registry: /workspace/vault/01_Sprints/sprint-registry.yaml
+  timezone: ${SPRINT_TIMEZONE}        # IANA zone; set in .env (default Asia/Tehran)
+
 # ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
 schedules:
   nightly-audit:
@@ -165,6 +171,11 @@ schedules:
     cron: "0 12 * * *"                # 12:00 daily
     skill: daily-management-report
     description: Generate 48-hour management report with Mermaid diagrams
+
+  sprint-lifecycle-tick:
+    cron: "5 0 * * *"                 # 00:05 daily
+    skill: sprint-lifecycle
+    description: Auto-start and auto-end sprints on their dates
 
 # ── Thresholds (Anomaly Detection) ──────────────────────────────────────────
 thresholds:

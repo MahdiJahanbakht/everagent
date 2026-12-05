@@ -161,9 +161,20 @@ member of `MM_ADMIN_USERS`, send:
       the scope state on the `scope-state` volume is not.
 
 
+### 4c. Sprint Lifecycle
+- [ ] An admin DM `sprint create ...` creates the next number in `01_Sprints/sprint-registry.yaml`
+- [ ] A non-admin receives the admin-only refusal from `sprint-lifecycle` and the registry is unchanged
+- [ ] A non-admin can use `check-sprint-status` to list sprints and view one sprint
+- [ ] The 00:05 tick starts a due sprint and posts one announcement to the team channel
+- [ ] The 00:05 tick completes an active sprint at 00:05 on its end date
+- [ ] `SPRINT_TIMEZONE=Asia/Tehran` makes the tick and date logic use Tehran time
+- [ ] A failed announcement post is retried by the next tick
+- [ ] `sprint update` changes only the fields the admin named
+
 ### 5. RBAC & Permissions
 - [ ] Admin user can trigger `sprint-kickoff` command
 - [ ] Non-admin user is rejected from `sprint-kickoff` with a polite message
+- [ ] Non-admin user is rejected from `sprint-lifecycle` mutations with a polite message
 - [ ] Non-admin user can use `check-sprint-status` (all_users allowlist)
 - [ ] Write-approval gate prevents unauthorized skill modifications
 

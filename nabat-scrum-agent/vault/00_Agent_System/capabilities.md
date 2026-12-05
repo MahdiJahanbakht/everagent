@@ -9,6 +9,8 @@
 | Skill | Status | Trigger | Schedule | Description |
 |-------|--------|---------|----------|-------------|
 | `sprint-kickoff` | active | admin-only command | manual | Parse sprint plan, validate, sync to Jira, scaffold vault, post kickoff |
+| `sprint-lifecycle` | active | admin-only command + cron | `5 0 * * *` | Create/start/end/update sprints; auto-transition on dates |
+| `check-sprint-status` | active | all-users command | manual | Read-only sprint list/status for any team member |
 | `nightly-audit-and-ping` | active | cron | `0 20 * * *` | Jira ↔ GitLab audit, consolidated developer DMs |
 | `daily-management-report` | active | cron | `0 12 * * *` | 48-hour management report with Mermaid diagrams |
 | `agent-backlog-groomer` | active | admin-only command | manual | Capture & refine improvement requests via Grill Mode |

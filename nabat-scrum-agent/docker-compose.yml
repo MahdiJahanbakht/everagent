@@ -42,6 +42,9 @@ services:
     depends_on:
       - jira-mcp
     env_file: .env
+    environment:
+      - TZ=${SPRINT_TIMEZONE:-Asia/Tehran}
+      - SPRINT_TIMEZONE=${SPRINT_TIMEZONE:-Asia/Tehran}
     volumes:
       # Persistent vault (survives container recreation)
       - vault-data:/workspace/vault

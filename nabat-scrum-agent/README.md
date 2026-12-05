@@ -43,10 +43,12 @@ nabat-scrum-agent/
     │   ├── capabilities.md       # Active skill registry
     │   └── skills/
     │       ├── sprint-kickoff/
+    │       ├── sprint-lifecycle/
+    │       ├── check-sprint-status/
     │       ├── nightly-audit-and-ping/
     │       ├── daily-management-report/
     │       └── agent-backlog-groomer/
-    ├── 01_Sprints/               # Per-sprint data
+    ├── 01_Sprints/               # Per-sprint data + sprint registry
     ├── 02_Daily_Reports/         # Archived reports
     └── 99_Templates/             # Input templates
 ```
@@ -56,6 +58,8 @@ nabat-scrum-agent/
 | Skill | Trigger | Schedule | Description |
 |-------|---------|----------|-------------|
 | sprint-kickoff | Admin command | Manual | Parse sprint plan → Jira + vault + Mattermost |
+| sprint-lifecycle | Admin command + cron | 00:05 daily | Create/start/end/update sprints; auto transition on dates |
+| check-sprint-status | All users | Manual | Read-only sprint list/status |
 | nightly-audit-and-ping | Cron | 20:00 daily | Jira ↔ GitLab audit, polite developer DMs |
 | daily-management-report | Cron | 12:00 daily | 48h report with Mermaid diagrams |
 | agent-backlog-groomer | Admin command | Manual | Capture/refine/stage improvements |

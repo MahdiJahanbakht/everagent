@@ -261,6 +261,14 @@ if ! hermes cron list 2>/dev/null | grep -q "daily-management-report"; then
         --prompt "Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, and post to Mattermost." \
         2>/dev/null || true
 fi
+# Sprint lifecycle tick. The scheduler runs in the container timezone
+# (docker-compose sets TZ=$SPRINT_TIMEZONE), so 00:05 here is 00:05 in the
+# team's configured zone.
+if ! hermes cron list 2>/dev/null | grep -q "sprint-lifecycle-tick"; then
+    hermes cron create --name "sprint-lifecycle-tick" --schedule "5 0 * * *" \
+        --prompt "Run the sprint-lifecycle skill in tick mode: execute its tick helper, post pending start/end announcements to the team channel, mark them announced, alert admins about anomalies, and commit/push the sprint registry." \
+        2>/dev/null || true
+fi
 
 # ── 5. Start Hermes gateway ──────────────────────────────────────────────────
 log "Starting Hermes gateway..."
