@@ -10,6 +10,7 @@ sprints:
   - number: 12
     name: Sprint-12
     goal: "Ship the auth hardening"
+    method: scrum             # scrum | kanban
     start_date: "2026-01-05"
     end_date: "2026-01-18"
     status: active            # planned | active | completed
@@ -29,7 +30,7 @@ sprints:
       - PROJ-142
 ```
 
-**Fields.** `number` is sequential and never reused. `name` defaults to `Sprint-<number>`. `start_date` and `end_date` are calendar dates (`YYYY-MM-DD`). `status` moves only `planned → active → completed`. `announcements` records whether the team channel has seen the start/end post; a false value makes the next tick retry. `origin`, `carried_from`, and `carried_task_keys` describe an automatic rollover. `jira_sprint_id` stores the Jira sprint created by the rollover migration.
+**Fields.** `number` is sequential and never reused. `name` defaults to `Sprint-<number>`. `method` is `scrum` (default) or `kanban`. `start_date` and `end_date` are calendar dates (`YYYY-MM-DD`). `status` moves only `planned → active → completed`. `announcements` records whether the team channel has seen the start/end post; a false value makes the next tick retry. `origin`, `carried_from`, and `carried_task_keys` describe an automatic rollover. `jira_sprint_id` stores the Jira sprint created by the rollover migration.
 
 **Date semantics.** `end_date` is the close date, not the last active day. A sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`; a sprint that starts and ends on the same date is invalid. Adjacent sprints are allowed: one may start on the day another closes.
 
@@ -46,10 +47,10 @@ Common options:
 
 | Command | Purpose |
 |---|---|
-| `create --start DATE --end DATE [--name TEXT] [--goal TEXT]` | Allocate the next number and create a sprint. Active immediately when `start_date ≤ today < end_date`. |
+| `create --start DATE --end DATE [--name TEXT] [--goal TEXT] [--method scrum\|kanban]` | Allocate the next number and create a sprint. `--method` defaults to `scrum`. Active immediately when `start_date ≤ today < end_date`. |
 | `start --number N` | Start a planned sprint that is due (`start_date ≤ today < end_date`). |
 | `end --number N` | Complete an active sprint now. |
-| `update --number N [--name TEXT] [--goal TEXT] [--start DATE] [--end DATE]` | Change admin-editable properties. |
+| `update --number N [--name TEXT] [--goal TEXT] [--method scrum\|kanban] [--start DATE] [--end DATE]` | Change admin-editable properties. Method changes are refused after a Jira sprint is attached or after completion. |
 | `list` | Every sprint, plus `next_number`. |
 | `status --number N` | One sprint with days-until-start or days-remaining. |
 | `tick` | Apply due transitions, create rollovers, report pending announcements/Jira migrations/anomalies. |
@@ -79,15 +80,38 @@ Every command prints JSON on success and `ERROR: ...` on stderr with exit code 2
 
 A planned sprint whose window ended (`end_date ≤ today`) while the agent was down is reported by `tick` as a `missed_window` anomaly; it is not guessed into a status.
 
+## Scrum vs Kanban
+
+`method` is per sprint:
+
+- **`scrum`** — the default. Jira sprint migration applies: the rollover skill creates/uses a Jira sprint on the scrum board, moves carried issue keys, and stores `jira_sprint_id`.
+- **`kanban`** — a timeboxed kanban iteration tracked in the registry and vault. Jira kanban boards do not have sprints, so the rollover **does not create a Jira sprint**; `pending_jira_migrations` excludes kanban sprints. Unfinished tasks are still carried in the vault overview and remain on the Jira kanban board.
+
+Admins set the method on create (`--method kanban`) or update it before the sprint has a Jira sprint attached. Completed sprint methods are historical. The automatic rollover inherits the closed sprint's method; to use a different method next, create the next sprint manually before the current one ends.
+
+### Jira board selection
+
+For scrum rollovers, the board is resolved by `jira_board.py` in this order:
+
+1. `jira.board_id` if it is a **scrum** board.
+2. `jira.board_name` after applying `jira.board_aliases` (comma-separated `alias=target` pairs), matched against the scrum boards returned by `getAgileBoards` (no project filter, `limit=50`) after lowercasing and removing spaces, hyphens, and underscores. `nabat-scrum=NAB-Scrum` resolves the alias; `NAB-Scrum` and `NAB_SCRUM` normalize to the same key. Exactly one match is required.
+3. If neither yields exactly one scrum board, the skill lists the boards, DMs the admins, and pauses Jira migration. The pending migrations stay queued until `.env` is updated with `JIRA_BOARD_NAME` or `JIRA_BOARD_ID`.
+
+The skill never silently picks the first board. Kanban iterations do not use a Jira board for sprint migration.
+
+Helper: `python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/jira_board.py --boards <json> [--board-id ID] [--board-name NAME] [--aliases "a=b,c=d"]`. Tests: `test_jira_board.py`.
+
 ## Rollover
 
 When the tick completes an active sprint on its end date and **no other non-completed sprint exists**, it creates a 14-day successor automatically:
 
 - `start_date` = the closed sprint's `end_date`; `end_date` = start + 14 days.
 - `name` increments the trailing number (`Sprint-09` → `Sprint-10`). With no trailing number it appends `-<new_number>` (for example `Auth Hardening-2`), with a unique fallback.
-- The sprint is `active` because its start date has arrived. `goal` is empty for the admin to fill.
+- The sprint is `active` because its start date has arrived.
+- `goal` is empty for the admin to fill.
+- The sprint inherits the closed sprint's `method`. A scrum rollover gets a Jira sprint; a kanban rollover does not.
 - Unfinished rows from the old sprint's `00_Sprint_Overview.md` are copied to the new sprint's overview; `Done`/closed/cancelled rows are skipped. `01_Daily_Clarifications.md` is scaffolded too.
-- The new record stores `origin: auto-rollover`, `carried_from`, and `carried_task_keys`. `pending_jira_migrations` tells the skill to create the Jira sprint, move the carried issue keys, close the old Jira sprint when known, and store the new `jira_sprint_id` with `attach-jira`.
+- The new record stores `origin: auto-rollover`, `carried_from`, and `carried_task_keys`. For scrum rollovers, `pending_jira_migrations` tells the skill to create the Jira sprint, move the carried issue keys, close the old Jira sprint when known, and store the new `jira_sprint_id` with `attach-jira`.
 - The team channel and admins are notified.
 
 No rollover happens if another planned or active sprint already exists. If the rollover window has also passed (`today ≥ old_end + 14`), the tick reports `rollover_window_missed` and leaves the decision to the admin. A manual `end` does not trigger rollover; only the automatic end-date tick does.
@@ -114,8 +138,10 @@ The registry is already updated when the tick prints `transitions` or `rollovers
 ## Files the skill owns
 
 - `01_Sprints/sprint-registry.yaml` — all sprint state.
-- `00_Agent_System/skills/sprint-lifecycle/sprint_state.py` — the helper.
-- `00_Agent_System/skills/sprint-lifecycle/test_sprint_state.py` — helper tests.
+- `00_Agent_System/skills/sprint-lifecycle/sprint_state.py` — the sprint state helper.
+- `00_Agent_System/skills/sprint-lifecycle/test_sprint_state.py` — sprint state helper tests.
+- `00_Agent_System/skills/sprint-lifecycle/jira_board.py` — Jira scrum board resolution (ID precedence, aliases, normalized names).
+- `00_Agent_System/skills/sprint-lifecycle/test_jira_board.py` — board resolution regression tests.
 
 `check-sprint-status` is the read-only, all-users skill. It calls this helper's `list` and `status` commands and never mutates the registry.
 

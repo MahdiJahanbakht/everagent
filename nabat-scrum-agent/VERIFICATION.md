@@ -169,6 +169,13 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] The 00:05 tick completes an active sprint at 00:05 on its end date
 - [ ] If no next sprint exists, the tick creates a 14-day rollover, carries unfinished tasks, and announces admins/team
 - [ ] A planned next sprint suppresses the automatic rollover
+- [ ] A kanban sprint can be created/updated and rollover inherits kanban without creating a Jira sprint
+- [ ] A scrum sprint creates/uses the Jira sprint on the scrum board
+- [ ] `JIRA_BOARD_NAME=NAB-Scrum` resolves to the scrum board `NAB-Scrum` (id 36)
+- [ ] `JIRA_BOARD_NAME=nabat-scrum` with `JIRA_BOARD_ALIASES=nabat-scrum=NAB-Scrum` also resolves to board 36
+- [ ] `JIRA_BOARD_ID` takes precedence over both board-name forms
+- [ ] `python3 -m unittest test_jira_board.py` passes (alias, direct name, ID precedence)
+- [ ] With no board name/id configured, admins are asked to choose and no Jira sprint is created
 - [ ] `SPRINT_TIMEZONE=Asia/Tehran` makes the tick and date logic use Tehran time
 - [ ] A failed announcement post is retried by the next tick
 - [ ] `sprint update` changes only the fields the admin named

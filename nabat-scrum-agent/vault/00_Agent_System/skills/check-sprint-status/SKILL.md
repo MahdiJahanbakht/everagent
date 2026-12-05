@@ -33,7 +33,7 @@ python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py
   --timezone <config sprint.timezone>
 ```
 
-Render a compact table sorted by number: `#`, name, status, `start → end`, goal. Mark the active sprint. If no sprint is active, say so. If the registry is empty, say no sprints have been created yet.
+Render a compact table sorted by number: `#`, name, method, status, `start → end`, goal. Mark the active sprint. If no sprint is active, say so. If the registry is empty, say no sprints have been created yet.
 
 **One sprint:**
 
@@ -44,7 +44,7 @@ python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py
   --timezone <config sprint.timezone>
 ```
 
-Show number, name, status, `start → end`, goal, and `days_until_start` or `days_remaining` from the JSON. For a completed sprint, show `ended_at` as well. Remember that `end_date` is the close date: the sprint is completed at 00:05 on that date.
+Show number, name, method, status, `start → end`, goal, and `days_until_start` or `days_remaining` from the JSON. For a completed sprint, show `ended_at` as well. Remember that `end_date` is the close date: the sprint is completed at 00:05 on that date.
 
 **Current sprint:** run `list`, find the sprint with `status == "active"`, and show it. If none is active, show the next planned sprint (earliest `start_date`).
 

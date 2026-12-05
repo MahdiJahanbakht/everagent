@@ -78,7 +78,7 @@ mcp_servers:
       # Agile boards & sprints (used by automatic rollover)
       - name: getAgileBoards
         description: Find Jira agile boards by project key or name
-        input: { project_key: string, board_type: string, board_name: string }
+        input: { project_key: string, board_type: string, board_name: string, limit: int }
         output: { boards: array }
       - name: getSprintsFromBoard
         description: List Jira sprints on a board
@@ -183,7 +183,9 @@ jira:
   base_url: ${JIRA_BASE_URL}
   project_keys:
     - ${JIRA_PROJECT_KEY}
-  board_id: ${JIRA_BOARD_ID}          # optional; discovered from the project if empty
+  board_id: ${JIRA_BOARD_ID}          # optional scrum board id; kanban iterations do not create Jira sprints
+  board_name: ${JIRA_BOARD_NAME}      # preferred scrum board name; case/separator-insensitive
+  board_aliases: ${JIRA_BOARD_ALIASES} # comma-separated alias=target pairs
 
 # ── Sprint Lifecycle ────────────────────────────────────────────────────────
 sprint:

@@ -15,6 +15,11 @@ Sprint-
 
 
 
+## Sprint Method
+<!-- Scrum (default) or Kanban. Kanban iterations do not create a Jira sprint. -->
+
+Scrum
+
 ## Sprint Duration
 - **Start Date:** YYYY-MM-DD
 - **End Date:** YYYY-MM-DD

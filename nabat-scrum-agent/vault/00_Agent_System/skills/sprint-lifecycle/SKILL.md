@@ -32,18 +32,20 @@ Helper: `python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint
 
 | Intent | Helper call (after the script path) |
 |---|---|
-| Create | `create --start YYYY-MM-DD --end YYYY-MM-DD [--name "..."] [--goal "..."] --actor @admin` |
+| Create | `create --start YYYY-MM-DD --end YYYY-MM-DD [--name "..."] [--goal "..."] [--method scrum\|kanban] --actor @admin` |
 | Start | `start --number N --actor @admin` |
 | End / close | `end --number N --actor @admin` |
-| Update | `update --number N [--name "..."] [--goal "..."] [--start ...] [--end ...] --actor @admin` |
+| Update | `update --number N [--name "..."] [--goal "..."] [--method scrum\|kanban] [--start ...] [--end ...] --actor @admin` |
 
 Always pass `--registry /workspace/vault/01_Sprints/sprint-registry.yaml` and `--timezone <config sprint.timezone>`. If `sprint.timezone` is empty or still contains `${...}`, omit `--timezone`; the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`. Read the JSON result.
 
 **Date rule:** a sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`.
 
-**Create** assigns the next number, so never ask the admin for one. Default the name to `Sprint-<number>` when they don't give one. An empty goal is valid. If the admin asks for a specific number, explain that the next number is assigned automatically.
+**Create** assigns the next number, so never ask the admin for one. Default the name to `Sprint-<number>` when they don't give one. An empty goal is valid. The iteration method defaults to **scrum**; pass `--method kanban` only when the admin explicitly asks for a kanban iteration. If the admin asks for a specific number, explain that the next number is assigned automatically.
 
-**Update** changes only the fields the admin named.
+**Update** changes only the fields the admin named. A method change is allowed only before a Jira sprint is attached and before the sprint is completed.
+
+**Choose Jira board:** If an admin names a Jira board (or sends its ID) while scrum rollover migrations are pending, resolve it as a scrum board with the same `getAgileBoards` + `jira_board.py` call, overriding the name/ID with the admin's choice. Run the Jira migration steps for each pending scrum rollover and `attach-jira` each. Find pending scrum rollovers with `list`: `origin == auto-rollover`, `method == scrum`, and no `jira_sprint_id`. Then tell the admin to set `JIRA_BOARD_NAME=<name>` (or `JIRA_BOARD_ID=<id>`) in `.env` for future ticks. If the choice is ambiguous or not scrum, list the boards and ask again.
 
 **Start early:** `start` accepts a planned sprint only when today is on or after its start date. To start a future sprint now, run `update --start <today>`; the helper activates it and returns `transitioned_to: active`. Do not call `start` afterward.
 
@@ -78,13 +80,22 @@ Rollover:
 ```
 🔄 **Sprint rollover: <old_name> → <new_name>**
 <old_name> ended on <old_end>. No next sprint was scheduled, so **<new_name>** started automatically (<new_start> → <new_end>).
+**Method:** <new_method>
 **Carried over:** <N> unfinished task(s) — <keys or "none found">.
 **Goal:** <new_goal or "not set — admin can update.">
 ```
 
 Admin rollover DM:
 ```
-⚠️ Sprint rollover: <old_name> ended and no next sprint existed. I created **<new_name>** (<new_start> → <new_end>) and carried over <N> task(s). Please review the goal and the Jira sprint.
+⚠️ Sprint rollover: <old_name> ended and no next sprint existed. I created **<new_name>** (<new_start> → <new_end>, <new_method>) and carried over <N> task(s). Please review the goal and the Jira sprint.
+```
+
+Board choice DM:
+```
+⚠️ No Jira scrum board is configured for automatic sprint rollover. Which board should I use?
+• <id> — <name> (<type>)
+...
+Reply with the board name or ID, then set `JIRA_BOARD_NAME=<name>` (or `JIRA_BOARD_ID=<id>`) in `.env` so future ticks remember it.
 ```
 
 After a successful post, run `mark-announced --number N --event start|end --actor <admin or scheduler>`. If the post fails, report the failure to the admin and leave the flag unset so the next tick retries.
@@ -125,8 +136,19 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
      `mark-announced --number <new.number> --event start --actor scheduler`
    - Do not send the generic start/end messages for these two events.
 
-2. **Jira migration.** For each item in `pending_jira_migrations`:
-   - Find the board: use `config.yaml → jira.board_id`; if empty, call `getAgileBoards` with `project_key=<config jira.project_keys[0]>`, `board_type="scrum"` and use the first board.
+2. **Jira migration.** For each item in `pending_jira_migrations` (these are scrum-only):
+   - Resolve the board with the board helper:
+     1. Call `getAgileBoards` with `limit=50` (no project filter) and write the JSON to `/tmp/jira-boards.json`.
+     2. Run:
+        ```bash
+        python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/jira_board.py \
+          --boards /tmp/jira-boards.json \
+          --board-id "<config jira.board_id>" \
+          --board-name "<config jira.board_name>" \
+          --aliases "<config jira.board_aliases>"
+        ```
+        The helper applies board-ID precedence, aliases, and normalized scrum-board matching. Use the returned `board.id`/`board.name`.
+     3. If it exits non-zero, its stderr lists the available scrum boards. DM the admins with that list and the Board choice DM, and stop the Jira migration. Do not pick the first board. Leave `jira_sprint_id` unset so the next tick retries after `.env` is updated.
    - Look for a Jira sprint named `<name>` with `getSprintsFromBoard`; use it if it is `future` or `active`. If none exists (or only a closed one does), create it with `createSprint` using `board_id`, `name`, `start_date="<start_date>T00:00:00.000+03:30"`, `end_date="<end_date>T00:00:00.000+03:30"`, and the registry goal (empty is fine).
    - If `carried_task_keys` is empty, call `getBoardIssues` with JQL `sprint = "<carried_from>" AND statusCategory != Done` and use the returned issue keys.
    - Move the keys with `addIssuesToSprint(sprint_id=<new_id>, issue_keys="<comma-separated>")`.
@@ -135,6 +157,8 @@ The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_
    - If any Jira call fails, report it to the admins/management channel and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete.
 
    The MCP server may expose these agile tools with snake_case names: `get_agile_boards`, `get_sprints_from_board`, `get_board_issues`, `create_sprint`, `update_sprint`, `add_issues_to_sprint`.
+
+   Kanban rollovers do **not** appear in `pending_jira_migrations`; do not create a Jira sprint for them. The registry and vault iteration are the record of a kanban iteration.
 
 3. **Other pending announcements.** For each `pending_announcements` item not covered by a rollover:
    - If it is a `start` event whose sprint has `origin: auto-rollover`, use the rollover template and DM admins. This is a retry of a failed rollover announcement.

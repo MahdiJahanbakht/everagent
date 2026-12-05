@@ -22,6 +22,7 @@ Before proceeding, verify:
 Parse the submitted Markdown and extract:
 - **Sprint Name** (must be non-empty; used as folder name and Jira sprint name)
 - **Sprint Goal** (must be non-empty)
+- **Sprint Method** (`Scrum` or `Kanban`; default `Scrum` when omitted)
 - **Start Date** and **End Date** (must be valid dates)
 - **Team Capacity** table (developer names + available hours)
 - **Tasks** — for each task, extract and validate ALL of these fields:
@@ -52,12 +53,14 @@ The sprint registry (`01_Sprints/sprint-registry.yaml`) is the source of truth f
 2. If a sprint with the plan's **Sprint Name** exists:
    - Require its `start_date` and `end_date` to match the plan. If they differ, stop and ask the admin to fix the plan or update the sprint with `sprint-lifecycle`.
    - If its `goal` differs from the plan, update it with `sprint-lifecycle update --number <number> --goal "<Sprint Goal>"`.
+   - If its `method` differs, update it with `sprint-lifecycle update --number <number> --method <scrum|kanban>`. If the helper refuses because the sprint is completed or already has a Jira sprint, stop and ask the admin to create a new sprint.
    - Use its `number`.
 3. If no sprint with that name exists, create it with the `sprint-lifecycle` helper:
    ```bash
    python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py create \
      --start "<Start Date>" --end "<End Date>" \
      --name "<Sprint Name>" --goal "<Sprint Goal>" \
+     --method "<Sprint Method>" \
      --actor "<admin>" \
      --registry /workspace/vault/01_Sprints/sprint-registry.yaml \
      --timezone "<config sprint.timezone>"
@@ -76,7 +79,7 @@ For each task in the plan:
    - `summary`: The task title
    - `description`: Formatted Markdown with Cause, Proposed Solution, and Acceptance Criteria sections
    - `assignee`: The Jira username
-   - Custom fields as appropriate (story points, sprint)
+   - Custom fields as appropriate (story points, sprint). For a kanban iteration, do not set a Jira sprint field; tasks stay on the kanban board.
 
 Log each created/updated task key (e.g., `PROJ-42`) for the summary.
 
@@ -101,6 +104,7 @@ Otherwise create the following structure in the vault:
 
 **Sprint:** #<number>
 **Goal:** <Sprint Goal>
+**Method:** <Sprint Method>
 **Duration:** <Start Date> → <End Date>
 
 ## Tasks
@@ -149,6 +153,7 @@ Post to the **team channel** (`config.yaml → gateway.mattermost.listen_channel
 🚀 **Sprint Kickoff: <Sprint_Name>** (#<number>)
 
 **Goal:** <Sprint Goal>
+**Method:** <Sprint Method>
 **Duration:** <Start Date> → <End Date>
 
 **Tasks:** <N> tasks across <M> developers

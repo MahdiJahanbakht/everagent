@@ -64,7 +64,7 @@ nabat-scrum-agent/
 | Skill | Trigger | Schedule | Description |
 |-------|---------|----------|-------------|
 | sprint-kickoff | Admin command | Manual | Parse sprint plan → Jira + vault + Mattermost |
-| sprint-lifecycle | Admin command + cron | 00:05 daily | Create/start/end/update sprints; auto transition + 14-day rollover |
+| sprint-lifecycle | Admin command + cron | 00:05 daily | Create/start/end/update Scrum/Kanban sprints; auto transition + 14-day rollover |
 | check-sprint-status | All users | Manual | Read-only sprint list/status |
 | nightly-audit-and-ping | Cron | 20:00 daily | Jira ↔ GitLab audit, polite developer DMs |
 | daily-management-report | Cron | 12:00 daily | 48h report with Mermaid diagrams |

@@ -30,6 +30,8 @@ DEFAULT_REGISTRY = (
 )
 DEFAULT_TIMEZONE = "Asia/Tehran"
 STATUSES = ("planned", "active", "completed")
+METHODS = ("scrum", "kanban")
+DEFAULT_METHOD = "scrum"
 DONE_STATUSES = {"done", "completed", "closed", "resolved", "cancelled", "canceled"}
 ROLLOVER_DAYS = 14
 HEADER = "# Sprint registry — managed by the sprint-lifecycle skill. Mutate via its helper.\n"
@@ -115,6 +117,11 @@ def _normalise(sprint: dict) -> dict:
     if status not in STATUSES:
         raise SprintError(f"sprint {number} has unknown status {status!r}")
     sprint["status"] = status
+
+    method = str(sprint.get("method") or DEFAULT_METHOD).lower()
+    if method not in METHODS:
+        raise SprintError(f"sprint {number} has unknown method {method!r}")
+    sprint["method"] = method
 
     for key in ("created_at", "started_at", "ended_at", "updated_at"):
         sprint[key] = _iso(sprint.get(key))
@@ -353,6 +360,9 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
     start = _date(args.start, "--start")
     end = _date(args.end, "--end")
     today = _today(args)
+    method = str(getattr(args, "method", None) or DEFAULT_METHOD).lower()
+    if method not in METHODS:
+        raise SprintError(f"method must be one of {METHODS}, got {method!r}")
     if end <= start:
         raise SprintError("--end must be after --start")
     if end <= today:
@@ -376,6 +386,7 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
         "number": number,
         "name": (args.name or "").strip() or f"Sprint-{number}",
         "goal": args.goal or "",
+        "method": method,
         "start_date": start.isoformat(),
         "end_date": end.isoformat(),
         "status": status,
@@ -469,6 +480,20 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
         changes["name"] = name
     if args.goal is not None:
         changes["goal"] = args.goal
+    if getattr(args, "method", None) is not None:
+        method = str(args.method).lower()
+        if method not in METHODS:
+            raise SprintError(f"method must be one of {METHODS}, got {method!r}")
+        if sprint["status"] == "completed":
+            raise SprintError(
+                f"sprint {sprint['number']} is completed; its method is historical"
+            )
+        if sprint.get("jira_sprint_id"):
+            raise SprintError(
+                "cannot change method after a Jira sprint is attached; "
+                "create a new sprint instead"
+            )
+        changes["method"] = method
 
     start = _date(sprint["start_date"], "start_date")
     end = _date(sprint["end_date"], "end_date")
@@ -656,6 +681,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
             "number": new_number,
             "name": new_name,
             "goal": "",
+            "method": old.get("method") or DEFAULT_METHOD,
             "start_date": new_start.isoformat(),
             "end_date": new_end.isoformat(),
             "status": new_status,
@@ -698,6 +724,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                 "old": {
                     "number": old["number"],
                     "name": old["name"],
+                    "method": old.get("method") or DEFAULT_METHOD,
                     "start_date": old["start_date"],
                     "end_date": old["end_date"],
                     "goal": old["goal"],
@@ -725,11 +752,16 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
 
     pending_jira: list[dict] = []
     for sprint in sorted(data["sprints"], key=lambda item: item["number"]):
-        if sprint.get("origin") == "auto-rollover" and not sprint.get("jira_sprint_id"):
+        if (
+            sprint.get("origin") == "auto-rollover"
+            and sprint.get("method") == "scrum"
+            and not sprint.get("jira_sprint_id")
+        ):
             pending_jira.append(
                 {
                     "number": sprint["number"],
                     "name": sprint["name"],
+                    "method": sprint.get("method"),
                     "start_date": sprint["start_date"],
                     "end_date": sprint["end_date"],
                     "goal": sprint["goal"],
@@ -799,6 +831,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--end", required=True)
     create.add_argument("--name", default=None)
     create.add_argument("--goal", default=None)
+    create.add_argument("--method", choices=METHODS, default=DEFAULT_METHOD)
 
     start = subparsers.add_parser("start", parents=[common])
     start.add_argument("--number", type=int, required=True)
@@ -810,6 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--number", type=int, required=True)
     update.add_argument("--name", default=None)
     update.add_argument("--goal", default=None)
+    update.add_argument("--method", choices=METHODS, default=None)
     update.add_argument("--start", default=None)
     update.add_argument("--end", default=None)
 

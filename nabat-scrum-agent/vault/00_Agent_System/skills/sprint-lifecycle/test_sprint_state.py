@@ -79,6 +79,54 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(listed["next_number"], 3)
         self.assertEqual([s["number"] for s in listed["sprints"]], [1, 2])
 
+    def test_create_defaults_to_scrum(self):
+        created = self.create()
+        self.assertEqual(created["sprint"]["method"], "scrum")
+
+    def test_create_and_update_kanban_method(self):
+        created = self.create(method="kanban")
+        self.assertEqual(created["sprint"]["method"], "kanban")
+        updated = self.ok(
+            "update", "--number", "1", "--method", "scrum", "--today", "2026-01-01"
+        )
+        self.assertEqual(updated["sprint"]["method"], "scrum")
+
+    def test_invalid_method_is_rejected(self):
+        result = self.cli(
+            "create",
+            "--start",
+            "2026-01-05",
+            "--end",
+            "2026-01-18",
+            "--today",
+            "2026-01-01",
+            "--method",
+            "waterfall",
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid choice", result.stderr)
+
+    def test_update_method_rejected_for_completed_sprint(self):
+        self.create(
+            start="2026-01-05",
+            end="2026-01-18",
+            today="2026-01-06",
+            method="kanban",
+        )
+        self.ok("end", "--number", "1", "--today", "2026-01-08")
+        error = self.fail_cli(
+            "update", "--number", "1", "--method", "scrum", "--today", "2026-01-08"
+        )
+        self.assertIn("completed", error)
+
+    def test_update_method_rejected_after_jira_attach(self):
+        self.create(method="kanban")
+        self.ok("attach-jira", "--number", "1", "--sprint-id", "10002")
+        error = self.fail_cli(
+            "update", "--number", "1", "--method", "scrum", "--today", "2026-01-01"
+        )
+        self.assertIn("Jira sprint", error)
+
     def test_create_activates_when_window_includes_today(self):
         created = self.create(start="2026-01-05", end="2026-01-18", today="2026-01-10")
         self.assertEqual(created["sprint"]["status"], "active")
@@ -315,6 +363,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(rollover["old"]["number"], 1)
         self.assertEqual(rollover["new"]["number"], 2)
         self.assertEqual(rollover["new"]["name"], "Sprint-2")
+        self.assertEqual(rollover["new"]["method"], "scrum")
         self.assertEqual(rollover["new"]["start_date"], "2026-01-19")
         self.assertEqual(rollover["new"]["end_date"], "2026-02-02")
         self.assertEqual(rollover["new"]["status"], "active")
@@ -334,6 +383,32 @@ class SprintStateTest(unittest.TestCase):
         again = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(again["rollovers"], [])
         self.assertEqual(len(self.load()["sprints"]), 2)
+
+    def test_rollover_inherits_kanban_method(self):
+        self.create(start="2026-01-05", end="2026-01-19", method="kanban")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+
+        self.assertEqual(result["rollovers"][0]["new"]["method"], "kanban")
+        self.assertEqual(result["pending_jira_migrations"], [])
+
+    def test_switching_scrum_rollover_to_kanban_skips_jira(self):
+        self.create(start="2026-01-05", end="2026-01-19")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(result["pending_jira_migrations"][0]["number"], 2)
+
+        self.ok(
+            "update",
+            "--number",
+            "2",
+            "--method",
+            "kanban",
+            "--today",
+            "2026-01-19",
+        )
+        after = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(after["pending_jira_migrations"], [])
 
     def test_rollover_is_skipped_when_next_sprint_exists(self):
         self.create(start="2026-01-05", end="2026-01-19")
