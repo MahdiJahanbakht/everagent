@@ -64,7 +64,7 @@ nabat-scrum-agent/
 - Hermes runs as the unprivileged `hermes` user (UID 1000). The entrypoint starts as root only long enough to trust the runtime CA and repair named-volume ownership, then drops privileges with `setpriv`.
 - `/home/hermes/.hermes` is backed by the `hermes-home` named volume, so sessions, memory, skills, cron jobs, and auth survive container recreation.
 - `vault-data`, `scope-state`, and `hermes-home` are chowned to `hermes:hermes` on startup.
-- On upgrade from the previous root-based layout, the old `/root/.hermes` state is not migrated; Hermes creates fresh state in the new volume. The vault and scope-state volumes are unchanged.
+- On upgrade from the previous root-based layout, back up `/root/.hermes` **before** recreating the container. That path was ephemeral in the container filesystem; the new `hermes-home` volume starts fresh and does not import it automatically. The vault and scope-state volumes are unchanged.
 
 Verify the posture:
 
