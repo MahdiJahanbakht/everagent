@@ -266,7 +266,7 @@ fi
 # team's configured zone.
 if ! hermes cron list 2>/dev/null | grep -q "sprint-lifecycle-tick"; then
     hermes cron create --name "sprint-lifecycle-tick" --schedule "5 0 * * *" \
-        --prompt "Run the sprint-lifecycle skill in tick mode: execute its tick helper, post pending start/end announcements to the team channel, mark them announced, alert admins about anomalies, and commit/push the sprint registry." \
+        --prompt "Run the sprint-lifecycle skill in tick mode: execute its tick helper, post pending start/end/rollover announcements, create the 14-day rollover sprint when no next sprint exists, migrate unfinished tasks to the new Jira sprint, alert admins and the team, and commit/push the registry and sprint folders." \
         2>/dev/null || true
 fi
 

@@ -16,6 +16,8 @@ services:
       - JIRA_URL=${JIRA_BASE_URL}
       - JIRA_PERSONAL_TOKEN=${JIRA_TOKEN}
       - JIRA_SSL_VERIFY=${JIRA_SSL_VERIFY:-true}
+      # Expose the agile board/sprint tools used by automatic rollover.
+      - TOOLSETS=all
       # For Jira Cloud instead of Server/DC PAT, set JIRA_USERNAME & JIRA_API_TOKEN in .env:
       - JIRA_USERNAME=${JIRA_USERNAME:-}
       - JIRA_API_TOKEN=${JIRA_API_TOKEN:-}

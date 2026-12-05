@@ -11,8 +11,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,8 @@ DEFAULT_REGISTRY = (
 )
 DEFAULT_TIMEZONE = "Asia/Tehran"
 STATUSES = ("planned", "active", "completed")
+DONE_STATUSES = {"done", "completed", "closed", "resolved", "cancelled", "canceled"}
+ROLLOVER_DAYS = 14
 HEADER = "# Sprint registry — managed by the sprint-lifecycle skill. Mutate via its helper.\n"
 
 
@@ -125,6 +128,13 @@ def _normalise(sprint: dict) -> dict:
         "start": bool(announcements.get("start", False)),
         "end": bool(announcements.get("end", False)),
     }
+    sprint["jira_sprint_id"] = str(sprint.get("jira_sprint_id") or "") or None
+    sprint["origin"] = str(sprint.get("origin") or "")
+    sprint["carried_from"] = str(sprint.get("carried_from") or "")
+    carried = sprint.get("carried_task_keys") or []
+    if isinstance(carried, str):
+        carried = [part.strip() for part in carried.split(",") if part.strip()]
+    sprint["carried_task_keys"] = [str(key) for key in carried]
     return sprint
 
 
@@ -197,6 +207,145 @@ def _check_overlap(
             )
 
 
+def _increment_name(name: str, new_number: int, existing: set[str]) -> str:
+    match = re.match(r"^(.*?)(\d+)$", name)
+    if match:
+        prefix, digits = match.groups()
+        candidate = f"{prefix}{int(digits) + 1:0{len(digits)}d}"
+    else:
+        candidate = f"{name}-{new_number}"
+    if candidate not in existing:
+        return candidate
+
+    fallback = f"Sprint-{new_number}"
+    if fallback not in existing:
+        return fallback
+    counter = 2
+    while f"{fallback}-{counter}" in existing:
+        counter += 1
+    return f"{fallback}-{counter}"
+
+
+def _other_non_completed(data: dict, exclude: int) -> dict | None:
+    return next(
+        (
+            sprint
+            for sprint in data["sprints"]
+            if sprint["number"] != exclude and sprint["status"] != "completed"
+        ),
+        None,
+    )
+
+
+def _parse_task_table(text: str) -> tuple[str, str, list[str], int] | None:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        lower = [cell.lower() for cell in cells]
+        if "key" not in lower or "status" not in lower:
+            continue
+
+        key_index = lower.index("key")
+        status_index = lower.index("status")
+        separator = ""
+        if index + 1 < len(lines) and re.fullmatch(
+            r"[|\-: ]+", lines[index + 1].strip()
+        ):
+            separator = lines[index + 1]
+
+        rows: list[str] = []
+        cursor = index + 2 if separator else index + 1
+        while cursor < len(lines) and lines[cursor].strip().startswith("|"):
+            row = lines[cursor]
+            row_cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+            if len(row_cells) > max(key_index, status_index):
+                status_key = re.sub(r"[^a-z]", "", row_cells[status_index].lower())
+                if status_key not in DONE_STATUSES:
+                    rows.append(row)
+            cursor += 1
+        return line, separator, rows, key_index
+    return None
+
+
+def _extract_keys(header: str, rows: list[str], key_index: int) -> list[str]:
+    keys: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        if len(cells) <= key_index:
+            continue
+        for key in re.findall(r"[A-Za-z][A-Za-z0-9_]*-\d+", cells[key_index]):
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+    return keys
+
+
+def _carry_vault_tasks(
+    args: argparse.Namespace, old: dict, new: dict
+) -> list[str]:
+    sprint_root = args.registry.parent
+    new_dir = sprint_root / new["name"]
+    new_dir.mkdir(parents=True, exist_ok=True)
+
+    clarifications = new_dir / "01_Daily_Clarifications.md"
+    if not clarifications.exists():
+        clarifications.write_text(
+            f"# Daily Clarifications — {new['name']}\n\n"
+            "> Developer responses to audit DMs are logged here chronologically.\n\n"
+            "---\n\n"
+            "<!-- Entries are appended by the nightly-audit-and-ping skill -->\n",
+            encoding="utf-8",
+        )
+
+    new_overview = new_dir / "00_Sprint_Overview.md"
+    if new_overview.exists():
+        parsed = _parse_task_table(new_overview.read_text(encoding="utf-8"))
+        return _extract_keys(parsed[0], parsed[2], parsed[3]) if parsed else []
+
+    header = "| # | Key | Title | Assignee | Hours | Status |"
+    separator = "|---|-----|-------|----------|-------|--------|"
+    rows: list[str] = []
+    key_index = 1
+    old_overview = sprint_root / old["name"] / "00_Sprint_Overview.md"
+    if old_overview.exists():
+        parsed = _parse_task_table(old_overview.read_text(encoding="utf-8"))
+        if parsed:
+            header, separator, rows, key_index = parsed
+
+    goal = new.get("goal") or "—"
+    content = [
+        f"# {new['name']}",
+        "",
+        f"**Sprint:** #{new['number']}",
+        f"**Goal:** {goal}",
+        f"**Duration:** {new['start_date']} → {new['end_date']}",
+        "",
+        f"## Tasks carried over from {old['name']}",
+        "",
+    ]
+    if rows:
+        content.append(header)
+        if separator:
+            content.append(separator)
+        content.extend(rows)
+    else:
+        content.append("No unfinished tasks were carried over.")
+    content.extend(
+        [
+            "",
+            "## Notes",
+            "",
+            "Auto-created because no next sprint was scheduled. Review the goal and reassign any work.",
+            "",
+        ]
+    )
+    new_overview.write_text("\n".join(content), encoding="utf-8")
+    return _extract_keys(header, rows, key_index)
+
+
 # ── Commands ─────────────────────────────────────────────────────────────────
 
 
@@ -237,6 +386,10 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
         "started_at": now if status == "active" else None,
         "ended_at": None,
         "announcements": {"start": False, "end": False},
+        "jira_sprint_id": None,
+        "origin": "",
+        "carried_from": "",
+        "carried_task_keys": [],
     }
     data["sprints"].append(sprint)
     save(args.registry, data)
@@ -398,6 +551,8 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
     now = _now()
     transitions: list[dict] = []
     anomalies: list[dict] = []
+    rollovers: list[dict] = []
+    completed_now: list[dict] = []
 
     # Complete overdue active sprints first, so a due planned sprint can start
     # in the same tick without a transient two-active state.
@@ -411,6 +566,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
             sprint["updated_at"] = now
             sprint["updated_by"] = "scheduler"
             sprint["announcements"]["end"] = False
+            completed_now.append(sprint)
             transitions.append(
                 {
                     "number": sprint["number"],
@@ -468,6 +624,90 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
             }
         )
 
+    # If a sprint just ended and nobody scheduled a successor, create a
+    # 14-day rollover sprint and carry unfinished vault tasks into it.
+    for old in completed_now:
+        if _other_non_completed(data, old["number"]):
+            continue
+
+        old_end = _date(old["end_date"], "end_date")
+        new_start = old_end
+        new_end = new_start + timedelta(days=ROLLOVER_DAYS)
+        if new_end <= today:
+            anomalies.append(
+                {
+                    "number": old["number"],
+                    "name": old["name"],
+                    "type": "rollover_window_missed",
+                    "window": f"{new_start} → {new_end}",
+                    "message": (
+                        "no next sprint existed and the 14-day rollover window has "
+                        "already passed; create the next sprint manually"
+                    ),
+                }
+            )
+            continue
+
+        existing_names = {sprint["name"] for sprint in data["sprints"]}
+        new_number = _next_number(data)
+        new_name = _increment_name(old["name"], new_number, existing_names)
+        new_status = "active" if new_start <= today < new_end else "planned"
+        new_sprint = {
+            "number": new_number,
+            "name": new_name,
+            "goal": "",
+            "start_date": new_start.isoformat(),
+            "end_date": new_end.isoformat(),
+            "status": new_status,
+            "created_by": "scheduler",
+            "created_at": now,
+            "updated_by": "scheduler",
+            "updated_at": now,
+            "started_at": now if new_status == "active" else None,
+            "ended_at": None,
+            "announcements": {"start": False, "end": False},
+            "jira_sprint_id": None,
+            "origin": "auto-rollover",
+            "carried_from": old["name"],
+            "carried_task_keys": [],
+        }
+        try:
+            new_sprint["carried_task_keys"] = _carry_vault_tasks(args, old, new_sprint)
+        except OSError as exc:
+            anomalies.append(
+                {
+                    "number": new_number,
+                    "name": new_name,
+                    "type": "vault_migration_failed",
+                    "message": f"could not copy the sprint overview: {exc}",
+                }
+            )
+
+        data["sprints"].append(new_sprint)
+        transitions.append(
+            {
+                "number": new_number,
+                "name": new_name,
+                "from": "none",
+                "to": new_status,
+                "reason": "auto_rollover",
+            }
+        )
+        rollovers.append(
+            {
+                "old": {
+                    "number": old["number"],
+                    "name": old["name"],
+                    "start_date": old["start_date"],
+                    "end_date": old["end_date"],
+                    "goal": old["goal"],
+                },
+                "new": new_sprint,
+                "carried_task_keys": new_sprint["carried_task_keys"],
+                "jira_migration_required": True,
+            }
+        )
+
     pending: list[dict] = []
     for sprint in sorted(data["sprints"], key=lambda item: item["number"]):
         if sprint["status"] == "active" and not sprint["announcements"]["start"]:
@@ -483,12 +723,29 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                 {"number": sprint["number"], "event": "end", "sprint": sprint}
             )
 
+    pending_jira: list[dict] = []
+    for sprint in sorted(data["sprints"], key=lambda item: item["number"]):
+        if sprint.get("origin") == "auto-rollover" and not sprint.get("jira_sprint_id"):
+            pending_jira.append(
+                {
+                    "number": sprint["number"],
+                    "name": sprint["name"],
+                    "start_date": sprint["start_date"],
+                    "end_date": sprint["end_date"],
+                    "goal": sprint["goal"],
+                    "carried_from": sprint.get("carried_from") or "",
+                    "carried_task_keys": sprint.get("carried_task_keys") or [],
+                }
+            )
+
     if transitions:
         save(args.registry, data)
     return {
         "today": today.isoformat(),
         "transitions": transitions,
         "pending_announcements": pending,
+        "rollovers": rollovers,
+        "pending_jira_migrations": pending_jira,
         "anomalies": anomalies,
     }
 
@@ -510,6 +767,18 @@ def cmd_mark_announced(args: argparse.Namespace, data: dict) -> dict:
         "event": args.event,
         "sprint": sprint,
     }
+
+
+def cmd_attach_jira(args: argparse.Namespace, data: dict) -> dict:
+    sprint = get_sprint(data, args.number)
+    sprint_id = str(args.sprint_id or "").strip()
+    if not sprint_id:
+        raise SprintError("--sprint-id cannot be empty")
+    sprint["jira_sprint_id"] = sprint_id
+    sprint["updated_at"] = _now()
+    sprint["updated_by"] = _actor(args)
+    save(args.registry, data)
+    return {"action": "attached-jira", "sprint": sprint}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -555,6 +824,10 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--number", type=int, required=True)
     mark.add_argument("--event", choices=("start", "end"), required=True)
 
+    attach = subparsers.add_parser("attach-jira", parents=[common])
+    attach.add_argument("--number", type=int, required=True)
+    attach.add_argument("--sprint-id", required=True)
+
     return parser
 
 
@@ -567,6 +840,7 @@ HANDLERS = {
     "status": cmd_status,
     "tick": cmd_tick,
     "mark-announced": cmd_mark_announced,
+    "attach-jira": cmd_attach_jira,
 }
 
 

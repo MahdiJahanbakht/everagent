@@ -167,6 +167,8 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] A non-admin can use `check-sprint-status` to list sprints and view one sprint
 - [ ] The 00:05 tick starts a due sprint and posts one announcement to the team channel
 - [ ] The 00:05 tick completes an active sprint at 00:05 on its end date
+- [ ] If no next sprint exists, the tick creates a 14-day rollover, carries unfinished tasks, and announces admins/team
+- [ ] A planned next sprint suppresses the automatic rollover
 - [ ] `SPRINT_TIMEZONE=Asia/Tehran` makes the tick and date logic use Tehran time
 - [ ] A failed announcement post is retried by the next tick
 - [ ] `sprint update` changes only the fields the admin named

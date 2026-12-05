@@ -1,6 +1,6 @@
 ---
 name: sprint-lifecycle
-description: Create, start, end, and update sprints (number, name, goal, start/end dates). Admin-only commands arrive via Mattermost DM or @mention; a daily 00:05 tick auto-starts and auto-ends sprints on their dates.
+description: Create, start, end, and update sprints (number, name, goal, start/end dates). Admin-only commands arrive via Mattermost DM or @mention; a daily 00:05 tick auto-starts and auto-ends sprints, and creates a 14-day rollover with carried tasks when no next sprint exists.
 trigger: admin-only
 schedule: "5 0 * * *"
 ---
@@ -57,7 +57,7 @@ On success, reply in the same DM or thread with:
 
 On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged.
 
-After a successful **start** or **end** (manual), a **create** that returns an active sprint, or an **update** that returns `transitioned_to: active`, send the matching announcement below to the team channel, then `mark-announced`. Create of a planned sprint and plain updates have no team announcement.
+After a successful **start** or **end** (manual), a **create** that returns an active sprint, or an **update** that returns `transitioned_to: active`, send the matching announcement below to the team channel, then `mark-announced`. Create of a planned sprint and plain updates have no team announcement. A manual `end` does **not** auto-create a successor; the automatic rollover only runs on the end-date tick.
 
 ### Announcements
 
@@ -72,6 +72,19 @@ Start:
 End:
 ```
 ✅ **Sprint <number> — <name>** ended (planned <start_date> → <end_date>).
+```
+
+Rollover:
+```
+🔄 **Sprint rollover: <old_name> → <new_name>**
+<old_name> ended on <old_end>. No next sprint was scheduled, so **<new_name>** started automatically (<new_start> → <new_end>).
+**Carried over:** <N> unfinished task(s) — <keys or "none found">.
+**Goal:** <new_goal or "not set — admin can update.">
+```
+
+Admin rollover DM:
+```
+⚠️ Sprint rollover: <old_name> ended and no next sprint existed. I created **<new_name>** (<new_start> → <new_end>) and carried over <N> task(s). Please review the goal and the Jira sprint.
 ```
 
 After a successful post, run `mark-announced --number N --event start|end --actor <admin or scheduler>`. If the post fails, report the failure to the admin and leave the flag unset so the next tick retries.
@@ -102,20 +115,45 @@ python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py
 
 If `sprint.timezone` is empty or unresolved, omit `--timezone`; the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`.
 
-The JSON contains `transitions`, `pending_announcements`, and `anomalies`. The helper has already applied every transition; only post and mark them. The tick completes an active sprint at 00:05 on its end date.
+The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_jira_migrations`, and `anomalies`. The helper has already applied every transition and created any rollover sprint and vault files. Do not call `create`, `start`, or `end` for these.
 
-1. For each pending announcement, post it to the team channel using the templates above, then `mark-announced --number N --event <event> --actor scheduler`.
-2. For each anomaly, post one line to the management channel (`gateway.mattermost.listen_channels[1]`), or the team channel if there is only one configured: sprint number, name, window, the anomaly message, and the next step (update the dates or create a new sprint).
-3. If `transitions` is non-empty or any `mark-announced` succeeded, commit and push the registry:
+1. **Rollover announcements.** For each item in `rollovers`:
+   - Post the rollover template to the team channel (`gateway.mattermost.listen_channels[0]`).
+   - DM each admin in `MM_ADMIN_USERS` with the admin rollover DM; if a DM fails, post it to the management channel instead.
+   - Mark both events announced:
+     `mark-announced --number <old.number> --event end --actor scheduler`
+     `mark-announced --number <new.number> --event start --actor scheduler`
+   - Do not send the generic start/end messages for these two events.
+
+2. **Jira migration.** For each item in `pending_jira_migrations`:
+   - Find the board: use `config.yaml → jira.board_id`; if empty, call `getAgileBoards` with `project_key=<config jira.project_keys[0]>`, `board_type="scrum"` and use the first board.
+   - Look for a Jira sprint named `<name>` with `getSprintsFromBoard`; use it if it is `future` or `active`. If none exists (or only a closed one does), create it with `createSprint` using `board_id`, `name`, `start_date="<start_date>T00:00:00.000+03:30"`, `end_date="<end_date>T00:00:00.000+03:30"`, and the registry goal (empty is fine).
+   - If `carried_task_keys` is empty, call `getBoardIssues` with JQL `sprint = "<carried_from>" AND statusCategory != Done` and use the returned issue keys.
+   - Move the keys with `addIssuesToSprint(sprint_id=<new_id>, issue_keys="<comma-separated>")`.
+   - Start the new Jira sprint with `updateSprint(sprint_id=<new_id>, state="active")`. If a Jira sprint named `<carried_from>` exists, close it with `updateSprint(..., state="closed")`.
+   - Save the new Jira sprint ID: `attach-jira --number <number> --sprint-id <new_id> --actor scheduler`.
+   - If any Jira call fails, report it to the admins/management channel and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete.
+
+   The MCP server may expose these agile tools with snake_case names: `get_agile_boards`, `get_sprints_from_board`, `get_board_issues`, `create_sprint`, `update_sprint`, `add_issues_to_sprint`.
+
+3. **Other pending announcements.** For each `pending_announcements` item not covered by a rollover:
+   - If it is a `start` event whose sprint has `origin: auto-rollover`, use the rollover template and DM admins. This is a retry of a failed rollover announcement.
+   - Otherwise, post the normal start/end template.
+   Then `mark-announced --number N --event <event> --actor scheduler`.
+
+4. **Anomalies.** For each anomaly, including `rollover_window_missed` and `vault_migration_failed`, post one line to the management channel (`gateway.mattermost.listen_channels[1]`), or the team channel if only one is configured: sprint number, name, window, the anomaly message, and the next step. For `rollover_window_missed`, the next step is to create the next sprint manually.
+
+5. **Commit.** If `transitions` is non-empty or any `mark-announced`/`attach-jira` succeeded, commit and push the registry and any new sprint folders:
    ```bash
-   git -C /workspace/vault add 01_Sprints/sprint-registry.yaml
+   git -C /workspace/vault add 01_Sprints/
    git -C /workspace/vault commit -m "Sprint lifecycle: tick <today>"
    git -C /workspace/vault push
    ```
    On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace/vault push`.
-4. If a post or the commit fails, report it to the management channel; the pending flag or the registry file makes the next tick retry.
 
-**Tick done when:** every pending announcement is marked or reported failed, every anomaly is reported, and any registry change is committed or its Git error is reported.
+6. If a post, Jira call, or commit fails, report it to the management channel; the pending flags, `pending_jira_migrations`, or the registry file make the next tick retry.
+
+**Tick done when:** every rollover is announced and its Jira migration is completed or reported failed, every other pending announcement is marked or reported failed, every anomaly is reported, and any registry/vault change is committed or its Git error is reported.
 
 ## Tone
 

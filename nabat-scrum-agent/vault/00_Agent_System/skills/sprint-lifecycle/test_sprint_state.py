@@ -13,7 +13,9 @@ SCRIPT = Path(__file__).with_name("sprint_state.py")
 class SprintStateTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.registry = Path(self.temp.name) / "sprint-registry.yaml"
+        self.sprint_root = Path(self.temp.name) / "01_Sprints"
+        self.sprint_root.mkdir()
+        self.registry = self.sprint_root / "sprint-registry.yaml"
 
     def tearDown(self):
         self.temp.cleanup()
@@ -30,7 +32,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def fail(self, *args) -> str:
+    def fail_cli(self, *args) -> str:
         result = self.cli(*args)
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertTrue(result.stderr.startswith("ERROR: "), result.stderr)
@@ -44,6 +46,24 @@ class SprintStateTest(unittest.TestCase):
         for key, value in extra.items():
             args.extend([f"--{key}", value])
         return self.ok(*args)
+
+    def write_overview(self, name, rows):
+        directory = self.sprint_root / name
+        directory.mkdir(parents=True, exist_ok=True)
+        content = [
+            f"# {name}",
+            "",
+            "**Goal:** Test sprint",
+            "**Duration:** 2026-01-05 → 2026-01-19",
+            "",
+            "## Tasks",
+            "",
+            "| # | Key | Title | Assignee | Hours | Status |",
+            "|---|-----|-------|----------|-------|--------|",
+            *rows,
+            "",
+        ]
+        (directory / "00_Sprint_Overview.md").write_text("\n".join(content))
 
     def test_create_allocates_sequential_numbers_as_planned(self):
         first = self.create(name="Alpha", goal="First")
@@ -71,7 +91,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(created["sprint"]["status"], "active")
 
     def test_create_rejects_past_window(self):
-        error = self.fail(
+        error = self.fail_cli(
             "create",
             "--start",
             "2026-01-01",
@@ -84,7 +104,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertFalse(self.registry.exists())
 
     def test_create_rejects_same_day_window(self):
-        error = self.fail(
+        error = self.fail_cli(
             "create",
             "--start",
             "2026-01-05",
@@ -96,7 +116,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertIn("after --start", error)
 
     def test_create_rejects_end_today(self):
-        error = self.fail(
+        error = self.fail_cli(
             "create",
             "--start",
             "2026-01-01",
@@ -109,7 +129,7 @@ class SprintStateTest(unittest.TestCase):
 
     def test_create_rejects_overlapping_non_completed_sprint(self):
         self.create(start="2026-01-05", end="2026-01-18")
-        error = self.fail(
+        error = self.fail_cli(
             "create",
             "--start",
             "2026-01-17",
@@ -128,7 +148,7 @@ class SprintStateTest(unittest.TestCase):
 
     def test_create_rejects_second_active_sprint(self):
         self.create(start="2026-01-01", end="2026-01-05", today="2026-01-03")
-        error = self.fail(
+        error = self.fail_cli(
             "create",
             "--start",
             "2026-01-06",
@@ -154,7 +174,7 @@ class SprintStateTest(unittest.TestCase):
 
     def test_start_on_end_date_is_rejected(self):
         self.create(start="2026-01-05", end="2026-01-18")
-        error = self.fail("start", "--number", "1", "--today", "2026-01-18")
+        error = self.fail_cli("start", "--number", "1", "--today", "2026-01-18")
         self.assertIn("window ends on 2026-01-18", error)
 
     def test_end_completes_active_sprint(self):
@@ -188,7 +208,7 @@ class SprintStateTest(unittest.TestCase):
     def test_update_rejects_overlap(self):
         self.create(start="2026-01-05", end="2026-01-18")
         self.create(start="2026-01-19", end="2026-01-31")
-        error = self.fail(
+        error = self.fail_cli(
             "update",
             "--number",
             "2",
@@ -202,7 +222,7 @@ class SprintStateTest(unittest.TestCase):
     def test_completed_sprint_dates_are_immutable(self):
         self.create(start="2026-01-05", end="2026-01-18", today="2026-01-06")
         self.ok("end", "--number", "1", "--today", "2026-01-08")
-        error = self.fail(
+        error = self.fail_cli(
             "update", "--number", "1", "--end", "2026-01-20", "--today", "2026-01-08"
         )
         self.assertIn("historical", error)
@@ -241,6 +261,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(ended["pending_announcements"][0]["event"], "end")
 
         self.ok("mark-announced", "--number", "1", "--event", "end")
+        self.ok("mark-announced", "--number", "2", "--event", "start")
         last = self.ok("tick", "--today", "2026-01-18")
         self.assertEqual(last["pending_announcements"], [])
 
@@ -276,8 +297,89 @@ class SprintStateTest(unittest.TestCase):
         status = self.ok("status", "--number", "1", "--today", "2026-01-10")
         self.assertEqual(status["days_remaining"], 8)
 
+    def test_tick_auto_rollover_carries_unfinished_tasks(self):
+        self.create(start="2026-01-05", end="2026-01-19", today="2026-01-01")
+        self.write_overview(
+            "Sprint-1",
+            [
+                "| 1 | PROJ-1 | Unfinished | dev | 5 | In Progress |",
+                "| 2 | PROJ-2 | Finished | dev | 2 | Done |",
+                "| 3 | PROJ-3 | Review | dev | 3 | In Review |",
+            ],
+        )
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+
+        self.assertEqual(len(result["rollovers"]), 1)
+        rollover = result["rollovers"][0]
+        self.assertEqual(rollover["old"]["number"], 1)
+        self.assertEqual(rollover["new"]["number"], 2)
+        self.assertEqual(rollover["new"]["name"], "Sprint-2")
+        self.assertEqual(rollover["new"]["start_date"], "2026-01-19")
+        self.assertEqual(rollover["new"]["end_date"], "2026-02-02")
+        self.assertEqual(rollover["new"]["status"], "active")
+        self.assertEqual(rollover["carried_task_keys"], ["PROJ-1", "PROJ-3"])
+        self.assertEqual(result["pending_jira_migrations"][0]["number"], 2)
+
+        new_overview = self.sprint_root / "Sprint-2" / "00_Sprint_Overview.md"
+        self.assertTrue(new_overview.exists())
+        text = new_overview.read_text()
+        self.assertIn("PROJ-1", text)
+        self.assertIn("PROJ-3", text)
+        self.assertNotIn("PROJ-2", text)
+        self.assertTrue(
+            (self.sprint_root / "Sprint-2" / "01_Daily_Clarifications.md").exists()
+        )
+
+        again = self.ok("tick", "--today", "2026-01-20")
+        self.assertEqual(again["rollovers"], [])
+        self.assertEqual(len(self.load()["sprints"]), 2)
+
+    def test_rollover_is_skipped_when_next_sprint_exists(self):
+        self.create(start="2026-01-05", end="2026-01-19")
+        self.create(start="2026-01-19", end="2026-02-02")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+
+        self.assertEqual(result["rollovers"], [])
+        statuses = {s["number"]: s["status"] for s in self.load()["sprints"]}
+        self.assertEqual(statuses[1], "completed")
+        self.assertEqual(statuses[2], "active")
+
+    def test_rollover_name_increments_trailing_number(self):
+        self.create(start="2026-01-05", end="2026-01-19", name="Sprint-09")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(result["rollovers"][0]["new"]["name"], "Sprint-10")
+
+    def test_rollover_name_falls_back_for_custom_name(self):
+        self.create(start="2026-01-05", end="2026-01-19", name="Auth Hardening")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(result["rollovers"][0]["new"]["name"], "Auth Hardening-2")
+
+    def test_rollover_is_skipped_when_rollover_window_has_passed(self):
+        self.create(start="2026-01-05", end="2026-01-19")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-02-03")
+
+        self.assertEqual(result["rollovers"], [])
+        self.assertIn(
+            "rollover_window_missed", {item["type"] for item in result["anomalies"]}
+        )
+
+    def test_attach_jira_clears_pending_migration(self):
+        self.create(start="2026-01-05", end="2026-01-19")
+        self.ok("tick", "--today", "2026-01-05")
+        result = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(result["pending_jira_migrations"][0]["number"], 2)
+
+        self.ok("attach-jira", "--number", "2", "--sprint-id", "10002")
+        again = self.ok("tick", "--today", "2026-01-20")
+        self.assertEqual(again["pending_jira_migrations"], [])
+
     def test_unknown_sprint_is_an_error(self):
-        error = self.fail("status", "--number", "99", "--today", "2026-01-01")
+        error = self.fail_cli("status", "--number", "99", "--today", "2026-01-01")
         self.assertIn("not found", error)
 
 

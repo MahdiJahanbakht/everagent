@@ -22,9 +22,14 @@ sprints:
     announcements:
       start: false
       end: false
+    jira_sprint_id: "10002"    # set after Jira migration
+    origin: auto-rollover      # empty for admin-created sprints
+    carried_from: Sprint-11
+    carried_task_keys:
+      - PROJ-142
 ```
 
-**Fields.** `number` is sequential and never reused. `name` defaults to `Sprint-<number>`. `start_date` and `end_date` are calendar dates (`YYYY-MM-DD`). `status` moves only `planned → active → completed`. `announcements` records whether the team channel has seen the start/end post; a false value makes the next tick retry.
+**Fields.** `number` is sequential and never reused. `name` defaults to `Sprint-<number>`. `start_date` and `end_date` are calendar dates (`YYYY-MM-DD`). `status` moves only `planned → active → completed`. `announcements` records whether the team channel has seen the start/end post; a false value makes the next tick retry. `origin`, `carried_from`, and `carried_task_keys` describe an automatic rollover. `jira_sprint_id` stores the Jira sprint created by the rollover migration.
 
 **Date semantics.** `end_date` is the close date, not the last active day. A sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`; a sprint that starts and ends on the same date is invalid. Adjacent sprints are allowed: one may start on the day another closes.
 
@@ -47,8 +52,9 @@ Common options:
 | `update --number N [--name TEXT] [--goal TEXT] [--start DATE] [--end DATE]` | Change admin-editable properties. |
 | `list` | Every sprint, plus `next_number`. |
 | `status --number N` | One sprint with days-until-start or days-remaining. |
-| `tick` | Apply due transitions and report pending announcements/anomalies. |
+| `tick` | Apply due transitions, create rollovers, report pending announcements/Jira migrations/anomalies. |
 | `mark-announced --number N --event start\|end` | Clear a pending announcement after a successful post. |
+| `attach-jira --number N --sprint-id ID` | Store the Jira sprint ID after a rollover migration. |
 
 Every command prints JSON on success and `ERROR: ...` on stderr with exit code 2. Relay the error and change nothing.
 
@@ -73,6 +79,19 @@ Every command prints JSON on success and `ERROR: ...` on stderr with exit code 2
 
 A planned sprint whose window ended (`end_date ≤ today`) while the agent was down is reported by `tick` as a `missed_window` anomaly; it is not guessed into a status.
 
+## Rollover
+
+When the tick completes an active sprint on its end date and **no other non-completed sprint exists**, it creates a 14-day successor automatically:
+
+- `start_date` = the closed sprint's `end_date`; `end_date` = start + 14 days.
+- `name` increments the trailing number (`Sprint-09` → `Sprint-10`). With no trailing number it appends `-<new_number>` (for example `Auth Hardening-2`), with a unique fallback.
+- The sprint is `active` because its start date has arrived. `goal` is empty for the admin to fill.
+- Unfinished rows from the old sprint's `00_Sprint_Overview.md` are copied to the new sprint's overview; `Done`/closed/cancelled rows are skipped. `01_Daily_Clarifications.md` is scaffolded too.
+- The new record stores `origin: auto-rollover`, `carried_from`, and `carried_task_keys`. `pending_jira_migrations` tells the skill to create the Jira sprint, move the carried issue keys, close the old Jira sprint when known, and store the new `jira_sprint_id` with `attach-jira`.
+- The team channel and admins are notified.
+
+No rollover happens if another planned or active sprint already exists. If the rollover window has also passed (`today ≥ old_end + 14`), the tick reports `rollover_window_missed` and leaves the decision to the admin. A manual `end` does not trigger rollover; only the automatic end-date tick does.
+
 ## Tick output
 
 ```json
@@ -84,11 +103,13 @@ A planned sprint whose window ended (`end_date ≤ today`) while the agent was d
   "pending_announcements": [
     {"number": 12, "event": "start", "sprint": {"number": 12, "name": "Sprint-12"}}
   ],
+  "rollovers": [],
+  "pending_jira_migrations": [],
   "anomalies": []
 }
 ```
 
-The registry is already updated when the tick prints `transitions`. The skill posts `pending_announcements` and then calls `mark-announced`. A failed post stays pending and is retried by the next tick.
+The registry is already updated when the tick prints `transitions` or `rollovers`. The skill posts `pending_announcements` and then calls `mark-announced`. A failed post stays pending and is retried by the next tick. `pending_jira_migrations` is retried until `attach-jira` records the Jira sprint ID.
 
 ## Files the skill owns
 

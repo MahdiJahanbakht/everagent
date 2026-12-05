@@ -75,6 +75,35 @@ mcp_servers:
         description: Get the sprint board overview (columns + task counts)
         input: { project: string }
         output: { board: object }
+      # Agile boards & sprints (used by automatic rollover)
+      - name: getAgileBoards
+        description: Find Jira agile boards by project key or name
+        input: { project_key: string, board_type: string, board_name: string }
+        output: { boards: array }
+      - name: getSprintsFromBoard
+        description: List Jira sprints on a board
+        input: { board_id: string, state: string }
+        output: { sprints: array }
+      - name: getBoardIssues
+        description: Search issues on a Jira board using JQL
+        input: { board_id: string, jql: string, fields: string, maxResults: int }
+        output: { issues: array }
+      - name: createSprint
+        description: Create a Jira sprint on a board
+        input: { board_id: string, name: string, start_date: string, end_date: string, goal: string }
+        output: { id: string, name: string }
+      - name: updateSprint
+        description: Update a Jira sprint's state, dates, or name
+        input: { sprint_id: string, state: string, name: string, start_date: string, end_date: string, goal: string }
+        output: { success: boolean }
+      - name: addIssuesToSprint
+        description: Move issues to a Jira sprint
+        input: { sprint_id: string, issue_keys: string }
+        output: { success: boolean }
+      - name: getSprintIssues
+        description: List issues in a Jira sprint
+        input: { sprint_id: string }
+        output: { issues: array }
 
 # ── Mattermost Built-in Connection (Inbound & Outbound) ──────────────────────
 mattermost:
@@ -154,6 +183,7 @@ jira:
   base_url: ${JIRA_BASE_URL}
   project_keys:
     - ${JIRA_PROJECT_KEY}
+  board_id: ${JIRA_BOARD_ID}          # optional; discovered from the project if empty
 
 # ── Sprint Lifecycle ────────────────────────────────────────────────────────
 sprint:
@@ -175,7 +205,7 @@ schedules:
   sprint-lifecycle-tick:
     cron: "5 0 * * *"                 # 00:05 daily
     skill: sprint-lifecycle
-    description: Auto-start and auto-end sprints on their dates
+    description: Auto-start/end sprints and roll over when no next sprint exists
 
 # ── Thresholds (Anomaly Detection) ──────────────────────────────────────────
 thresholds:

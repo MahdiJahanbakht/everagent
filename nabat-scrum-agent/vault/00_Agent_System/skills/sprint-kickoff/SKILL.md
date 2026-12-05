@@ -38,7 +38,7 @@ Perform these validation checks:
 1. **Assignee existence**: Every `assignee` matches a `jira_username` in `00_Agent_System/team-mapping.yaml`. Flag unknown assignees.
 2. **Completeness**: Every task has all 6 required fields. Flag incomplete tasks.
 3. **Capacity check**: Sum `hours_needed` per assignee and compare against their `Available Hours` in the capacity table. Warn (don't block) if a developer is overloaded.
-4. **Sprint name uniqueness**: Check that `01_Sprints/<Sprint_Name>/` doesn't already exist in the vault. Flag if it does.
+4. **Sprint folder**: If `01_Sprints/<Sprint_Name>/` already exists, allow it only when the registry has a sprint with the same name and `origin: auto-rollover`; that folder is updated in Step 4. Otherwise flag the collision.
 
 If there are **blocking** validation errors (missing required fields, unknown assignees), report them to the admin in Mattermost and stop. The admin must fix and resubmit.
 
@@ -82,7 +82,12 @@ Log each created/updated task key (e.g., `PROJ-42`) for the summary.
 
 ### Step 4 — Scaffold the Sprint Folder in Obsidian
 
-Create the following structure in the vault:
+If the folder exists from an auto-rollover, update it instead of recreating it:
+- Keep carried-over task rows from `00_Sprint_Overview.md` that are not present in the plan (match by Jira key or title).
+- Merge the plan's tasks, capacity, risks, and notes into the overview.
+- Keep `01_Daily_Clarifications.md`.
+
+Otherwise create the following structure in the vault:
 
 ```
 01_Sprints/<Sprint_Name>/
