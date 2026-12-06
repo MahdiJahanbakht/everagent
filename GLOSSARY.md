@@ -23,6 +23,42 @@ _Avoid_: bulk upload, import
 **Task**:
 One unit of planned work with one assignee and one estimate.
 
+**Peer request**:
+A proposal from one person to another to own a unit of work; it is not a Task and has no capacity until accepted.
+_Avoid_: assignment, handoff
+
+**Peer acceptance**:
+The target's explicit agreement to own a peer request's task, attesting to its content and estimate; distinct from manager consent and from overload consent.
+_Avoid_: approval, sign-off
+
+**Counter-offer**:
+A target's structured proposal to change a peer request's hours or scope before accepting; at most one round per request.
+_Avoid_: negotiation, haggling
+
+**Peer escalation**:
+The point where a peer request gets no response by its deadline and a manager must override, extend, or cancel it.
+_Avoid_: timeout, expiry
+
+**Manager override**:
+A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent.
+_Avoid_: forced assignment, auto-assign
+
+**Ad-hoc task**:
+Work that enters a sprint after it is active; the only post-start Jira write path.
+_Avoid_: unplanned work, extra task
+
+**Ad-hoc review**:
+A per-developer manager-consent batch for work added during an active sprint, separate from the sprint-start review.
+_Avoid_: re-review, second report
+
+**Assignee confirmation**:
+A manager-assigned task's target explicitly confirming its content and estimate; distinct from peer acceptance because the manager, not a peer, created the task.
+_Avoid_: acceptance, sign-off
+
+**Refinement round**:
+One send-back cycle counted against the three-round cap; an ad-hoc approval does not consume one.
+_Avoid_: review round, iteration
+
 **Dedup candidate**:
 An existing Jira issue, or a task or peer request in a current-sprint Draft, that may describe the same work as a new task.
 _Avoid_: duplicate, match
