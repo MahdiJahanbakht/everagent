@@ -26,6 +26,20 @@ The samples are illustrative. They are not registered sprints and do not touch J
 in the samples were computed with the canonical JSON rules in the contracts, so the examples
 are internally consistent; a real helper will recompute them on every write.
 
+## Review verdict
+
+Reviewed with the driver on 2026-12-06. All four recommendations were accepted, so the
+prototype stands as the reviewed artifact with no structural change:
+
+| Question | Verdict |
+|---|---|
+| Q1 template model | **Contract-only for all four.** The helper renders every live file; `sprint-input-template.md` remains the only human fill-in. |
+| Q2 sent report copy | **Inside `manager-review.md`.** The append-only `report_log` holds the exact text; no separate snapshot files in v1. |
+| Q3 extra contracts | **Keep five.** The extra `dedup-log-template.md` stays, and one `team-metrics-template.md` covers the log, snapshot, and ledger. |
+| Q4–Q6 validation | **Keep the full model.** Strict schemas, consent-hash recomputation, heading checks, `template_version` migration, the dedup hash chain, and the generated `## Metrics captured` section all stay. |
+
+The branch remains a throwaway asset; the decision is captured on the issue and the map.
+
 ## The design in one page
 
 1. **Templates are artifact contracts, not fill-in forms.** The helper renders every live
