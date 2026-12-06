@@ -1,0 +1,86 @@
+# Nabat-Scrum-Agent
+
+The domain language for the AI scrum master that coordinates developer planning, manager consent, and Jira writes on Mattermost and a Git-synced Obsidian vault.
+
+## Language
+
+**Draft**:
+A developer's plan for one sprint, holding their tasks and the state of their interaction with the agent.
+_Avoid_: plan file, task list
+
+**Intake**:
+The DM or template conversation that turns a developer's intent into validated tasks in their Draft; its state lives in the Draft and its pending question, not in a separate session.
+_Avoid_: onboarding, interview
+
+**Intake proposal**:
+Unconfirmed field values held by an active intake question, waiting for the developer to confirm or correct them; not yet canonical task fields.
+_Avoid_: draft values, suggestion
+
+**Template ingestion**:
+The admin bulk intake path that parses task blocks into per-assignee Drafts and asks each assignee to confirm their tasks.
+_Avoid_: bulk upload, import
+
+**Task**:
+One unit of planned work with one assignee and one estimate.
+
+**Dedup candidate**:
+An existing Jira issue, or a task or peer request in a current-sprint Draft, that may describe the same work as a new task.
+_Avoid_: duplicate, match
+
+**Dedup resolution**:
+The human decision to treat a candidate as different work, update the existing issue, or cancel the new task.
+_Avoid_: merge, auto-match
+
+**Hard collision**:
+A duplicate signal a developer cannot clear alone: a Jira key already referenced by another Draft task, or a strong cross-developer Draft-only match.
+_Avoid_: conflict
+
+**Review batch**:
+The set of one developer's tasks submitted together for manager consent; the unit of freeze, versioning, and consent.
+_Avoid_: submission, package
+
+**Review round**:
+One consent cycle for one developer in one sprint, beginning with a submission and ending with a decision.
+
+**Readiness gate**:
+The condition that every active developer's plan for the sprint is reviewable.
+
+**Primary report**:
+The single batched manager report for a sprint, containing one block per ready developer.
+_Avoid_: digest, daily report
+
+**Supplemental review**:
+A later, per-developer review for someone who was not ready when the primary report was sent.
+_Avoid_: second report, addendum
+
+**Plan version**:
+A hash of the material content of a review batch and its capacity snapshot; consent attaches to this value.
+_Avoid_: revision, checksum
+
+**Capacity snapshot**:
+The immutable record of a developer's available hours and the inputs that produced them for one review round.
+_Avoid_: capacity estimate, availability
+
+**Send-back**:
+A manager decision returning a developer's whole open batch for refinement, with notes.
+_Avoid_: rejection, decline
+
+**Escalation**:
+The point where automatic handling stops and a human decision is required; qualified by flow, such as review escalation, dedup escalation, or peer escalation.
+_Avoid_: timeout, auto-reject
+
+**Late consent**:
+Manager consent recorded after the sprint has started.
+_Avoid_: retroactive approval
+
+**Self-consent**:
+Manager consent implied by an admin creating or owning a task; it skips manager review but not the assignee's content confirmation.
+_Avoid_: auto-approval
+
+**Consent record**:
+The append-only record binding a manager decision to one developer, one round, one plan version, and one capacity snapshot.
+_Avoid_: approval log, sign-off
+
+**Manager**:
+A person authorized to consent to plans; in this system the manager and admin roles are the same people.
+_Avoid_: approver, reviewer
