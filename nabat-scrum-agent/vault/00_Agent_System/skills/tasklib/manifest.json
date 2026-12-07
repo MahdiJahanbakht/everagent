@@ -460,6 +460,14 @@
       "supports_dry_run": false
     },
     {
+      "name": "feature guard",
+      "skill": "task-approval",
+      "summary": "Read-only cutover guard: name the path that owns one sprint (the new task flow at or above the cutover, the legacy sprint-kickoff path below it or with the feature off, or neither when the sprint is unresolvable) and whether either path may write or must rehearse only.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "feature mode",
       "skill": "task-approval",
       "summary": "Admin-only change of the feature switch; audited in the switch file.",
