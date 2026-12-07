@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, and the carry-over review with `carry open`, `carry propose`, and `carry status`. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -59,6 +59,8 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Edit one task's content in the open batch | `review edit --sprint "<Sprint name>" --admin <admin> --task-id <id> --field <title\|cause\|proposed_solution\|acceptance_criteria\|hours_needed> --value "<new>"` |
 | Send a whole batch back for refinement | `review send-back --sprint "<Sprint name>" --admin <admin> --developer <dev> --note "<what to fix>"` |
 | Withdraw one task from the open batch | `review cancel-task --sprint "<Sprint name>" --admin <admin> --task-id <id> --reason "<why>"` |
+| Edit a written task after approval | `tasks post-approve --sprint "<Sprint name>" --admin <admin> --task-id <id> --field <title\|cause\|proposed_solution\|acceptance_criteria\|hours_needed> --value "<new>"` |
+| Cancel a written task after approval | `tasks cancel --sprint "<Sprint name>" --admin <admin> --task-id <id> --reason "<why>"` |
 | Read the review record | `review show --sprint "<Sprint name>" [--developer <dev>]` |
 | Read batch/exception counts | `review status --sprint "<Sprint name>"` |
 | Exempt a developer with a reason | `review exempt --sprint "<Sprint name>" --admin <admin> --developer <dev> --reason "<why>"` |
@@ -138,6 +140,35 @@ the task becomes `cancelled`, planned hours and the plan version are recomputed,
 the id leaves `review.open_batch`, and the manager reason is audited. If the
 batch empties it closes with decision `cancelled`. This is the manager path; a
 developer still cannot edit or cancel a frozen task.
+
+## After approval — edit and cancel a written task
+
+These two commands apply **after** the manager consent and the Jira write. They
+are admin-only and use the same deterministic writer as `tasks write`; they never
+open a second write path. The helper sets `jira.pending_action` and performs the
+Jira call immediately.
+
+**Post-approval edit.** `tasks post-approve` changes only the **summary** and the
+**managed description block** (cause, solution, acceptance criteria, estimate,
+remaining). It never changes the reporter, issue type, status, project, sprint,
+or assignee. Reassignment is not an edit: cancel the task and create a new
+manager-assigned task. A Done target or a missing target is `blocked`
+(`update_target_done` or `update_target_missing`) and **nothing is created or
+reopened**. The command returns the writer's per-task `result` and notification
+payloads; relay the split and do not promise success for a blocked task.
+
+**Post-approval cancellation.** `tasks cancel` cancels a written (or partial)
+task. With a Jira key it reads the transitions and prefers
+`jira.cancel_status`; otherwise it uses one Done-category transition named
+`Won't Do`, `Won't Fix`, `Cancelled`, `Canceled`, or `Rejected`; otherwise it
+adds exactly one `Nabat-Cancel: <reason>` comment and leaves the status alone.
+Without a key the cancel is **vault-only** and makes no Jira call. It is
+idempotent, never deletes an issue, and a `partial` issue is cancelled rather
+than attached. `review cancel-task` remains the pre-approval withdrawal path.
+
+`tasks write` also processes a queued `pending_action: update|cancel` on its
+next run, so a crash between the manager command and the Jira call is recovered
+without a second edit or cancel.
 
 **Late consent.** `review accept` after 00:05 on the sprint start date records
 `late_consent: true` with `consent_at` and `sprint_started_at`; the decision
@@ -300,7 +331,8 @@ is never written, and is not carried over.
   is forwarded. An edit-introduced overload waits for fresh consent.
 - **Three rounds, then escalate.** Never reopen a developer after the round-3
   send-back; the batch needs a final admin accept, edit, or cancel.
-- **No Jira call.** `dedup decide` and `review accept` record the handoff; the
-  single writer in a later ticket performs any create, update, or attach.
+- **One write path.** `dedup decide` and `review accept` record the handoff; the
+  single writer performs any create or update. `tasks post-approve` and
+  `tasks cancel` call that same writer; never call Jira directly.
 - **Never hand-edit** a Draft, the dedup log, `team-mapping.yaml`, or the sprint
   registry.

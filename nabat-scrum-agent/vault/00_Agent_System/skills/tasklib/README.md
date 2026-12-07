@@ -216,6 +216,7 @@ characters are required. A refusal becomes `gated` or `blocked` with a
 ```bash
 python3 .../cli.py tasks write --sprint Sprint-12
 python3 .../cli.py tasks write --sprint Sprint-12 --task jane.doe-T1 --late
+python3 .../cli.py tasks write --sprint Sprint-12 --retries 2
 python3 .../cli.py tasks write --sprint Sprint-12 --dry-run
 python3 .../cli.py tasks show  --sprint Sprint-12
 ```
@@ -235,6 +236,34 @@ is persisted before the attach call, so a crash retries the attach instead of
 creating a second issue; a stale `writing` state older than ten minutes resets
 to `approved` and searches the marker. A create whose attach fails is `partial`
 with the key retained and `pending_action: attach`.
+
+Every provider response is inspected for `isError`, `operations_failed`, an
+`error` key, a failure `message`, an unstructured list where a structured
+result was expected, and a read-back mismatch. The class decides the behaviour:
+
+| Class | Behaviour |
+|---|---|
+| `permission` | Stop the run, `gated: permission`, report the requester and management channel, write the agent-failures note, probe next tick; the report cools down 24h. |
+| `transient` | Retry once in-run, then `failed`; the next run increments `attempts`. |
+| `validation` | `blocked`; content goes to `needs_refinement`, configuration to the admins; never retried automatically. |
+| `not_found` | `blocked: update_target_missing`; never create or reopen a target. |
+| `conflict` | No write; escalate multiple markers, wrong sprint, hard collision, or project mismatch. |
+| `partial` | Retry only the missing attach, verify, overview, git, or draft part. |
+| `unknown` | Treated as transient once, then `failed`. |
+
+`attempts` resets on success. Three consecutive retryable failures set
+`write_stuck` and notify the admins once; the task keeps retrying and is never
+auto-cancelled. Every result carries `deliverables` (Jira, attach, draft,
+overview, git) and `notifications`; repeated same-class failures are deduped.
+
+`tasks post-approve` and `tasks cancel` are the admin-only post-approval
+commands and call the same writer. A post-approval edit changes only the summary
+and the managed description block; a Done or missing target blocks without
+creating. A cancellation prefers `jira.cancel_status`, then a Done-category
+`Won't Do`/`Won't Fix`/`Cancelled`/`Canceled`/`Rejected` transition, then one
+`Nabat-Cancel:` comment with no status change; without a key it is vault-only.
+It is idempotent, never deletes, and a `partial` issue is cancelled rather than
+attached.
 
 Attachment happens only after the vault sprint is active and the Jira sprint
 exists and is open. Already in the target sprint skips the call; another sprint

@@ -19,6 +19,7 @@ from typing import Any, Mapping
 
 from .. import atomic
 from .jira import JiraUnavailable
+from .jira_write import JiraWriteFailure
 
 
 class FixtureWriteTransport:
@@ -46,6 +47,50 @@ class FixtureWriteTransport:
     def _unavailable(self, key: str) -> bool:
         return bool(self.document.get(key))
 
+    # ── Injected write failures (the taxonomy seam) ─────────────────────────
+
+    def _injected_failure(self, tool: str) -> None:
+        """Raise the next queued classified failure for ``tool``, if any."""
+        for failure in self.document.get("failures") or []:
+            if not isinstance(failure, dict) or str(failure.get("tool")) != tool:
+                continue
+            times = failure.get("times")
+            if isinstance(times, int) and times <= 0:
+                continue
+            failure["times"] = (int(times) - 1) if isinstance(times, int) else None
+            calls = self.document.setdefault("calls", [])
+            calls.append({"tool": tool, "args": {"injected_failure": failure.get("class")}})
+            self._save()
+            raise JiraWriteFailure(
+                str(failure.get("message") or failure.get("class") or "fixture failure"),
+                error_class=str(failure.get("class") or "unknown"),
+                reason=str(failure.get("reason") or failure.get("class") or "unknown"),
+                http_status=failure.get("http_status"),
+            )
+
+    def _injected_result(self, tool: str, default: dict[str, Any]) -> dict[str, Any]:
+        """Return a queued response override for ``tool`` instead of ``default``."""
+        queued = self.document.get("results")
+        if isinstance(queued, dict):
+            entries = queued.get(tool)
+            if isinstance(entries, dict):
+                entries = [entries]
+        else:
+            entries = None
+        for entry in entries or []:
+            if not isinstance(entry, dict):
+                continue
+            times = entry.get("times")
+            if isinstance(times, int) and times <= 0:
+                continue
+            if isinstance(times, int) or times is None:
+                if isinstance(entry.get("times"), int):
+                    entry["times"] = int(times) - 1
+                    self._save()
+                payload = {key: value for key, value in entry.items() if key != "times"}
+                return copy.deepcopy(payload)
+        return copy.deepcopy(default)
+
     # ── Reads ───────────────────────────────────────────────────────────────
 
     def search(self, jql: str, limit: int = 10) -> dict[str, Any]:
@@ -55,6 +100,7 @@ class FixtureWriteTransport:
         return self._search(jql, limit, start_at)
 
     def _search(self, jql: str, limit: int, start_at: int) -> dict[str, Any]:
+        self._injected_failure("jira_search")
         if self._unavailable("unavailable") or self._unavailable("search_unavailable"):
             raise JiraUnavailable("fixture: Jira search is unavailable")
         if self._unavailable("search_unstructured"):
@@ -70,6 +116,7 @@ class FixtureWriteTransport:
         }
 
     def get_issue(self, key: str) -> dict[str, Any]:
+        self._injected_failure("jira_get_issue")
         if self._unavailable("unavailable") or self._unavailable("get_unavailable"):
             raise JiraUnavailable("fixture: Jira get_issue is unavailable")
         failures = int(self.document.get("get_fail_times") or 0)
@@ -90,6 +137,7 @@ class FixtureWriteTransport:
         return copy.deepcopy(list(self.document.get("sprints") or []))
 
     def get_transitions(self, key: str) -> list[dict[str, Any]]:
+        self._injected_failure("jira_get_transitions")
         if self._unavailable("transitions_unavailable"):
             raise JiraUnavailable("fixture: Jira transitions are unavailable")
         self._record("jira_get_transitions", issue_key=str(key))
@@ -106,6 +154,7 @@ class FixtureWriteTransport:
         assignee: str,
         reporter: str | None = None,
     ) -> dict[str, Any]:
+        self._injected_failure("jira_create_issue")
         if self._unavailable("unavailable") or self._unavailable("create_unavailable"):
             raise JiraUnavailable("fixture: jira_create_issue failed")
         self._record(
@@ -137,9 +186,10 @@ class FixtureWriteTransport:
         }
         self.document.setdefault("issues", []).append(issue)
         self._save()
-        return copy.deepcopy(issue)
+        return self._injected_result("jira_create_issue", issue)
 
     def update_issue(self, key: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        self._injected_failure("jira_update_issue")
         if self._unavailable("unavailable") or self._unavailable("update_unavailable"):
             raise JiraUnavailable("fixture: jira_update_issue failed")
         self._record("jira_update_issue", issue_key=str(key), fields=dict(fields))
@@ -155,9 +205,10 @@ class FixtureWriteTransport:
             else:
                 payload[name] = copy.deepcopy(value)
         self._save()
-        return copy.deepcopy(issue)
+        return self._injected_result("jira_update_issue", issue)
 
     def add_to_sprint(self, sprint_id: str, key: str) -> dict[str, Any]:
+        self._injected_failure("jira_add_issues_to_sprint")
         if self._unavailable("unavailable") or self._unavailable("attach_unavailable"):
             raise JiraUnavailable("fixture: jira_add_issues_to_sprint failed")
         self._record(
@@ -174,9 +225,12 @@ class FixtureWriteTransport:
             "name": str((sprint or {}).get("name") or ""),
         }
         self._save()
-        return {"ok": True}
+        return self._injected_result(
+            "jira_add_issues_to_sprint", {"ok": True}
+        )
 
     def transition_issue(self, key: str, transition_id: str) -> dict[str, Any]:
+        self._injected_failure("jira_transition_issue")
         if self._unavailable("unavailable") or self._unavailable("transition_unavailable"):
             raise JiraUnavailable("fixture: jira_transition_issue failed")
         self._record(
@@ -199,13 +253,14 @@ class FixtureWriteTransport:
                 "statusCategory": {"key": "done"},
             }
         self._save()
-        return {"ok": True}
+        return self._injected_result("jira_transition_issue", {"ok": True})
 
     def add_comment(self, key: str, text: str) -> dict[str, Any]:
+        self._injected_failure("jira_add_comment")
         if self._unavailable("unavailable") or self._unavailable("comment_unavailable"):
             raise JiraUnavailable("fixture: jira_add_comment failed")
         self._record("jira_add_comment", issue_key=str(key), comment=str(text))
-        return {"ok": True}
+        return self._injected_result("jira_add_comment", {"ok": True})
 
     # ── Helpers ─────────────────────────────────────────────────────────────
 

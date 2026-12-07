@@ -17,7 +17,45 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from .jira import JiraTransport
+from .jira import JiraTransport, JiraUnavailable
+
+# D13 failure classes. ``partial`` is a failure of one deliverable, not of the
+# whole action; ``unknown`` is retried once like ``transient`` and then treated
+# as stuck after three consecutive retryable outcomes.
+ERROR_CLASSES = (
+    "permission",
+    "transient",
+    "validation",
+    "not_found",
+    "conflict",
+    "partial",
+    "unknown",
+)
+
+
+class JiraWriteFailure(JiraUnavailable):
+    """A classified Jira write failure.
+
+    The read transport raises ``JiraUnavailable`` for an unreachable server or
+    an unstructured result; the writer upgrades it to one of the D13 classes so
+    the retry, gate, and report behaviour never depends on a message string.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_class: str = "unknown",
+        reason: str = "unknown",
+        http_status: int | None = None,
+        document: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(str(message))
+        self.message = str(message)
+        self.error_class = error_class if error_class in ERROR_CLASSES else "unknown"
+        self.reason = str(reason or self.error_class)
+        self.http_status = http_status
+        self.document = dict(document or {})
 
 
 class JiraWriteTransport(JiraTransport):
@@ -114,4 +152,4 @@ class JiraWriteTransport(JiraTransport):
         )
 
 
-__all__ = ("JiraWriteTransport",)
+__all__ = ("ERROR_CLASSES", "JiraWriteFailure", "JiraWriteTransport")
