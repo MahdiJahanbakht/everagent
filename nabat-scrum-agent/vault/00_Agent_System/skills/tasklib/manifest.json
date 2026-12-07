@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "package": "tasklib",
+  "description": "Shared deterministic helper runtime for the per-user task flow.",
+  "entry_point": "tasklib/cli.py",
+  "feature_switch": {
+    "path": "01_Sprints/.task-feature.yaml",
+    "modes": ["off", "dry_run", "live"],
+    "default": "off"
+  },
+  "lock": {
+    "implementation": "fcntl.flock",
+    "scope": "exclusive",
+    "timeout_seconds": 10,
+    "suffix": ".lock"
+  },
+  "commands": [
+    {
+      "name": "feature show",
+      "skill": "task-approval",
+      "summary": "Report the effective feature mode and where it came from.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "feature mode",
+      "skill": "task-approval",
+      "summary": "Admin-only change of the feature switch; audited in the switch file.",
+      "mutates": true,
+      "requires_feature": false,
+      "supports_dry_run": true
+    },
+    {
+      "name": "sample",
+      "skill": "task-approval",
+      "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true,
+      "demo": true
+    }
+  ],
+  "codes": {
+    "DRY_RUN": {
+      "ok": true,
+      "exit_code": 0,
+      "description": "The command computed its plan and wrote nothing."
+    },
+    "FEATURE_DISABLED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The feature switch is off, missing, unreadable, or unknown; mutations fail closed."
+    },
+    "LOCK_TIMEOUT": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The record or scheduler lock was not free within the lock timeout."
+    },
+    "UNAUTHORIZED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The actor is not allowed to run this command."
+    },
+    "USAGE_ERROR": {
+      "ok": false,
+      "exit_code": 4,
+      "description": "The invocation is malformed; the message names the offending argument."
+    },
+    "INTERNAL_ERROR": {
+      "ok": false,
+      "exit_code": 3,
+      "description": "An unexpected exception escaped the command; the traceback is on stderr."
+    }
+  }
+}

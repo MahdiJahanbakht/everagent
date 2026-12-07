@@ -30,6 +30,7 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section jira
 docker compose exec nabat-scrum-agent /app/verify.sh --section mattermost
 docker compose exec nabat-scrum-agent /app/verify.sh --section rbac
 docker compose exec nabat-scrum-agent /app/verify.sh --section llm
+docker compose exec nabat-scrum-agent /app/verify.sh --section tasks
 ```
 
 ## Manual Verification

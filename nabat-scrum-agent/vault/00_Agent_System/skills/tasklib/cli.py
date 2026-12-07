@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Thin entry point for the shared task helper runtime.
+
+Parses arguments, calls one command module, prints exactly one JSON envelope on
+stdout, and exits with the manifest's code. Run it directly, as
+``python3 -m tasklib``, or import :func:`main` from a per-skill entry point.
+
+Every command name and code lives in ``manifest.json``; this module invents
+neither.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import traceback
+from pathlib import Path
+
+if __package__ in (None, ""):  # executed as a script: make the package importable
+    _skills = str(Path(__file__).resolve().parent.parent)
+    if _skills not in sys.path:
+        sys.path.insert(0, _skills)
+
+from tasklib import diagnostics, envelope, manifest, paths
+from tasklib.commands import feature as feature_commands
+from tasklib.commands import sample as sample_commands
+from tasklib.errors import TaskError, UsageError
+
+PROG = "tasklib"
+
+
+class Parser(argparse.ArgumentParser):
+    """An argparse parser whose failures become usage envelopes, not exits."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise UsageError(message, details={"usage": self.format_usage().strip()})
+
+
+def build_parser() -> Parser:
+    parser = Parser(prog=PROG, description="Deterministic helper runtime for the task flow.")
+    root = parser.add_subparsers(dest="group", required=True)
+
+    feature = root.add_parser("feature", help="read or change the feature switch")
+    feature_verbs = feature.add_subparsers(dest="verb", required=True)
+
+    show = feature_verbs.add_parser("show", help="report the effective feature mode")
+    show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+
+    mode = feature_verbs.add_parser("mode", help="admin-only change of the feature mode")
+    mode.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    mode.add_argument("--mode", required=True, help="off | dry_run | live")
+    mode.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    mode.add_argument("--reason", default="", help="why the mode changed")
+    mode.add_argument(
+        "--cutover-sprint-number",
+        type=int,
+        default=None,
+        help="first sprint number owned by the new flow",
+    )
+    mode.add_argument("--dry-run", action="store_true", help="report the planned change only")
+
+    sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
+    sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    sample.add_argument("--record", default=None, help="record path inside the vault")
+    sample.add_argument("--actor", default="unknown", help="who triggered the write")
+    sample.add_argument("--hold-ms", type=int, default=0, help="hold the lock before writing")
+    sample.add_argument(
+        "--lock-timeout",
+        type=float,
+        default=None,
+        help="seconds to wait for the record lock (default: manifest)",
+    )
+    sample.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    return parser
+
+
+def dispatch(args: argparse.Namespace) -> envelope.Envelope:
+    vault = paths.resolve_vault(args.vault)
+
+    if args.group == "feature" and args.verb == "show":
+        return feature_commands.show(vault)
+
+    if args.group == "feature" and args.verb == "mode":
+        return feature_commands.mode(
+            vault,
+            mode=args.mode,
+            actor=args.actor,
+            reason=args.reason,
+            cutover_sprint_number=args.cutover_sprint_number,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "sample":
+        return sample_commands.run(
+            vault,
+            record=Path(args.record) if args.record else None,
+            actor=args.actor,
+            dry_run=args.dry_run,
+            hold_ms=args.hold_ms,
+            lock_timeout=args.lock_timeout,
+        )
+
+    raise UsageError(f"unknown command {args.group!r}")
+
+
+def _emit_failure(
+    code: str,
+    message: str,
+    *,
+    registry: manifest.Manifest,
+    details: dict | None = None,
+    warnings: list[str] | None = None,
+) -> int:
+    try:
+        exit_code = registry.exit_code(code)
+    except KeyError:
+        # A helper raised a code the manifest does not know: that is a helper
+        # bug, not a new exit code. Report it as an internal error.
+        diagnostics.log("command.code_undeclared", level="error", code=code)
+        code, exit_code = "INTERNAL_ERROR", registry.exit_code("INTERNAL_ERROR")
+    payload = envelope.failure(code, message, details=details, warnings=warnings)
+    diagnostics.log("command.failed", level="error", code=code, message=message)
+    envelope.emit(payload)
+    return exit_code
+
+
+def main(argv: list[str] | None = None) -> int:
+    registry = manifest.api()
+    parser = build_parser()
+
+    try:
+        args = parser.parse_args(argv)
+    except UsageError as exc:
+        return _emit_failure(
+            exc.code,
+            exc.message,
+            registry=registry,
+            details=exc.details,
+            warnings=exc.warnings,
+        )
+    except SystemExit as exc:  # --help and friends
+        return int(exc.code or 0)
+
+    try:
+        payload = dispatch(args)
+    except TaskError as exc:
+        return _emit_failure(
+            exc.code,
+            exc.message,
+            registry=registry,
+            details=exc.details,
+            warnings=exc.warnings,
+        )
+    except Exception:
+        traceback.print_exc()
+        return _emit_failure(
+            "INTERNAL_ERROR",
+            "unexpected failure; the traceback is on stderr and nothing was committed",
+            registry=registry,
+        )
+
+    try:
+        envelope.validate(payload, registry)
+    except ValueError:
+        traceback.print_exc()
+        return _emit_failure(
+            "INTERNAL_ERROR",
+            "the command produced an invalid envelope; this is a helper bug",
+            registry=registry,
+        )
+
+    envelope.emit(payload)
+    if payload.code is None:
+        return 0
+    return registry.exit_code(payload.code)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

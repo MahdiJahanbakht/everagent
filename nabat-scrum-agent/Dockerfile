@@ -76,6 +76,14 @@ adapter.write_text(src)"
 COPY --chown=hermes:hermes vault/ /app/vault-scaffold/
 COPY --chown=hermes:hermes vault/ /workspace/vault/
 
+# ── Helper unit suite (offline build gate) ──────────────────────────────────
+# Runs against the vault copy above, before the entrypoint is installed. The
+# suite uses temp vaults and fake data: no network, tokens, or Jira.
+RUN cd /workspace/vault/00_Agent_System/skills/tasklib \
+    && python3 -m unittest discover -s . -p 'test_*.py' \
+    && cd ../sprint-lifecycle \
+    && python3 -m unittest discover -s . -p 'test_*.py'
+
 # ── Runtime configuration ────────────────────────────────────────────────────
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
