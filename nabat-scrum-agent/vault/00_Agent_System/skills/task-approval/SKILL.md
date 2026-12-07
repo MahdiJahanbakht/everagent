@@ -79,6 +79,10 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Apply approved estimates to Jira | `carry apply --sprint "<Sprint name>" --actor <admin> [--task-id <id>] [--now <ISO>] [--dry-run]` |
 | Import carried tasks into the successor | `carry import --sprint "<Sprint name>" [--successor <name-or-number>] [--actor <admin>] [--now <ISO>] [--dry-run]` |
 | Read one developer's metrics (admin) | `metrics show --user <username> --actor <admin> [--sprint "<Sprint name>" \| --last <n>] [--json]` |
+| Read one developer's metrics (admin, alias) | `metrics user --user <username> --actor <admin> [--sprint "<Sprint name>" \| --last <n>] [--json]` |
+| Read one sprint's team counters (admin) | `metrics sprint --actor <admin> [--sprint "<Sprint name>"]` |
+| Read team totals and developer rows (admin) | `metrics team --actor <admin> [--sprint "<Sprint name>"]` |
+| Render the daily process-metrics section (admin) | `metrics daily --actor <admin> [--sprint "<Sprint name>"] [--now <ISO>]` |
 
 ## Manager review
 
@@ -460,13 +464,28 @@ again skips an already-imported key.
 There is no timeout that resolves to `new`. An unresolved task stays escalated,
 is never written, and is not carried over.
 
-## Metrics for one developer
+## Manager metrics
 
-`metrics show` is the admin-only read behind the manager queries and the daily
-report (#39 owns the aggregate surfaces). It returns one developer's counters
-per sprint and their recorded faults. It is DM-only: never paste a log, a
-counter table, or a fault into a team channel. A developer asking for their own
-record uses `my metrics` in `task-intake`; never run `metrics show` for them.
+`metrics user`, `metrics sprint`, `metrics team`, and `metrics daily` are the
+admin-only manager surface. `metrics user` is the same read as `metrics show`.
+The helper renders counters from the immutable sprint snapshot when it exists
+and from the current log otherwise; it computes utilization and averages at
+read time, so never add a ratio to a file. Read one developer's rows with
+`metrics user`, the whole sprint with `metrics team`, and the daily report
+section with `metrics daily` (team totals plus 48h movement and only the
+rows whose signal crossed a threshold — no ranking).
+
+The primary manager report carries the counter table and the admin-only
+pending-proposals section. Until the fault ledger exists, that section is
+empty; never invent a proposal or promise a pending fault. A non-manager gets
+`NOT_AUTHORIZED`, and a developer asking for another user's record gets the
+same refusal; `my metrics` in `task-intake` is the only self-view.
+
+**No team-channel output.** Metrics, counters, snapshots, fault proposals, and
+exception rows are DM/management-only. Never post a log, a counter table, a
+ranking, or a fault into a team channel; team channels receive no metrics at
+all. The `metrics daily` text belongs inside the management report, not the
+team channel.
 
 A metrics append failure never invalidates a transition that already committed.
 The scheduler's `metrics sync` replays the missing event from the audit; do not
@@ -484,8 +503,10 @@ ask an admin to retry the transition or edit the log.
 - `DEDUP_LOG_CORRUPT` — the dedup log failed its hash-chain check. Nothing was
   written; escalate the file to an operator and never repair it by hand.
 - `UNAUTHORIZED` — the sender is not in `MM_ADMIN_USERS`; give one refusal.
-- `NOT_AUTHORIZED` — `metrics show` or `metrics sync` was attempted by a
-  non-admin/non-scheduler; give one refusal and do not retry.
+- `NOT_AUTHORIZED` — a manager metrics query, `metrics show`, or `metrics sync`
+  was attempted by a non-admin/non-scheduler; give one refusal and do not retry.
+- `SNAPSHOT_ALREADY_WRITTEN` — the sprint snapshot is immutable and already
+  written by the close tick. Nothing changed; read it with `metrics team`.
 - `FEATURE_DISABLED` — the task flow is off; no decision was recorded.
 - `DRY_RUN` — describe the planned decision from `details.planned`; nothing was
   written or sent.

@@ -988,6 +988,53 @@ def build_parser() -> Parser:
         "--json", dest="as_json", action="store_true", help="include the raw event list"
     )
 
+    metrics_snapshot = metrics_verbs.add_parser(
+        "snapshot", help="write the immutable close snapshot once (scheduler-owned)"
+    )
+    metrics_snapshot.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_snapshot.add_argument("--sprint", required=True, help="sprint name or number")
+    metrics_snapshot.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_snapshot.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_snapshot.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    metrics_user = metrics_verbs.add_parser(
+        "user", help="admin-only view of one developer's snapshot-backed counters"
+    )
+    metrics_user.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_user.add_argument("--user", required=True, help="Mattermost username to read")
+    metrics_user.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    metrics_user.add_argument("--sprint", default=None, help="read one sprint")
+    metrics_user.add_argument(
+        "--last", type=int, default=3, help="how many recent sprints to include (default: 3)"
+    )
+    metrics_user.add_argument(
+        "--json", dest="as_json", action="store_true", help="include the raw event list"
+    )
+
+    metrics_sprint = metrics_verbs.add_parser(
+        "sprint", help="admin-only team counters for one sprint"
+    )
+    metrics_sprint.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_sprint.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_sprint.add_argument("--actor", required=True, help="Mattermost username of the admin")
+
+    metrics_team = metrics_verbs.add_parser(
+        "team", help="admin-only team totals and developer rows for one sprint"
+    )
+    metrics_team.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_team.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_team.add_argument("--actor", required=True, help="Mattermost username of the admin")
+
+    metrics_daily = metrics_verbs.add_parser(
+        "daily", help="admin-only daily-report section: totals, 48h deltas, crossed rows"
+    )
+    metrics_daily.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_daily.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_daily.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    metrics_daily.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -1783,6 +1830,47 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             last=args.last,
             include_events=args.as_json,
+        )
+
+    if args.group == "metrics" and args.verb == "snapshot":
+        return metrics_commands.snapshot(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "metrics" and args.verb == "user":
+        return metrics_commands.user_query(
+            vault,
+            actor=args.actor,
+            user=args.user,
+            sprint=args.sprint,
+            last=args.last,
+            include_events=args.as_json,
+        )
+
+    if args.group == "metrics" and args.verb == "sprint":
+        return metrics_commands.sprint(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+        )
+
+    if args.group == "metrics" and args.verb == "team":
+        return metrics_commands.team(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+        )
+
+    if args.group == "metrics" and args.verb == "daily":
+        return metrics_commands.daily(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
         )
 
     if args.group == "sample":

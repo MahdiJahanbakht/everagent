@@ -27,7 +27,15 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
-from . import atomic, capacity as capacity_engine, carry as carry_engine, locking, rbac, writer
+from . import (
+    atomic,
+    capacity as capacity_engine,
+    carry as carry_engine,
+    locking,
+    metrics as metrics_engine,
+    rbac,
+    writer,
+)
 from .commands import capacity as capacity_commands
 from .commands import carry as carry_commands
 from .commands import review as review_commands
@@ -1218,6 +1226,7 @@ def _run_locked(
             "migration": [],
             "writer": [],
             "carry_import": [],
+            "metrics_snapshot": [],
             "announcements": [],
             "anomalies": extra_anomalies,
             "anomaly_post": post_anomalies(
@@ -1408,7 +1417,37 @@ def _run_locked(
                 }
             )
 
-    # 7. Anomalies: registry + conflicts + step failures, posted only when the
+    # 7. Immutable close snapshot: one per completed sprint, after every close
+    #    event and before the tick's single commit. A second write is refused;
+    #    a sprint with no events writes nothing.
+    snapshots: list[dict[str, Any]] = []
+    for sprint in all_sprints(registry):
+        if str(sprint.get("status")) != "completed":
+            continue
+        name = str(sprint.get("name"))
+        try:
+            snapshot_result = metrics_engine.write_snapshot(
+                vault,
+                sprint=name,
+                now=_iso(now),
+                transport=jira,
+                dry_run=dry_run,
+            )
+            snapshots.append(snapshot_result)
+        except TaskError as exc:
+            if exc.code == "SNAPSHOT_ALREADY_WRITTEN":
+                continue
+            warnings.append(f"{name}: metrics snapshot failed ({exc.message})")
+            extra_anomalies.append(
+                {
+                    "type": "metrics_snapshot_failed",
+                    "sprint": name,
+                    "message": exc.message,
+                    "next": "the next tick retries; the vault record is unchanged",
+                }
+            )
+
+    # 8. Anomalies: registry + conflicts + step failures, posted only when the
     #    set changes so a persistent conflict is not re-posted every tick.
     anomalies = collect_anomalies(
         tick_result=tick_result,
@@ -1478,6 +1517,7 @@ def _run_locked(
         "migration": migrations,
         "writer": writer_results,
         "carry_import": carry_imports,
+        "metrics_snapshot": snapshots,
         "announcements": announcement_plan,
         "anomalies": anomalies,
         "anomaly_post": anomaly_post,
@@ -1489,7 +1529,7 @@ def _run_locked(
     if dry_run:
         return data
 
-    # 8. Scheduler state, then one commit for the whole tick.
+    # 9. Scheduler state, then one commit for the whole tick.
     state = {
         "schema_version": STATE_SCHEMA,
         "last_tick_at": _iso(now),

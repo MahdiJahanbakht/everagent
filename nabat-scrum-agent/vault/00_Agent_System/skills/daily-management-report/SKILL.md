@@ -115,6 +115,17 @@ List MRs waiting for review, sorted by wait time (longest first). Flag any excee
 Synthesize DM replies from the last 48 hours. This section is the **most important** — it provides management with verified context, not guesses. Format:
 - **[Developer Name]** on **PROJ-XX**: "[paraphrased or quoted developer input]"
 
+#### Process Metrics (management)
+
+Run `metrics daily --actor <admin> --sprint "<Sprint name>"` and paste its
+`data.section` into the report. It carries the team totals, the 48-hour
+movement, and only the developer rows whose signal crossed a threshold (intake
+deadline missed, review escalated, two or more send-backs, peer expiry, carry
+unclarified, write stuck, fault recorded). Do not add a ranking, a raw log, or
+any metric in a team channel. If the helper reports no crossed exceptions, keep
+the "No crossed exceptions" line; if metrics are unavailable, say so and do not
+invent numbers.
+
 #### Summary
 Write a 2-3 sentence executive summary:
 - What's on track
