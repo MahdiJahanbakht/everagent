@@ -28,6 +28,15 @@ def _sprint_method(vault: Path, name: str) -> str | None:
     return None
 
 
+def sprint_status(vault: Path, name: str) -> str | None:
+    """The registry status of one sprint, or ``None`` when it is not registered."""
+    for sprint in draft_commands._registry_sprints(vault) or []:
+        if str(sprint.get("name") or "") == name:
+            status = str(sprint.get("status") or "").strip().lower()
+            return status or None
+    return None
+
+
 def assert_scrum(vault: Path, name: str) -> None:
     """Refuse a span that the registry declares as Kanban."""
     method = _sprint_method(vault, name)
@@ -143,6 +152,8 @@ def new_task(
     proposed_solution: str | None = None,
     acceptance_criteria: list[str] | None = None,
     hours_needed: int | float | None = None,
+    origin: str | None = None,
+    phase: str | None = None,
 ) -> dict[str, Any]:
     """A full task mapping: every schema key, drafting, dedup left for #25."""
     return {
@@ -154,8 +165,8 @@ def new_task(
         "proposed_solution": proposed_solution,
         "acceptance_criteria": list(acceptance_criteria or []),
         "hours_needed": hours_needed,
-        "origin": "sprint-plan" if creator == developer else "manager-assigned",
-        "phase": "sprint-start",
+        "origin": origin or ("sprint-plan" if creator == developer else "manager-assigned"),
+        "phase": phase or "sprint-start",
         "state": "drafting",
         "dedup_status": "clear",
         "dedup_reason": None,

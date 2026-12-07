@@ -1015,6 +1015,17 @@ def validate_draft(draft: Any) -> ValidationReport:
         round_number = review.get("round")
         if not isinstance(round_number, int) or isinstance(round_number, bool) or round_number < 1:
             report.error("INVALID_TYPE", "review.round", "review.round must be a positive integer")
+        refinements = review.get("refinement_rounds")
+        if (
+            not isinstance(refinements, int)
+            or isinstance(refinements, bool)
+            or refinements < 0
+        ):
+            report.error(
+                "INVALID_TYPE",
+                "review.refinement_rounds",
+                "review.refinement_rounds must be a non-negative integer",
+            )
         batch = review.get("open_batch")
         if not isinstance(batch, list):
             report.error("INVALID_TYPE", "review.open_batch", "review.open_batch must be a list")

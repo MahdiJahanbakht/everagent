@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open` (`--kind adhoc` for mid-sprint work), `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -17,13 +17,15 @@ review (`review open`, `review accept`, `review accept-all`, `review edit`,
 `review send-back`, `review cancel-task`, `review show`, `review status`,
 `review exempt`, and the scheduler's `review expire`). It also installs the
 opening of the carry-over review (`carry open`, `carry propose`, `carry
-status`). Peer escalation, carry-over **decisions**, and metrics/faults are
-later tickets; do not invent their commands.
+status`) and the ad-hoc review for work added during an active sprint
+(`review open --kind adhoc`, decided with the same `accept` surface). Peer
+escalation, carry-over **decisions**, and metrics/faults are later tickets; do
+not invent their commands.
 
 The review flow owns the batched manager report. It computes the active set and
-what "ready" means, sends the report at the right moment, opens primary and
-supplemental batches, and records a consent bundle. **It never approves on its
-own.** Silence is not consent.
+what "ready" means, sends the report at the right moment, opens primary,
+supplemental, and ad-hoc batches, and records a consent bundle. **It never
+approves on its own.** Silence is not consent.
 
 ## Step 0 — admin guard (always first)
 
@@ -54,6 +56,7 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Read one task's dedup state and history | `dedup show --sprint "<Sprint name>" --developer <developer> --task-id <id> --actor <admin>` |
 | Decide an escalated or candidate task | `dedup decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --choice <new\|update\|cancel> [--key <KEY>] [--override] [--rationale "<why>"]` |
 | Send the primary or a supplemental manager report | `review open --sprint "<Sprint name>" --actor <admin> [--developer <dev>] [--now <ISO>] [--send\|--no-send] [--dry-run]` |
+| Open one developer's ad-hoc (mid-sprint) review | `review open --kind adhoc --sprint "<Sprint name>" --developer <dev> --actor <admin> [--now <ISO>] [--send\|--no-send]` |
 | Accept one developer's batch | `review accept --sprint "<Sprint name>" --admin <admin> --developer <dev> [--now <ISO>] [--base-revision <n>]` |
 | Accept every open batch | `review accept-all --sprint "<Sprint name>" --admin <admin>` |
 | Edit one task's content in the open batch | `review edit --sprint "<Sprint name>" --admin <admin> --task-id <id> --field <title\|cause\|proposed_solution\|acceptance_criteria\|hours_needed> --value "<new>"` |
@@ -127,13 +130,35 @@ round for the developer DM. The helper does not decide for the developer.
 Refinement returns the task to `drafting`/`ready`; the next `review open` for
 that developer opens the next numbered round.
 
-**Round cap.** There are at most three review rounds per developer per sprint.
-A send-back at round 3 sets `review.escalated` and
+**Refinement cap.** `review.refinement_rounds` is separate from `review.round`.
+A send-back consumes one **refinement** (three per developer per sprint); an
+ad-hoc approval moves the consent round and consumes none. The first three
+send-backs are allowed. A **fourth** send-back is applied as the escalation and
+returns `REFINEMENT_CAP_REACHED`: it sets `review.escalated` with
 `escalation_reason: round_cap`, leaves the tasks in `needs_refinement`, records
 a `round_cap` exception, and keeps the batch open for the admin's final
-accept/edit/cancel. A fourth `review open` for that developer returns
+accept/edit/cancel. A later `review open` for that developer returns
 `ROUND_CAP_REACHED`; do not retry it. Accept the escalated batch, edit it, or
 cancel its tasks.
+
+**Ad-hoc review.** Work added during an active sprint does not bypass consent.
+`adhoc request` (developer) creates the task, or the manager opens the batch with
+`review open --kind adhoc --developer <dev>`. The batch is per developer with
+`kind: adhoc` and its own plan version, capacity snapshot hash, and task hashes;
+it covers only those tasks, so a later ad-hoc task never invalidates an earlier
+consent. The ad-hoc report goes to the management channel; the decision surface
+is the same `accept`, `edit`, `send-back`, and `cancel-task`. If the Draft's
+capacity is stale (for example after a mid-sprint edit), the gate returns
+`STALE_CAPACITY`; ask the developer to run `capacity compute` and open the batch
+again.
+
+**Immediate write.** `review accept` of an ad-hoc batch records the consent and
+then, in the same run, calls the one Jira writer for each accepted task when the
+sprint is active and its Jira sprint exists. `data.write` reports the per-task
+result (`written`, `partial`, `gated`, …). When the sprint is not active, has no
+Jira sprint id, or is migrating, nothing is written: the consent stands, the
+task keeps its gate reason, and the scheduler's `tasks write` writes it later.
+There is no second write path.
 
 **Cancel a task.** `review cancel-task` withdraws one task from the open batch:
 the task becomes `cancelled`, planned hours and the plan version are recomputed,
@@ -176,10 +201,12 @@ still applies. The write trigger that consumes the flag belongs to the writer
 ticket, not this skill. Before the start, the same decision is not late.
 
 **Close-time expiry.** `review expire` is scheduler-owned. At or after the
-sprint end date it cancels every undecided batch task with `consent_expired`,
-closes the batch as `expired`, audits the expiry, writes no Jira task, and
-carries nothing. It is idempotent: a second run returns `expired: []` and writes
-nothing. Never call it early; before close it reports `skipped: before_close`.
+sprint end date it cancels every undecided batch task — primary, supplemental,
+or ad-hoc — with `consent_expired`, closes the batch as `expired`, audits the
+expiry, writes no Jira task, and carries nothing. An undecided ad-hoc task is
+never written at close and never carried. It is idempotent: a second run
+returns `expired: []` and writes nothing. Never call it early; before close it
+reports `skipped: before_close`.
 
 **First decision wins.** Every mutation checks the open batch and the plan
 version first. A decision against a changed plan returns `STALE_PLAN`; a second
@@ -299,8 +326,14 @@ is never written, and is not carried over.
 - `OVERLOAD_CONSENT_REQUIRED` — the batch is paused because the new plan version
   is over capacity without matching consent. Ask the developer to consent or
   reduce the hours.
-- `ROUND_CAP_REACHED` — the developer reached the three-round cap. Do not reopen;
-  accept, edit, or cancel the escalated batch.
+- `ROUND_CAP_REACHED` — the developer is escalated at the refinement cap. Do not
+  reopen; accept, edit, or cancel the escalated batch.
+- `REFINEMENT_CAP_REACHED` — the fourth send-back *was* applied as the
+  escalation. The tasks are in refinement and the batch needs your final accept,
+  edit, or cancel; never try a fifth send-back.
+- `ADHOC_NOT_OPEN` — the sprint is still inside the day-1 sprint-start window or
+  is completed, so an ad-hoc review cannot open. Work before the deadline goes
+  through `task add` and the normal review.
 - `ALREADY_DECIDED` — name the winner from `details.winner`; never apply a second
   decision to the same batch.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
@@ -329,8 +362,13 @@ is never written, and is not carried over.
 - **An edit is the approval.** A content edit re-hashes the plan and the
   developer sees the diff; the developer does not re-approve, but an objection
   is forwarded. An edit-introduced overload waits for fresh consent.
-- **Three rounds, then escalate.** Never reopen a developer after the round-3
-  send-back; the batch needs a final admin accept, edit, or cancel.
+- **Three refinements, then escalate.** Never reopen a developer after the
+  fourth send-back; the batch needs a final admin accept, edit, or cancel. An
+  ad-hoc approval moves the consent round and consumes no refinement.
+- **Ad-hoc work writes on consent, through the same writer.** `review accept`
+  of an ad-hoc batch invokes the one writer immediately when the sprint is
+  active; otherwise the consent stands and the scheduler writes it later. An
+  undecided ad-hoc task expires at close with no write and no carry.
 - **One write path.** `dedup decide` and `review accept` record the handoff; the
   single writer performs any create or update. `tasks post-approve` and
   `tasks cancel` call that same writer; never call Jira directly.

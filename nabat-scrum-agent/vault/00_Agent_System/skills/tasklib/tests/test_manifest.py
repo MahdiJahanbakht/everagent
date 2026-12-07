@@ -65,6 +65,8 @@ class ManifestTest(CliTestCase):
             "STALE_PLAN",
             "FIELD_NOT_EDITABLE",
             "ROUND_CAP_REACHED",
+            "REFINEMENT_CAP_REACHED",
+            "ADHOC_NOT_OPEN",
             "OVERLOAD_CONSENT_REQUIRED",
             "NOTIFICATION_LEDGER_INVALID",
             "CARRY_NOT_FOUND",
@@ -107,6 +109,7 @@ class ManifestTest(CliTestCase):
         self.assertEqual(
             sorted(gated),
             [
+                "adhoc request",
                 "capacity compute",
                 "capacity declare",
                 "capacity remove",

@@ -18,6 +18,7 @@ import yaml
 from .. import (
     atomic,
     capacity as capacity_engine,
+    dedup,
     diagnostics,
     envelope,
     feature,
@@ -27,6 +28,7 @@ from .. import (
     plan as plan_engine,
     rbac,
     review as review_engine,
+    writer,
 )
 from ..errors import TaskError, UsageError
 from ..transports import mattermost
@@ -396,7 +398,7 @@ def _open_core(
     requested = rbac.normalize(developer) if developer else None
     if requested and requested in escalated:
         raise TaskError(
-            f"{requested} reached the {review_engine.MAX_REVIEW_ROUNDS}-round cap; "
+            f"{requested} reached the {review_engine.MAX_REFINEMENT_ROUNDS}-refinement cap; "
             "an admin must accept, edit, or cancel the batch",
             code=ROUND_CAP_REACHED,
             details={
@@ -803,9 +805,33 @@ def open_review(
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
+    kind: str = "primary",
 ) -> envelope.Envelope:
+    if kind not in ("primary", "adhoc"):
+        raise UsageError(
+            "--kind must be primary or adhoc",
+            details={"kind": kind, "accepted": ["primary", "adhoc"]},
+        )
     actor_name = rbac.require_admin(actor, env)
-    state, effective_dry_run = feature.gate(vault, dry_run)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    if kind == "adhoc":
+        if not developer:
+            raise UsageError(
+                "--kind adhoc needs --developer: an ad-hoc batch is per developer",
+                details={"kind": kind},
+            )
+        return open_adhoc(
+            vault,
+            sprint=sprint,
+            actor=actor_name,
+            developer=developer,
+            now_value=now_value,
+            send=send,
+            dry_run=dry_run,
+            config_path=config_path,
+            env=env,
+            require_admin=False,
+        )
     context = sprint_context(vault, sprint, config_path=config_path)
     moment = parse_now(now_value, context["timezone"])
     return _open_core(
@@ -819,6 +845,409 @@ def open_review(
         env=env,
         actor=actor_name,
     )
+
+
+# ── ad-hoc review ───────────────────────────────────────────────────────────
+
+
+def _next_round(
+    record: Mapping[str, Any], developer: str, *, review_round: int | None
+) -> int:
+    """The next consent-cycle number: no id is ever reused for a developer."""
+    rounds = [
+        int(batch.get("round") or 0)
+        for batch in record.get("batches") or []
+        if isinstance(batch, Mapping) and str(batch.get("developer")) == developer
+    ]
+    if rounds:
+        return max(rounds) + 1
+    return max(1, int(review_round or 1))
+
+
+def _next_refinement(metadata: Mapping[str, Any]) -> int:
+    """One send-back consumes one refinement round (three per sprint)."""
+    review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
+    return int(review.get("refinement_rounds") or 0) + 1
+
+
+def _adhoc_selection(
+    metadata: Mapping[str, Any], task_ids: Sequence[str] | None
+) -> list[Mapping[str, Any]]:
+    wanted = {str(item) for item in task_ids or []}
+    selected = [
+        task
+        for task in metadata.get("tasks") or []
+        if isinstance(task, Mapping)
+        and task.get("state") != "cancelled"
+        and (not wanted or str(task.get("id")) in wanted)
+        and (wanted or task.get("state") == "ready")
+    ]
+    selected.sort(key=plan_engine._suffix)
+    return selected
+
+
+def _open_batch_for(record: Mapping[str, Any] | None, developer: str) -> Mapping[str, Any] | None:
+    for batch in (record or {}).get("batches") or []:
+        if (
+            isinstance(batch, Mapping)
+            and str(batch.get("developer")) == developer
+            and batch.get("decision") is None
+        ):
+            return batch
+    return None
+
+
+def _adhoc_guard(
+    metadata: Mapping[str, Any],
+    record: Mapping[str, Any] | None,
+    *,
+    developer: str,
+) -> None:
+    if (_open_batch_for(record, developer)) is not None:
+        raise TaskError(
+            f"{developer} already has an open review batch; decide it before opening another",
+            code=ALREADY_REPORTED,
+            details={"developer": developer, "reason": "developer_already_in_batch"},
+        )
+    review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
+    if review.get("escalated"):
+        raise TaskError(
+            f"{developer} is escalated at the refinement cap; an admin must accept, "
+            "edit, or cancel the batch",
+            code=ROUND_CAP_REACHED,
+            details={"developer": developer, "reason": "round_cap"},
+        )
+
+
+def _adhoc_gate(
+    metadata: Mapping[str, Any],
+    selected: Sequence[Mapping[str, Any]],
+    *,
+    developer: str,
+) -> None:
+    if not selected:
+        raise TaskError(
+            f"{developer} has no ready ad-hoc task to review",
+            code=REVIEW_NOT_READY,
+            details={"developer": developer, "reason": "no_tasks"},
+        )
+    for task in selected:
+        if task.get("state") != "ready":
+            raise TaskError(
+                f"task {task.get('id')} is {task.get('state')}; only a ready task can enter "
+                "an ad-hoc review",
+                code=REVIEW_NOT_READY,
+                details={
+                    "developer": developer,
+                    "task_id": task.get("id"),
+                    "state": task.get("state"),
+                },
+            )
+        missing = intake.missing_fields(task, developer)
+        if missing:
+            raise TaskError(
+                f"task {task.get('id')} still needs {', '.join(missing)}",
+                code="TASK_INCOMPLETE",
+                details={"task_id": task.get("id"), "missing_fields": missing},
+            )
+        reasons = dedup.blocking_reasons(task)
+        if reasons:
+            raise TaskError(
+                f"task {task.get('id')} has unsettled dedup ({', '.join(reasons)})",
+                code="DEDUP_REQUIRED",
+                details={"task_id": task.get("id"), "reasons": reasons},
+            )
+    gate = plan_engine.review_gate(metadata, selected)
+    if plan_engine.GATE_ZERO_CAPACITY in gate.reasons:
+        raise TaskError(
+            "the sprint leaves zero capacity and the ad-hoc work cannot be reviewed",
+            code="REVIEW_BLOCKED",
+            details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
+        )
+    overload = [
+        reason
+        for reason in gate.reasons
+        if reason
+        in (
+            plan_engine.GATE_OVERLOAD_UNCONSENTED,
+            plan_engine.GATE_CONSENT_STALE,
+        )
+    ]
+    if overload:
+        raise TaskError(
+            "the ad-hoc work is over capacity; consent to the gap or cut the hours first",
+            code=OVERLOAD_CONSENT_REQUIRED,
+            details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
+        )
+    capacity_reasons = [
+        reason
+        for reason in gate.reasons
+        if reason
+        in (
+            plan_engine.GATE_CAPACITY_PENDING,
+            plan_engine.GATE_CAPACITY_STALE,
+            plan_engine.GATE_CAPACITY_UNCOMPUTED,
+        )
+    ]
+    if capacity_reasons:
+        raise TaskError(
+            "capacity is not computed for the ad-hoc plan; compute it before review",
+            code="STALE_CAPACITY",
+            details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
+        )
+    other = [
+        reason for reason in gate.reasons if reason not in overload + capacity_reasons
+    ]
+    if other:
+        raise TaskError(
+            "the ad-hoc review gate is blocked: " + ", ".join(other),
+            code="REVIEW_BLOCKED",
+            details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
+        )
+
+
+def _build_adhoc(
+    context: Mapping[str, Any],
+    metadata: Mapping[str, Any],
+    record: Mapping[str, Any],
+    *,
+    developer: str,
+    selected: Sequence[Mapping[str, Any]],
+    at: str,
+) -> tuple[dict[str, Any], str]:
+    review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
+    round_number = _next_round(
+        record,
+        developer,
+        review_round=review.get("round") if isinstance(review.get("round"), int) else 1,
+    )
+    batch = review_engine.build_batch(
+        metadata,
+        sprint=str(context["name"]),
+        developer=developer,
+        round_number=round_number,
+        kind="adhoc",
+        tasks=selected,
+        sent_at=at,
+    )
+    readiness = review_engine.Readiness(
+        developer=developer,
+        status="ready",
+        detail=f"{len(selected)} ad-hoc task(s) ready",
+        tasks=list(selected),
+        metadata=metadata,
+    )
+    text = review_engine.render_report(
+        sprint=str(context["name"]),
+        sprint_number=context.get("number"),
+        start_date=context["start_date"],
+        end_date=context["end_date"],
+        method=str(context["method"]),
+        sent_at=datetime.fromisoformat(at),
+        blocks=[(readiness, batch)],
+        exceptions=[],
+        kind="adhoc",
+        developer=developer,
+    )
+    return batch, text
+
+
+def open_adhoc(
+    vault: Path,
+    *,
+    sprint: str,
+    actor: str,
+    developer: str,
+    task_ids: Sequence[str] | None = None,
+    now_value: str | None = None,
+    send: bool = True,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+    require_admin: bool = True,
+    preview: Mapping[str, Any] | None = None,
+) -> envelope.Envelope:
+    """Open one developer's ad-hoc consent batch and post the ad-hoc report.
+
+    Reused by ``adhoc request`` (the developer creates the task and the batch in
+    one step) and by ``review open --kind adhoc`` (an admin opens it later). It
+    never approves: the manager's ``review accept`` is the consent, and the
+    batch carries only its own tasks, capacity snapshot hash, and task hashes.
+    """
+    actor_name = (
+        rbac.require_admin(actor, env)
+        if require_admin
+        else (rbac.normalize(actor) or "")
+    )
+    if not actor_name:
+        raise UsageError("--actor must not be empty", details={"actor": actor})
+    developer_name = rbac.normalize(developer)
+    if not developer_name:
+        raise UsageError("--developer must not be empty", details={"developer": developer})
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    if str(context.get("status") or "").lower() in ("completed", "closed"):
+        raise TaskError(
+            f"{sprint_name} is {context.get('status')}; an ad-hoc review cannot open for a "
+            "completed sprint",
+            code="ADHOC_NOT_OPEN",
+            details={
+                "sprint": sprint_name,
+                "developer": developer_name,
+                "reason": "sprint_completed",
+            },
+        )
+    moment = parse_now(now_value, context["timezone"])
+    at = _iso(moment)
+    path = review_path(vault, sprint_name)
+    draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+
+    if preview is not None:
+        metadata = copy.deepcopy(dict(preview))
+    else:
+        metadata, _body = draft_commands.load_draft(draft_file)
+    record = load_review(path) or review_engine.new_record(
+        sprint=sprint_name,
+        sprint_number=context["number"],
+        timezone=str(context["timezone_name"]),
+        at=model.now_iso(),
+    )
+    record = copy.deepcopy(record)
+    record.setdefault("batches", [])
+    record.setdefault("report_log", [])
+
+    selected = _adhoc_selection(metadata, task_ids)
+    _adhoc_guard(metadata, record, developer=developer_name)
+    _adhoc_gate(metadata, selected, developer=developer_name)
+    batch, text = _build_adhoc(
+        context, metadata, record, developer=developer_name, selected=selected, at=at
+    )
+    body_sha = review_engine.digest_text(text)
+    batch["report"]["sent_at"] = at
+    batch["report"]["body_sha256"] = body_sha
+
+    planned = {
+        "action": "open_adhoc_review",
+        "path": str(draft_file),
+        "review_path": str(path),
+        "review_id": batch["review_id"],
+        "developer": developer_name,
+        "task_ids": [item.get("id") for item in batch.get("tasks") or []],
+        "would_post": {"channel": mattermost.management_channel(env), "text": text},
+    }
+    base_data = {
+        "sprint": sprint_name,
+        "sprint_number": context["number"],
+        "kind": "adhoc",
+        "developer": developer_name,
+        "batch": _batch_data(batch),
+        "task_ids": planned["task_ids"],
+        "report": text,
+        "report_text": text,
+        "report_sha256": body_sha,
+    }
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would open an ad-hoc review for {developer_name} · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": [planned]},
+            data={**base_data, "status": "planned", "sent": False},
+        )
+
+    with locking.lock_for(path):
+        record = load_review(path) or review_engine.new_record(
+            sprint=sprint_name,
+            sprint_number=context["number"],
+            timezone=str(context["timezone_name"]),
+            at=model.now_iso(),
+        )
+        record.setdefault("batches", [])
+        record.setdefault("report_log", [])
+        if preview is None:
+            metadata, _body = draft_commands.load_draft(draft_file)
+        else:
+            metadata = copy.deepcopy(dict(preview))
+        selected = _adhoc_selection(metadata, task_ids)
+        _adhoc_guard(metadata, record, developer=developer_name)
+        _adhoc_gate(metadata, selected, developer=developer_name)
+        batch, text = _build_adhoc(
+            context, metadata, record, developer=developer_name, selected=selected, at=at
+        )
+        body_sha = review_engine.digest_text(text)
+        batch["report"]["sent_at"] = at
+        batch["report"]["body_sha256"] = body_sha
+        review_engine.apply_open(metadata, batch, developer=developer_name, actor=actor_name)
+        report = model.validate_draft(metadata)
+        if not report.valid:
+            first = report.errors[0]
+            raise TaskError(
+                f"the ad-hoc review would write an invalid Draft: {first.message}",
+                code="DRAFT_INVALID",
+                details={"path": str(draft_file), **report.to_data()},
+            )
+        draft_commands.save_draft(draft_file, metadata)
+        record["batches"].append(batch)
+        record["report_log"].append(
+            review_engine.report_log_entry(
+                review_id=str(batch.get("review_id")),
+                at=at,
+                kind="adhoc_report",
+                text=text,
+            )
+        )
+        record["sprint"] = sprint_name
+        record["sprint_number"] = context["number"]
+        record["timezone"] = str(context["timezone_name"])
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    warnings: list[str] = []
+    transport_status = "not_sent"
+    posted: dict[str, Any] | None = None
+    if send:
+        try:
+            posted = _post_report(vault, text, env)
+            transport_status = "sent"
+            _record_message(record, posted, primary=False, batches=[batch])
+            record["updated_at"] = model.now_iso()
+            with locking.lock_for(path):
+                save_review(path, record)
+        except mattermost.MattermostUnavailable as exc:
+            transport_status = "partial"
+            warnings.append(
+                "the ad-hoc batch and report are stored, but the management post failed; "
+                f"retry the report: {exc}"
+            )
+
+    diagnostics.log(
+        "review.adhoc_opened",
+        sprint=sprint_name,
+        developer=developer_name,
+        review_id=batch.get("review_id"),
+        tasks=len(planned["task_ids"]),
+        transport=transport_status,
+    )
+    data = {
+        **base_data,
+        "status": "opened",
+        "review_path": str(path),
+        "send_at": at,
+        "sent": transport_status == "sent",
+        "transport_status": transport_status,
+        "message_id": (posted or {}).get("id"),
+        "permalink": (posted or {}).get("permalink"),
+        "batch": _batch_data(batch),
+        "review": _batch_data(batch),
+    }
+    message = (
+        f"{sprint_name}: opened an ad-hoc review for {developer_name} with "
+        f"{len(planned['task_ids'])} task(s)"
+    )
+    if transport_status == "partial":
+        message += "; the report is stored but the management post is retrying"
+    return envelope.ok(message, data=data, warnings=warnings)
 
 
 # ── accept ──────────────────────────────────────────────────────────────────
@@ -1071,12 +1500,108 @@ def _decision_data(
         "path": str(path),
         "revision": revision,
         "review_id": batch.get("review_id"),
+        "kind": batch.get("kind"),
         "round": batch.get("round"),
         "decision": "accepted",
         "late": late,
         "sprint_started_at": sprint_started_at,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
         "consent": review_engine.consent_from_bundle(review_engine.internal_bundle(batch)),
+    }
+
+
+def _write_status(results: Sequence["writer.TaskResult"]) -> str:
+    statuses = {result.status for result in results}
+    if not statuses:
+        return "skipped"
+    if len(statuses) == 1:
+        return next(iter(statuses))
+    return "mixed"
+
+
+def _write_adhoc_batch(
+    vault: Path,
+    context: Mapping[str, Any],
+    developer: str,
+    batch: Mapping[str, Any],
+    *,
+    config_path: str | None,
+    env: Mapping[str, str] | None,
+    late: bool,
+) -> dict[str, Any]:
+    """Write an accepted ad-hoc batch immediately through the one writer.
+
+    It is the same ``writer.write_task`` the scheduler's ``tasks write`` uses,
+    called in-process after the consent is stored. When the sprint is not active,
+    has no Jira sprint id, or is migrating, the writer's preflight gates the
+    task instead of writing it; the consent stands and the scheduler retries.
+    """
+    sprint_ctx = writer.sprint_context(vault, str(context["name"]))
+    config = writer.load_config(vault, config_path)
+    transport = writer.transport_for(dict(env) if env is not None else None)
+    record = load_review(review_path(vault, str(context["name"])))
+    draft_file = draft_commands.draft_path(vault, str(context["name"]), developer)
+    ids = [
+        str(item.get("id"))
+        for item in batch.get("tasks") or []
+        if isinstance(item, Mapping) and item.get("decision") not in ("cancelled", "expired")
+    ]
+    results: list[writer.TaskResult] = []
+    for task_id in ids:
+        with locking.lock_for(draft_file):
+            metadata, _body = draft_commands.load_draft(draft_file)
+            task = intake.find_task(metadata, task_id)
+            if task is None or task.get("state") != "approved":
+                continue
+
+            def persist() -> None:
+                capture_commands.finish(metadata, actor=writer.ACTOR, material_change=False)
+                draft_commands.save_draft(draft_file, metadata)
+
+            try:
+                result = writer.write_task(
+                    vault=vault,
+                    sprint=sprint_ctx,
+                    config=config,
+                    metadata=metadata,
+                    task=task,
+                    record=record,
+                    transport=transport,
+                    dry_run=False,
+                    late=late,
+                    retries=1,
+                    persist=persist,
+                )
+            except Exception as exc:  # one task must never lose the consent
+                result = writer.TaskResult(
+                    task_id=task_id,
+                    developer=developer,
+                    action=None,
+                    status="failed",
+                    write_status="failed",
+                    warnings=[f"unexpected writer failure: {type(exc).__name__}"],
+                )
+            results.append(result)
+    counts = {
+        "written": 0,
+        "partial": 0,
+        "gated": 0,
+        "blocked": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+    }
+    for result in results:
+        key = result.status if result.status in counts else "skipped"
+        counts[key] += 1
+    return {
+        "mode": "immediate",
+        "status": _write_status(results),
+        "counts": counts,
+        "results": [result.to_data() for result in results],
+        "notifications": [
+            notification for result in results for notification in result.notifications
+        ],
     }
 
 
@@ -1172,6 +1697,16 @@ def accept(
                         "review_id": batch.get("review_id"),
                         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
                         "consent": decided.get("consent"),
+                        "would_write": (
+                            {
+                                "mode": "immediate",
+                                "task_ids": [
+                                    item.get("id") for item in batch.get("tasks") or []
+                                ],
+                            }
+                            if batch.get("kind") == "adhoc"
+                            else None
+                        ),
                     }
                 ]
             },
@@ -1256,11 +1791,25 @@ def accept(
         late=late,
         sprint_started_at=sprint_started_at,
     )
-    return envelope.ok(
+    write: dict[str, Any] | None = None
+    if str(decided.get("kind")) == "adhoc":
+        write = _write_adhoc_batch(
+            vault,
+            context,
+            developer_name,
+            decided,
+            config_path=config_path,
+            env=env,
+            late=late,
+        )
+        data["write"] = write
+    message = (
         f"Accepted {developer_name} · {context['name']}: "
-        f"{len(decided.get('tasks') or [])} task(s) approved, consent recorded",
-        data=data,
+        f"{len(decided.get('tasks') or [])} task(s) approved, consent recorded"
     )
+    if write is not None:
+        message += f"; immediate write {write['status']}"
+    return envelope.ok(message, data=data)
 
 
 def _decide_record(
@@ -1380,6 +1929,7 @@ def accept_all(
 
     results: list[dict[str, Any]] = []
     first_failure: TaskError | None = None
+    accepted_adhoc: list[tuple[str, Mapping[str, Any], bool]] = []
     with locking.lock_for(path):
         record = load_review(path)
         if record is None:
@@ -1429,11 +1979,14 @@ def accept_all(
                     {
                         "developer": developer_name,
                         "review_id": batch.get("review_id"),
+                        "kind": decided.get("kind"),
                         "ok": True,
                         "task_ids": [item.get("id") for item in decided.get("tasks") or []],
                         "consent": decided.get("consent"),
                     }
                 )
+                if str(decided.get("kind")) == "adhoc":
+                    accepted_adhoc.append((developer_name, decided, late))
             except TaskError as exc:
                 results.append(
                     {
@@ -1448,6 +2001,20 @@ def accept_all(
                     first_failure = exc
         record["updated_at"] = model.now_iso()
         save_review(path, record)
+
+    for developer_name, decided_batch, late in accepted_adhoc:
+        write = _write_adhoc_batch(
+            vault,
+            context,
+            developer_name,
+            decided_batch,
+            config_path=config_path,
+            env=env,
+            late=late,
+        )
+        for item in results:
+            if item.get("review_id") == decided_batch.get("review_id"):
+                item["write"] = write
 
     data = {"review_path": str(path), "results": results}
     if first_failure is not None:
@@ -1751,10 +2318,17 @@ def _apply_send_back(
     at: str,
     note: str,
     escalate: bool,
+    refinement_rounds: int,
     sprint: str,
 ) -> dict[str, Any]:
     review_engine.apply_send_back(
-        metadata, batch, admin=admin, at=at, note=note, escalate=escalate
+        metadata,
+        batch,
+        admin=admin,
+        at=at,
+        note=note,
+        escalate=escalate,
+        refinement_rounds=refinement_rounds,
     )
     target = _record_batch(record, batch.get("review_id"))
     if target is None:
@@ -1770,15 +2344,21 @@ def _apply_send_back(
     target["consent"] = None
     if escalate:
         target["state"] = "escalated"
-        target["escalation"] = {"at": at, "reason": "round_cap"}
+        target["escalation"] = {
+            "at": at,
+            "reason": "round_cap",
+            "code": "REFINEMENT_CAP_REACHED",
+            "refinement_rounds": refinement_rounds,
+        }
         target["decision"] = None
         review_engine.record_exception(
             record,
             developer=str(target.get("developer")),
             kind="round_cap",
             detail=(
-                f"{target.get('developer')} reached the {review_engine.MAX_REVIEW_ROUNDS}-round "
-                "cap; an admin must accept, edit, or cancel"
+                f"{target.get('developer')} reached the "
+                f"{review_engine.MAX_REFINEMENT_ROUNDS}-refinement cap; an admin must "
+                "accept, edit, or cancel"
             ),
             at=at,
         )
@@ -1790,18 +2370,21 @@ def _apply_send_back(
     developer = str(target.get("developer"))
     if escalate:
         developer_message = (
-            f"{sprint}: round {round_number} is the last review round. Your plan stays in "
-            "refinement and an admin will make the final accept/edit/cancel decision. "
-            f"Manager note: {note}"
+            f"{sprint}: refinement round {refinement_rounds} is the last one. Your plan "
+            "stays in refinement and an admin will make the final accept/edit/cancel "
+            f"decision. Manager note: {note}"
         )
     else:
         developer_message = (
-            f"{sprint}: your plan was sent back for refinement (round {round_number}). "
-            f"Manager note: {note}. Update the tasks and submit again."
+            f"{sprint}: your plan was sent back for refinement (round {round_number}, "
+            f"refinement {refinement_rounds} of "
+            f"{review_engine.MAX_REFINEMENT_ROUNDS}). Manager note: {note}. Update the "
+            "tasks and submit again."
         )
     notice = (
-        f"{admin} sent back {developer} · round {round_number}"
-        + (" · round cap escalated" if escalate else "")
+        f"{admin} sent back {developer} · round {round_number} · "
+        f"refinement {refinement_rounds}"
+        + (" · refinement cap escalated" if escalate else "")
         + f": {note}"
     )
     _decision_notice(record, review_id=target.get("review_id"), at=at, text=notice)
@@ -1811,6 +2394,7 @@ def _apply_send_back(
         "recipient": developer,
         "kind": "review_sent_back",
         "round": round_number,
+        "refinement_rounds": refinement_rounds,
         "note": note,
         "escalated": bool(escalate),
         "task_ids": ids,
@@ -1820,6 +2404,7 @@ def _apply_send_back(
         "developer": developer,
         "review_id": target.get("review_id"),
         "round": round_number,
+        "refinement_rounds": refinement_rounds,
         "note": note,
         "escalated": bool(escalate),
         "task_ids": ids,
@@ -1883,7 +2468,8 @@ def send_back(
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
     round_number = int(batch.get("round") or 1)
-    escalate = round_number >= review_engine.MAX_REVIEW_ROUNDS
+    refinement_rounds = _next_refinement(metadata)
+    escalate = refinement_rounds > review_engine.MAX_REFINEMENT_ROUNDS
     at = model.now_iso()
 
     if effective_dry_run:
@@ -1900,6 +2486,7 @@ def send_back(
             at=at,
             note=text,
             escalate=escalate,
+            refinement_rounds=refinement_rounds,
             sprint=sprint_name,
         )
         return envelope.ok(
@@ -1914,6 +2501,7 @@ def send_back(
                         "review_path": str(path),
                         "review_id": batch.get("review_id"),
                         "round": round_number,
+                        "refinement_rounds": refinement_rounds,
                         "escalated": escalate,
                         "task_ids": outcome["task_ids"],
                     }
@@ -1947,7 +2535,8 @@ def send_back(
         capture_commands.check_base_revision(metadata, draft_file, base_revision)
         _verify_batch(metadata, batch, path=draft_file)
         round_number = int(batch.get("round") or 1)
-        escalate = round_number >= review_engine.MAX_REVIEW_ROUNDS
+        refinement_rounds = _next_refinement(metadata)
+        escalate = refinement_rounds > review_engine.MAX_REFINEMENT_ROUNDS
         outcome = _apply_send_back(
             record,
             metadata,
@@ -1956,6 +2545,7 @@ def send_back(
             at=at,
             note=text,
             escalate=escalate,
+            refinement_rounds=refinement_rounds,
             sprint=sprint_name,
         )
         report = model.validate_draft(metadata)
@@ -1975,17 +2565,35 @@ def send_back(
         sprint=sprint_name,
         developer=developer_name,
         round=round_number,
+        refinement_rounds=refinement_rounds,
         escalated=escalate,
     )
+    data = {
+        **outcome,
+        "path": str(draft_file),
+        "revision": metadata.get("revision"),
+        "review_path": str(path),
+    }
+    if escalate:
+        return envelope.failure(
+            "REFINEMENT_CAP_REACHED",
+            f"Sent back {developer_name} · {sprint_name}: refinement round "
+            f"{refinement_rounds} reached the cap; the batch is escalated for a final "
+            "admin accept, edit, or cancel",
+            details={
+                "developer": developer_name,
+                "review_id": batch.get("review_id"),
+                "round": round_number,
+                "refinement_rounds": refinement_rounds,
+                "cap": review_engine.MAX_REFINEMENT_ROUNDS,
+                "escalated": True,
+            },
+            data=data,
+        )
     return envelope.ok(
-        f"Sent back {developer_name} · {sprint_name} · round {round_number}"
-        + ("; the round cap escalated the batch" if escalate else ""),
-        data={
-            **outcome,
-            "path": str(draft_file),
-            "revision": metadata.get("revision"),
-            "review_path": str(path),
-        },
+        f"Sent back {developer_name} · {sprint_name} · round {round_number} "
+        f"(refinement {refinement_rounds} of {review_engine.MAX_REFINEMENT_ROUNDS})",
+        data=data,
     )
 
 

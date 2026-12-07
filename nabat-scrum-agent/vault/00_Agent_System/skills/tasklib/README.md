@@ -294,6 +294,7 @@ submitted task `ready`, dedup settled, and a valid Draft. No-tasks developers ar
 
 ```bash
 python3 .../cli.py review open --sprint Sprint-12 --actor alice.admin --now 2026-12-02T12:00:00+03:30
+python3 .../cli.py review open --kind adhoc --sprint Sprint-12 --developer jane.doe --actor alice.admin
 python3 .../cli.py review accept --sprint Sprint-12 --admin alice.admin --developer jane.doe
 python3 .../cli.py review accept-all --sprint Sprint-12 --admin alice.admin
 python3 .../cli.py review edit --sprint Sprint-12 --admin alice.admin --task-id jane.doe-T1 --field hours_needed --value 4
@@ -321,12 +322,36 @@ retryable `partial` warning; the scheduler owns DM delivery and the ledger.
 on an hours change, records the edit, and returns the developer diff and thread
 amendment; the developer does not re-approve. An edit-introduced overload pauses
 the batch in `overload_consent_required`. `send-back` moves the whole batch to
-`needs_refinement` with the note and round; a round-3 send-back escalates and a
-fourth `open` returns `ROUND_CAP_REACHED`. `cancel-task` withdraws one task and
-closes the batch when it empties. `accept` after 00:05 on the start date is
-flagged `late_consent`. At close, `expire` cancels undecided tasks with
-`consent_expired`, writes nothing, and is idempotent. Stale plans return
-`STALE_PLAN`; a second decision returns `ALREADY_DECIDED`.
+`needs_refinement` with the note and round; each send-back consumes one of the
+three refinement rounds, and the fourth send-back escalates with
+`REFINEMENT_CAP_REACHED` (a later `open` then returns `ROUND_CAP_REACHED`). An
+ad-hoc approval moves `review.round` but consumes no refinement. `cancel-task`
+withdraws one task and closes the batch when it empties. `accept` after 00:05 on
+the start date is flagged `late_consent`. At close, `expire` cancels undecided
+tasks with `consent_expired`, writes nothing, and is idempotent. Stale plans
+return `STALE_PLAN`; a second decision returns `ALREADY_DECIDED`.
+
+## Ad-hoc (mid-sprint) work
+
+A task first created after 23:59:59 on the sprint's first day is `phase:
+mid-sprint`; a self-authored one is `origin: ad-hoc`. `adhoc request` is the one
+developer path: it validates the whole content, creates the task `ready`,
+recomputes capacity, and opens that developer's ad-hoc batch.
+
+```bash
+python3 .../cli.py adhoc request --sprint Sprint-12 --developer jane.doe \
+  --title "Urgent fix" --cause "Customer blocked" --proposed-solution "Patch it" \
+  --criterion "Customer unblocked" --hours 4 --actor jane.doe
+```
+
+The batch stores its own plan version, capacity snapshot hash, and task hashes,
+and covers only those tasks, so a later ad-hoc task never invalidates an earlier
+consent. `review accept` records the consent and then calls the same in-process
+writer immediately when the sprint is active and its Jira sprint exists; a
+missing or inactive sprint gates the write (`sprint_id_missing`,
+`sprint_not_active`) and the scheduler writes it later. There is no second write
+path. An undecided ad-hoc task expires at close with `consent_expired` and is
+neither written nor carried.
 
 ## Reminder sweep
 

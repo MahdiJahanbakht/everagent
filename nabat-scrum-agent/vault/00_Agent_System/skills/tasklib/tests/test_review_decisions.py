@@ -243,50 +243,56 @@ class SendBackTest(DecisionHarness):
         self.assertEqual(metadata["audit"][-1]["action"], "review.sent_back")
         self.assertEqual(metadata["audit"][-1]["role"], "manager")
 
-    def test_round_cap_escalates_and_rejects_a_fourth_open(self):
+    def test_three_refinement_rounds_escalate_on_the_fourth_send_back(self):
         self.seed(DEVELOPER, [self.task(DEVELOPER)])
-        for expected_round in (1, 2, 3):
+        for refinement in (1, 2, 3):
             self.open_ok(now="2026-12-03T10:00:00+03:30")
-            payload = self.send_back_ok(DEVELOPER, f"Round {expected_round} notes")
-            self.assertEqual(payload["data"]["round"], expected_round)
+            payload = self.send_back_ok(DEVELOPER, f"Refinement {refinement} notes")
+            self.assertEqual(payload["data"]["refinement_rounds"], refinement)
             metadata, _body = self.read_draft(SPRINT, DEVELOPER)
             self.assertEqual(metadata["tasks"][0]["state"], "needs_refinement")
-            if expected_round < 3:
-                # Refine and resubmit: one title edit moves the task to ready.
-                self.ok(
-                    "task",
-                    "edit",
-                    "--sprint",
-                    SPRINT,
-                    "--developer",
-                    DEVELOPER,
-                    "--actor",
-                    DEVELOPER,
-                    "--task-id",
-                    f"{DEVELOPER}-T1",
-                    "--field",
-                    "title",
-                    "--value",
-                    f"Refined title {expected_round}",
-                    env=self.env(),
-                )
-                self.ok(
-                    "capacity",
-                    "compute",
-                    "--sprint",
-                    SPRINT,
-                    "--developer",
-                    DEVELOPER,
-                    "--actor",
-                    DEVELOPER,
-                    env=self.env(),
-                )
+            self.assertFalse(metadata["review"]["escalated"])
+            # Refine and resubmit: one title edit moves the task to ready.
+            self.ok(
+                "task",
+                "edit",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                DEVELOPER,
+                "--actor",
+                DEVELOPER,
+                "--task-id",
+                f"{DEVELOPER}-T1",
+                "--field",
+                "title",
+                "--value",
+                f"Refined title {refinement}",
+                env=self.env(),
+            )
+            self.ok(
+                "capacity",
+                "compute",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                DEVELOPER,
+                "--actor",
+                DEVELOPER,
+                env=self.env(),
+            )
 
+        self.open_ok(now="2026-12-03T10:00:00+03:30")
+        payload = self.payload(self.send_back(DEVELOPER, "Refinement 4 notes"), 2)
+
+        self.assertEqual(payload["code"], "REFINEMENT_CAP_REACHED")
+        self.assertTrue(payload["data"]["escalated"])
         metadata, _body = self.read_draft(SPRINT, DEVELOPER)
         self.assertTrue(metadata["review"]["escalated"])
         self.assertEqual(metadata["review"]["escalation_reason"], "round_cap")
+        self.assertEqual(metadata["review"]["refinement_rounds"], 4)
         batch = self.review_record()["batches"][-1]
-        self.assertEqual(batch["round"], 3)
+        self.assertEqual(batch["round"], 4)
         self.assertEqual(batch["escalation"]["reason"], "round_cap")
         self.assertIsNone(batch["decision"])
         self.assertEqual(
@@ -294,11 +300,11 @@ class SendBackTest(DecisionHarness):
             ["round_cap"],
         )
 
-        payload = self.payload(
+        reopened = self.payload(
             self.review_open("--developer", DEVELOPER, "--now", "2026-12-03T11:00:00+03:30"),
             2,
         )
-        self.assertEqual(payload["code"], "ROUND_CAP_REACHED")
+        self.assertEqual(reopened["code"], "ROUND_CAP_REACHED")
 
         # The escalated batch still allows the admin's final accept.
         accepted = self.payload(self.accept(), 0)

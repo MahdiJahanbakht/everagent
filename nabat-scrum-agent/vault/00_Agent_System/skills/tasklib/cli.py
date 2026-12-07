@@ -22,6 +22,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
         sys.path.insert(0, _skills)
 
 from tasklib import diagnostics, envelope, manifest, paths
+from tasklib.commands import adhoc as adhoc_commands
 from tasklib.commands import capacity as capacity_commands
 from tasklib.commands import carry as carry_commands
 from tasklib.commands import consent as consent_commands
@@ -323,6 +324,39 @@ def build_parser() -> Parser:
     task_request_change.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_request_change.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    adhoc = root.add_parser(
+        "adhoc", help="add mid-sprint work and open its per-developer ad-hoc review"
+    )
+    adhoc_verbs = adhoc.add_subparsers(dest="verb", required=True)
+    adhoc_request = adhoc_verbs.add_parser(
+        "request", help="create a mid-sprint task, compute capacity, and open its ad-hoc review"
+    )
+    adhoc_request.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    adhoc_request.add_argument("--sprint", required=True, help="registry sprint name or number")
+    adhoc_request.add_argument("--developer", required=True, help="developer adding their own work")
+    adhoc_request.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    adhoc_request.add_argument("--title", default=None, help="task title (1–255 characters)")
+    adhoc_request.add_argument("--cause", default=None, help="why the work matters")
+    adhoc_request.add_argument("--proposed-solution", default=None, help="how the work is done")
+    adhoc_request.add_argument(
+        "--criterion",
+        dest="criteria",
+        action="append",
+        default=None,
+        help="one acceptance criterion (repeatable)",
+    )
+    adhoc_request.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    adhoc_request.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    adhoc_request.add_argument(
+        "--send", dest="send", action="store_true", default=True, help="post the ad-hoc report (default)"
+    )
+    adhoc_request.add_argument(
+        "--no-send", dest="send", action="store_false", help="store the batch without posting"
+    )
+    adhoc_request.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    adhoc_request.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    adhoc_request.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
     request = root.add_parser("request", help="peer requests: propose, accept, counter, decline, withdraw")
     request_verbs = request.add_subparsers(dest="verb", required=True)
 
@@ -561,6 +595,11 @@ def build_parser() -> Parser:
     )
     review_open.add_argument(
         "--developer", default=None, help="open a supplemental batch for one developer"
+    )
+    review_open.add_argument(
+        "--kind",
+        default="primary",
+        help="primary (the sprint-start report) or adhoc (one developer's mid-sprint batch)",
     )
     review_open.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_open.add_argument(
@@ -1013,6 +1052,24 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             dry_run=args.dry_run,
         )
 
+    if args.group == "adhoc" and args.verb == "request":
+        return adhoc_commands.request(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+            title=args.title,
+            cause=args.cause,
+            proposed_solution=args.proposed_solution,
+            criteria=args.criteria,
+            hours=args.hours,
+            now_value=args.now,
+            send=args.send,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
     if args.group == "request" and args.verb == "create":
         return peer_commands.create(
             vault,
@@ -1211,6 +1268,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             send=args.send,
             dry_run=args.dry_run,
             config_path=args.config_path,
+            kind=args.kind,
         )
 
     if args.group == "review" and args.verb == "accept":
