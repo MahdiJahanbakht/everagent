@@ -64,6 +64,30 @@
       "supports_dry_run": true
     },
     {
+      "name": "consent overload",
+      "skill": "task-intake",
+      "summary": "Record the developer's consent to the current plan's over-capacity gap, bound to the current plan version and audited.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "plan show",
+      "skill": "task-intake",
+      "summary": "Read the plan version, consent bundle, overload-consent status, and review gate for one Draft.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "plan check",
+      "skill": "task-intake",
+      "summary": "Report only the review gate and its reasons for one Draft; the review flow consults it before opening a batch.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "feature show",
       "skill": "task-approval",
       "summary": "Report the effective feature mode and where it came from.",
@@ -169,6 +193,16 @@
       "ok": false,
       "exit_code": 2,
       "description": "Overload consent or a consent bundle is bound to a different plan version."
+    },
+    "NO_OVERLOAD_GAP": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Overload consent needs a real gap; the plan fits within capacity."
+    },
+    "REVIEW_BLOCKED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The review gate refuses for a reason consent cannot fix; details.reasons lists why."
     },
     "TEMPLATE_OUTDATED": {
       "ok": false,

@@ -118,8 +118,8 @@ overload_consent:
   consented_by: null
   consented_at: null
   gap_hours: 0
-  plan_version: null                # must equal review.plan_version when consented
-  note: null
+  plan_version: null                # the plan version this consent was given for
+  note: null                        # must equal review.plan_version once a batch is open
 
 review:
   round: 1
@@ -479,7 +479,8 @@ checks:
 7. `planned_hours` equals the sum of non-cancelled task hours
    (`PLANNED_HOURS_MISMATCH`).
 8. Every `review.open_batch` id exists and is `manager_review`; overload consent
-   is bound to the current `review.plan_version` (`CONSENT_STALE`).
+   is bound to the plan version it was given for, and to `review.plan_version`
+   once a batch is open (`CONSENT_STALE`).
 9. `audit.seq` starts at 1, increments by one, and has no gaps or duplicates.
 10. The stored body equals a fresh render. A body mismatch is a warning
     (`BODY_OUTDATED`): the frontmatter is canonical and the next write

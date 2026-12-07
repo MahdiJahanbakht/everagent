@@ -51,6 +51,9 @@ class ManifestTest(CliTestCase):
             "UNKNOWN_SPRINT",
             "TEMPLATE_OUTDATED",
             "TEMPLATE_TOO_NEW",
+            "CONSENT_STALE",
+            "NO_OVERLOAD_GAP",
+            "REVIEW_BLOCKED",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -89,6 +92,7 @@ class ManifestTest(CliTestCase):
                 "capacity compute",
                 "capacity declare",
                 "capacity remove",
+                "consent overload",
                 "draft init",
                 "sample",
             ],

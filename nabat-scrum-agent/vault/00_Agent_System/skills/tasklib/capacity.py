@@ -678,36 +678,7 @@ def compute_capacity(
         "per_day": per_day,
     }
 
-    payload = {
-        "sprint": {
-            "name": sprint.name,
-            "number": sprint.number,
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
-            "timezone": sprint.timezone,
-            "method": sprint.method,
-        },
-        "calendar": {
-            "workdays": list(workday_names),
-            "hours_per_day": _num(config.hours_per_day),
-            "ceremony_days": ceremony_days,
-            "ceremony_dates": [day.isoformat() for day in ceremony_dates],
-            "team_holidays": [
-                {"date": item["date"], "hours": item["hours"]} for item in holiday_audit
-            ],
-        },
-        "personal_days_off": [
-            {"date": item["date"], "hours": item["hours"]} for item in personal_audit
-        ],
-        "capacity": {
-            "workdays": counts["workdays"],
-            "gross_hours": counts["gross_hours"],
-            "blocked_hours": counts["blocked_hours"],
-            "capacity_hours": counts["capacity_hours"],
-        },
-        "planned_hours": planned_block["hours"],
-        "overload": {"required": overload, "gap_hours": planned_block["gap_hours"]},
-    }
+    payload = plan_payload_from_snapshot(snapshot)
 
     return CapacityResult(
         snapshot=snapshot,
@@ -717,6 +688,74 @@ def compute_capacity(
         errors=[],
         status="computed",
     )
+
+
+def plan_payload_from_snapshot(
+    snapshot: Mapping[str, Any], *, planned_hours: float | None = None
+) -> dict[str, Any]:
+    """The material capacity payload the plan version hashes.
+
+    The stored snapshot is the source of truth; ``computed_at/by``, ``per_day``
+    and the consent record are presentation or workflow fields and never enter
+    the payload. ``planned_hours`` lets a batch hash only its own tasks: the
+    capacity hours and calendar stay the same, while the planned total and the
+    overload decision describe the passed tasks.
+    """
+    sprint = snapshot.get("sprint") if isinstance(snapshot.get("sprint"), Mapping) else {}
+    calendar = snapshot.get("calendar") if isinstance(snapshot.get("calendar"), Mapping) else {}
+    counts = snapshot.get("counts") if isinstance(snapshot.get("counts"), Mapping) else {}
+    planned = snapshot.get("planned") if isinstance(snapshot.get("planned"), Mapping) else {}
+    personal = snapshot.get("personal_days_off") or []
+    holidays = calendar.get("team_holidays") or []
+
+    if planned_hours is None:
+        planned_total = planned.get("hours")
+        overload_required = planned.get("overload")
+        gap_hours = planned.get("gap_hours")
+    else:
+        planned_total = _num(planned_hours)
+        capacity_hours = counts.get("capacity_hours")
+        if isinstance(capacity_hours, (int, float)) and not isinstance(capacity_hours, bool):
+            overload_required = float(planned_hours) > float(capacity_hours)
+            gap_hours = _num(max(0.0, float(planned_hours) - float(capacity_hours)))
+        else:
+            overload_required = None
+            gap_hours = 0
+
+    return {
+        "sprint": {
+            "name": sprint.get("name"),
+            "number": sprint.get("number"),
+            "start_date": sprint.get("start_date"),
+            "end_date": sprint.get("end_date"),
+            "timezone": sprint.get("timezone"),
+            "method": sprint.get("method"),
+        },
+        "calendar": {
+            "workdays": list(calendar.get("workdays") or []),
+            "hours_per_day": calendar.get("hours_per_day"),
+            "ceremony_days": calendar.get("ceremony_days"),
+            "ceremony_dates": list(calendar.get("ceremony_dates") or []),
+            "team_holidays": [
+                {"date": item.get("date"), "hours": item.get("hours")}
+                for item in holidays
+                if isinstance(item, Mapping)
+            ],
+        },
+        "personal_days_off": [
+            {"date": item.get("date"), "hours": item.get("hours")}
+            for item in personal
+            if isinstance(item, Mapping)
+        ],
+        "capacity": {
+            "workdays": counts.get("workdays"),
+            "gross_hours": counts.get("gross_hours"),
+            "blocked_hours": counts.get("blocked_hours"),
+            "capacity_hours": counts.get("capacity_hours"),
+        },
+        "planned_hours": planned_total,
+        "overload": {"required": overload_required, "gap_hours": gap_hours},
+    }
 
 
 def _normalise_consent(value: Mapping[str, Any] | None) -> dict[str, Any]:
