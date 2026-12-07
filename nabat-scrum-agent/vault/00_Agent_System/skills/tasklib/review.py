@@ -30,7 +30,32 @@ TEMPLATE_RELATIVE = "99_Templates/manager-plan-review-template.md"
 MAX_REVIEW_ROUNDS = 3
 
 BATCH_KINDS = ("primary", "supplemental", "adhoc", "late")
+BATCH_STATES = ("open", "overload_consent_required", "escalated", "closed")
 TASK_DECISIONS = ("pending", "accepted", "sent_back", "cancelled", "expired")
+
+# D8: only these content fields may change in place; reassignment is cancel + a
+# new manager-assigned task, and identity/cross-draft fields never move.
+EDITABLE_CONTENT_FIELDS = (
+    "title",
+    "cause",
+    "proposed_solution",
+    "acceptance_criteria",
+    "hours_needed",
+)
+NON_EDITABLE_FIELDS = (
+    "id",
+    "creator",
+    "assignee",
+    "origin",
+    "phase",
+    "peer_request_id",
+    "carry",
+    "jira",
+    "state",
+    "dedup_status",
+    "dedup_resolution",
+    "manager_consent",
+)
 DECISIONS = (
     None,
     "accepted",
@@ -167,6 +192,11 @@ def evaluate_readiness(
     if not metadata.get("sprint_registered"):
         return blocked("unregistered", "the sprint is not registered")
     review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
+    if review.get("escalated"):
+        return blocked(
+            "round_cap",
+            "the round-3 send-back escalated; an admin must accept, edit, or cancel",
+        )
     round_number = review.get("round")
     if isinstance(round_number, int) and not isinstance(round_number, bool):
         if round_number > MAX_REVIEW_ROUNDS:
@@ -380,6 +410,9 @@ def build_batch(
         "decided_at": None,
         "notes": None,
         "late": False,
+        "consent_at": None,
+        "sprint_started_at": None,
+        "state": "open",
         "edits": [],
         "escalation": {"at": None, "reason": None},
         "consent": None,
@@ -387,7 +420,12 @@ def build_batch(
 
 
 def internal_bundle(batch: Mapping[str, Any]) -> dict[str, Any]:
-    """The bundle shape :func:`plan.verify_bundle` recomputes."""
+    """The bundle shape :func:`plan.verify_bundle` recomputes.
+
+    Tasks withdrawn from the batch (cancelled) or expired are not part of the
+    live plan, so they drop out of the bundle; the record still keeps their row
+    and decision.
+    """
     return {
         "plan_version": batch.get("plan_version"),
         "capacity_hash": batch.get("capacity_snapshot_hash"),
@@ -395,6 +433,7 @@ def internal_bundle(batch: Mapping[str, Any]) -> dict[str, Any]:
             {"id": item.get("id"), "hash": item.get("task_hash")}
             for item in batch.get("tasks") or []
             if isinstance(item, Mapping)
+            and item.get("decision") not in ("cancelled", "expired")
         ],
     }
 
@@ -472,6 +511,7 @@ def apply_accept(
     admin: str,
     at: str,
     late: bool,
+    sprint_started_at: str | None = None,
 ) -> None:
     """Approve every task in one batch and clear the frozen set."""
     ids = {str(item.get("id")) for item in batch.get("tasks") or []}
@@ -493,6 +533,10 @@ def apply_accept(
             "last_reviewed_by": admin,
             "last_reviewed_at": at,
             "late_consent": bool(late),
+            "consent_at": at,
+            "sprint_started_at": sprint_started_at,
+            "escalated": False,
+            "escalation_reason": None,
         }
     )
     metadata["review"] = review
@@ -509,6 +553,112 @@ def apply_accept(
     _finish(metadata, actor=admin)
 
 
+def apply_send_back(
+    metadata: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    admin: str,
+    at: str,
+    note: str,
+    escalate: bool,
+) -> None:
+    """Move every batch task to ``needs_refinement`` and retain the round.
+
+    At the round cap the record keeps the batch open for the admin's final
+    accept/edit/cancel; the Draft flags the escalation and a fourth open is
+    refused by the command layer.
+    """
+    ids = {str(item.get("id")) for item in batch.get("tasks") or []}
+    round_number = batch.get("round") or 1
+    for task in metadata.get("tasks") or []:
+        if not isinstance(task, dict) or str(task.get("id")) not in ids:
+            continue
+        task["state"] = "needs_refinement"
+        task["manager_consent"] = "sent_back"
+        task["manager_consent_by"] = admin
+        task["manager_consent_at"] = at
+        task["manager_consent_round"] = round_number
+    review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    review.update(
+        {
+            "open_batch": [],
+            "last_decision": "sent_back",
+            "last_reviewed_by": admin,
+            "last_reviewed_at": at,
+            "escalated": bool(escalate),
+            "escalation_reason": "round_cap" if escalate else None,
+        }
+    )
+    metadata["review"] = review
+    _audit(
+        metadata,
+        actor=admin,
+        role="manager",
+        action="review.sent_back",
+        detail=(
+            f"batch {batch.get('review_id')} sent back for round {round_number}: {note}"
+            + (" (round cap escalated)" if escalate else "")
+        ),
+    )
+    _finish(metadata, actor=admin)
+
+
+def apply_expire(
+    metadata: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    at: str,
+    reason: str = "consent_expired",
+) -> list[str]:
+    """Cancel every undecided batch task at close; no Jira write, no carry."""
+    ids = [str(item.get("id")) for item in batch.get("tasks") or []]
+    for task in metadata.get("tasks") or []:
+        if not isinstance(task, dict) or str(task.get("id")) not in ids:
+            continue
+        task["state"] = "cancelled"
+        task["updated_at"] = at
+        task["updated_by"] = "scheduler"
+        _audit(
+            metadata,
+            actor="scheduler",
+            role="scheduler",
+            action="review.expired",
+            detail=f"batch {batch.get('review_id')} expired at close ({reason})",
+            task_id=str(task.get("id")),
+        )
+    review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    open_batch = [str(item) for item in review.get("open_batch") or []]
+    review["open_batch"] = [item for item in open_batch if item not in set(ids)]
+    review.update(
+        {
+            "last_decision": "expired",
+            "last_reviewed_by": "scheduler",
+            "last_reviewed_at": at,
+            "escalated": False,
+            "escalation_reason": None,
+        }
+    )
+    metadata["review"] = review
+    planned = 0.0
+    for task in metadata.get("tasks") or []:
+        if not isinstance(task, Mapping) or task.get("state") == "cancelled":
+            continue
+        hours = task.get("hours_needed")
+        if isinstance(hours, (int, float)) and not isinstance(hours, bool):
+            planned += float(hours)
+    planned = round(planned, 6)
+    metadata["planned_hours"] = int(planned) if planned.is_integer() else planned
+    capacity = metadata.get("capacity_hours")
+    if isinstance(capacity, (int, float)) and not isinstance(capacity, bool) and capacity > 0:
+        metadata["utilization_pct"] = round(planned / float(capacity) * 100, 1)
+    else:
+        metadata["utilization_pct"] = None
+    if metadata.get("capacity_status") == "computed":
+        metadata["capacity_status"] = "stale"
+    _finish(metadata, actor="scheduler")
+    return ids
+
+
 def _audit(
     metadata: dict[str, Any],
     *,
@@ -516,6 +666,7 @@ def _audit(
     role: str,
     action: str,
     detail: str,
+    task_id: str | None = None,
 ) -> None:
     entries = metadata.get("audit")
     if not isinstance(entries, list):
@@ -528,7 +679,7 @@ def _audit(
             "by": actor,
             "role": role,
             "action": action,
-            "task_id": None,
+            "task_id": task_id,
             "detail": detail,
         }
     )
@@ -541,6 +692,32 @@ def _finish(metadata: dict[str, Any], *, actor: str) -> None:
     metadata["updated_at"] = model.now_iso()
     metadata["updated_by"] = actor
     metadata["revision"] = int(metadata.get("revision") or 0) + 1
+
+
+def record_exception(
+    record: dict[str, Any],
+    *,
+    developer: str,
+    kind: str,
+    detail: str,
+    at: str,
+) -> dict[str, Any]:
+    """Record a private exception beside the batches (never a team post)."""
+    entry = {"developer": developer, "kind": kind, "detail": detail, "at": at}
+    primary = record.get("primary_report")
+    if isinstance(primary, dict):
+        entries = primary.get("exceptions")
+        if not isinstance(entries, list):
+            entries = []
+            primary["exceptions"] = entries
+        entries.append(dict(entry))
+        return entry
+    entries = record.get("exceptions")
+    if not isinstance(entries, list):
+        entries = []
+        record["exceptions"] = entries
+    entries.append(dict(entry))
+    return entry
 
 
 # ── Report rendering ────────────────────────────────────────────────────────
@@ -894,6 +1071,7 @@ def render_record_body(record: Mapping[str, Any]) -> str:
                 "| Field | Value |",
                 "|---|---|",
                 f"| Kind / round | {_text(batch.get('kind'))} / {_text(batch.get('round'))} |",
+                f"| State | {_text(batch.get('state'))} |",
                 f"| Plan version | {_text(batch.get('plan_version'))} |",
             ]
         )
@@ -924,7 +1102,35 @@ def render_record_body(record: Mapping[str, Any]) -> str:
                 f"| {_text(item.get('id'))} | {_hours(hours)} | {_text(item.get('task_hash'))} | "
                 f"{_text(item.get('decision'))} |"
             )
-        lines.extend(["", "#### Edits", "", "_None._", "", "#### Consent", ""])
+        lines.extend(["", "#### Edits", ""])
+        edits = [item for item in batch.get("edits") or [] if isinstance(item, Mapping)]
+        if not edits:
+            lines.append("_None._")
+        else:
+            lines.extend(
+                [
+                    "| At | By | Task | Field | From | To | Plan version after |",
+                    "|---|---|---|---|---|---|---|",
+                ]
+            )
+            for edit in edits:
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        _cell(value)
+                        for value in (
+                            _text(edit.get("at")),
+                            _text(edit.get("by")),
+                            _text(edit.get("task_id")),
+                            _text(edit.get("field")),
+                            _text(edit.get("from")),
+                            _text(edit.get("to")),
+                            _text(edit.get("plan_version_after")),
+                        )
+                    )
+                    + " |"
+                )
+        lines.extend(["", "#### Consent", ""])
         if batch.get("consent"):
             lines.extend(["```yaml", *_yaml_block(batch.get("consent")), "```"])
         else:

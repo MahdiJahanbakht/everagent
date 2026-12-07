@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision and the batched sprint review with `review open`, `accept`, `accept all`, `show`, `status`, and `exempt`. Later tickets add edits/send-backs, assignments, peer escalation, carry-over, and metrics. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision and the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -8,15 +8,16 @@ schedule: manual
 # Task Approval
 
 You are the manager-facing skill for the per-user task flow. Every command here
-is admin-only. The deterministic `tasklib` helper owns the Draft, the dedup log,
-the state, and every write; you recognize the admin, relay one envelope, and
-never decide with prose alone.
+is admin-only except the scheduler-owned `review expire`. The deterministic
+`tasklib` helper owns the Draft, the dedup log, the state, and every write; you
+recognize the admin, relay one envelope, and never decide with prose alone.
 
 This ticket installs two decision surfaces: `dedup decide` and the manager
-review (`review open`, `review accept`, `review accept-all`, `review show`,
-`review status`, `review exempt`). Review `edit`, `send-back`, the round cap,
-late consent, manager-assigned tasks, peer escalation, carry-over decisions, and
-metrics/faults are later tickets; do not invent their commands.
+review (`review open`, `review accept`, `review accept-all`, `review edit`,
+`review send-back`, `review cancel-task`, `review show`, `review status`,
+`review exempt`, and the scheduler's `review expire`). Manager-assigned tasks,
+peer escalation, carry-over decisions, and metrics/faults are later tickets; do
+not invent their commands.
 
 The review flow owns the batched manager report. It computes the active set and
 what "ready" means, sends the report at the right moment, opens primary and
@@ -52,11 +53,15 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Read one task's dedup state and history | `dedup show --sprint "<Sprint name>" --developer <developer> --task-id <id> --actor <admin>` |
 | Decide an escalated or candidate task | `dedup decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --choice <new\|update\|cancel> [--key <KEY>] [--override] [--rationale "<why>"]` |
 | Send the primary or a supplemental manager report | `review open --sprint "<Sprint name>" --actor <admin> [--developer <dev>] [--now <ISO>] [--send\|--no-send] [--dry-run]` |
-| Accept one developer's batch | `review accept --sprint "<Sprint name>" --admin <admin> --developer <dev> [--base-revision <n>]` |
+| Accept one developer's batch | `review accept --sprint "<Sprint name>" --admin <admin> --developer <dev> [--now <ISO>] [--base-revision <n>]` |
 | Accept every open batch | `review accept-all --sprint "<Sprint name>" --admin <admin>` |
+| Edit one task's content in the open batch | `review edit --sprint "<Sprint name>" --admin <admin> --task-id <id> --field <title\|cause\|proposed_solution\|acceptance_criteria\|hours_needed> --value "<new>"` |
+| Send a whole batch back for refinement | `review send-back --sprint "<Sprint name>" --admin <admin> --developer <dev> --note "<what to fix>"` |
+| Withdraw one task from the open batch | `review cancel-task --sprint "<Sprint name>" --admin <admin> --task-id <id> --reason "<why>"` |
 | Read the review record | `review show --sprint "<Sprint name>" [--developer <dev>]` |
 | Read batch/exception counts | `review status --sprint "<Sprint name>"` |
 | Exempt a developer with a reason | `review exempt --sprint "<Sprint name>" --admin <admin> --developer <dev> --reason "<why>"` |
+| Expire undecided batches at close (scheduler) | `review expire --sprint "<Sprint name>" [--now <ISO>] [--dry-run]` |
 
 ## Manager review
 
@@ -88,8 +93,63 @@ exceptions, the six decision commands, and the consent deadline.
 capacity snapshot hash, and every task hash, then approves **every task in that
 batch** and records the consent bundle. A changed plan returns `STALE_PLAN` and
 approves nothing. `review accept-all` records one consent per developer and
-reports per-batch results. Partial acceptance, edits, and send-backs are later
-tickets.
+reports per-batch results. If an edit left the batch paused for overload, accept
+returns `OVERLOAD_CONSENT_REQUIRED` until the developer consents to the new plan
+version or the hours drop within capacity.
+
+**Edit.** `review edit` changes only content fields: `title`, `cause`,
+`proposed_solution`, `acceptance_criteria`, `hours_needed`. Identity and
+cross-draft fields (`id`, `assignee`, `creator`, `origin`, `phase`,
+`peer_request_id`, `carry`, `jira`) are rejected with `FIELD_NOT_EDITABLE`;
+reassignment is a cancel plus a new manager-assigned task. The helper takes the
+draft lock, validates the open batch, applies the value, bumps the revision,
+recomputes planned hours and (on an hours change) the capacity snapshot,
+re-hashes the plan version, and audits `role: manager`. It returns
+`data.diff` (field, from, to, plan version before/after) and
+`data.developer_message` for the developer DM. **The developer does not
+re-approve**: the manager's edit becomes the plan accept will verify. Relay the
+diff and the `data.amendment` text into the report thread; the objection path is
+a developer DM, not a second consent. If the edited hours create or preserve an
+overload without a consent bound to the **new** plan version, the batch pauses
+in `overload_consent_required` and accept is refused until the developer
+consents or hours are reduced.
+
+**Send-back.** `review send-back` is whole-batch: every task in the open batch
+moves to `needs_refinement` with `manager_consent: sent_back`, the note and the
+retained round are recorded, and `data.developer_message` carries the note and
+round for the developer DM. The helper does not decide for the developer.
+Refinement returns the task to `drafting`/`ready`; the next `review open` for
+that developer opens the next numbered round.
+
+**Round cap.** There are at most three review rounds per developer per sprint.
+A send-back at round 3 sets `review.escalated` and
+`escalation_reason: round_cap`, leaves the tasks in `needs_refinement`, records
+a `round_cap` exception, and keeps the batch open for the admin's final
+accept/edit/cancel. A fourth `review open` for that developer returns
+`ROUND_CAP_REACHED`; do not retry it. Accept the escalated batch, edit it, or
+cancel its tasks.
+
+**Cancel a task.** `review cancel-task` withdraws one task from the open batch:
+the task becomes `cancelled`, planned hours and the plan version are recomputed,
+the id leaves `review.open_batch`, and the manager reason is audited. If the
+batch empties it closes with decision `cancelled`. This is the manager path; a
+developer still cannot edit or cancel a frozen task.
+
+**Late consent.** `review accept` after 00:05 on the sprint start date records
+`late_consent: true` with `consent_at` and `sprint_started_at`; the decision
+still applies. The write trigger that consumes the flag belongs to the writer
+ticket, not this skill. Before the start, the same decision is not late.
+
+**Close-time expiry.** `review expire` is scheduler-owned. At or after the
+sprint end date it cancels every undecided batch task with `consent_expired`,
+closes the batch as `expired`, audits the expiry, writes no Jira task, and
+carries nothing. It is idempotent: a second run returns `expired: []` and writes
+nothing. Never call it early; before close it reports `skipped: before_close`.
+
+**First decision wins.** Every mutation checks the open batch and the plan
+version first. A decision against a changed plan returns `STALE_PLAN`; a second
+decision on a decided batch returns `ALREADY_DECIDED` with `details.winner`.
+`--dry-run` returns `DRY_RUN` and writes or sends nothing.
 
 **Partial transport.** If the management post fails, the batch and the report
 text are already stored; the helper returns a retryable `partial` warning and
@@ -149,8 +209,17 @@ is never written, and is not carried over.
   `review status`; do not fabricate a decision.
 - `REVIEW_NOT_FOUND` — no manager review exists for the sprint yet. Run
   `review open` when the gate is ready.
-- `STALE_PLAN` — the plan changed after the report. Nothing was approved; the
-  batch must be reviewed again.
+- `STALE_PLAN` — the plan changed after the report. Nothing was approved or
+  edited; the batch must be reviewed again.
+- `FIELD_NOT_EDITABLE` — the field is identity or cross-draft state. Reassign by
+  cancelling the task and creating a new manager-assigned task.
+- `OVERLOAD_CONSENT_REQUIRED` — the batch is paused because the new plan version
+  is over capacity without matching consent. Ask the developer to consent or
+  reduce the hours.
+- `ROUND_CAP_REACHED` — the developer reached the three-round cap. Do not reopen;
+  accept, edit, or cancel the escalated batch.
+- `ALREADY_DECIDED` — name the winner from `details.winner`; never apply a second
+  decision to the same batch.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
 
 ## Rules
@@ -163,7 +232,12 @@ is never written, and is not carried over.
   channel; `manager-review.md` is never posted to the team channel.
 - **One primary report.** A later-ready developer gets a supplemental batch;
   never reopen or replace the primary report.
-- **No Jira call.** `dedup decide` records the handoff; the single writer in a
-  later ticket performs any create, update, or attach.
+- **An edit is the approval.** A content edit re-hashes the plan and the
+  developer sees the diff; the developer does not re-approve, but an objection
+  is forwarded. An edit-introduced overload waits for fresh consent.
+- **Three rounds, then escalate.** Never reopen a developer after the round-3
+  send-back; the batch needs a final admin accept, edit, or cancel.
+- **No Jira call.** `dedup decide` and `review accept` record the handoff; the
+  single writer in a later ticket performs any create, update, or attach.
 - **Never hand-edit** a Draft, the dedup log, `team-mapping.yaml`, or the sprint
   registry.

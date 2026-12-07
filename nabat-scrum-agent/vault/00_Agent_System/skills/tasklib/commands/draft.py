@@ -441,6 +441,8 @@ def build_draft(
             "escalated": False,
             "escalation_reason": None,
             "late_consent": False,
+            "consent_at": None,
+            "sprint_started_at": None,
             "report_sent_at": None,
         },
         "pending": {

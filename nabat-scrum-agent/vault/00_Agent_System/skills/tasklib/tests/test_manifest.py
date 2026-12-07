@@ -63,6 +63,9 @@ class ManifestTest(CliTestCase):
             "ALREADY_REPORTED",
             "REVIEW_BATCH_NOT_FOUND",
             "STALE_PLAN",
+            "FIELD_NOT_EDITABLE",
+            "ROUND_CAP_REACHED",
+            "OVERLOAD_CONSENT_REQUIRED",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -110,8 +113,12 @@ class ManifestTest(CliTestCase):
                 "pending answer",
                 "review accept",
                 "review accept-all",
+                "review cancel-task",
+                "review edit",
                 "review exempt",
+                "review expire",
                 "review open",
+                "review send-back",
                 "sample",
                 "submit",
                 "task add",

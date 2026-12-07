@@ -91,10 +91,13 @@ batches:
       body_sha256: "sha256:..."
     decision: "accepted"            # null | accepted | edited | sent_back | escalated |
                                     # cancelled | expired | self_consented
+    state: "closed"                 # open | overload_consent_required | escalated | closed
     decided_by: "alice.admin"
     decided_at: "2026-11-25T10:14:00+03:30"
     notes: null
     late: false
+    consent_at: null                # when the decision was recorded
+    sprint_started_at: null         # start date 00:05, the late-consent boundary
     edits: []
     escalation:
       at: null
