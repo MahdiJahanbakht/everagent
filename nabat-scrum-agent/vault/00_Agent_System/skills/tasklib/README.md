@@ -416,6 +416,19 @@ python3 .../cli.py feature mode --mode live --actor @admin --reason "stage 2"
 `MM_ADMIN_USERS` is the sole authority; a change is recorded with its actor,
 reason, timestamp, and history inside the switch file.
 
+The read-only cutover guard answers which path owns one sprint:
+
+```bash
+python3 .../cli.py feature guard --sprint "Sprint-12" --vault /workspace/vault
+```
+
+`owner` is `task-flow` when the feature is `dry_run` or `live` and the sprint is
+at or above `cutover_sprint_number`, `sprint-kickoff` below the cutover or when
+the feature is off, and `none` for an empty name. `dry_run` disables writes for
+both paths; `new_flow_writes` and `legacy_writes` say which path may write. An
+unregistered name resolves to the next registry number, so `sprint-kickoff` can
+ask before it registers the sprint.
+
 ## Locks and writes
 
 * `tasklib.locking.lock_for(record)` takes an exclusive `fcntl` lock on

@@ -205,4 +205,4 @@ The registry is already updated when the tick prints `transitions` or `rollovers
 
 `check-sprint-status` is the read-only, all-users skill. It calls this helper's `list` and `status` commands and never mutates the registry.
 
-Sprint plans (tasks, capacity, the per-sprint vault folder) stay with `sprint-kickoff`. The sprint `name` is a label; renaming a sprint does not rename a folder that `sprint-kickoff` already created.
+The per-sprint vault folder and its metadata stay with `sprint-kickoff`; task plans and capacity stay with `task-intake` and `task-approval`. The sprint `name` is a label; renaming a sprint does not rename a folder that `sprint-kickoff` already created.

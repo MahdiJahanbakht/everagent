@@ -204,12 +204,13 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] The daily management report lists unresolved agent permission failures under "Agent Operational Blockers"
 
 ### 6. Sprint Kickoff (End-to-End)
-- [ ] Submit a test sprint plan via Mattermost
-- [ ] Agent validates and reports any issues
-- [ ] Jira tasks are created/updated correctly
-- [ ] Sprint folder scaffolded in the vault
-- [ ] Kickoff summary posted in team channel
-- [ ] A Jira permission denial leaves the vault scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
+- [ ] Submit sprint metadata via Mattermost; the agent registers it and scaffolds the vault folder
+- [ ] The team announcement says only "planning opened" and contains no task counts
+- [ ] A Scrum kickoff that receives task blocks refuses them with a one-line `task-intake` pointer and performs no task or Jira write
+- [ ] The 00:05 tick posts the task-bearing kickoff summary after the writer and overview
+- [ ] A Kanban kickoff stays on the guarded legacy branch and is not reachable for Scrum
+- [ ] `feature guard --sprint <name>` reports the new flow at or above the cutover and the legacy path below it or when the feature is off
+- [ ] A Jira permission denial leaves the vault registration and scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
 
 ### 7. Nightly Audit (Simulated)
 - [ ] Manually trigger the nightly audit skill

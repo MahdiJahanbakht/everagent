@@ -90,9 +90,13 @@ gateway:
     listen_dms: true
     outbound_enabled: true            # channel posts, DMs, threads, DM history
 
-    # RBAC: who can invoke which skills
+    # RBAC: who can invoke which skills.
+    # DOCUMENTATION ONLY. These lists are inert; the helper enforces admins via
+    # MM_ADMIN_USERS (helper-enforced), and no descriptive role or list entry
+    # grants power. Update the runtime authority, not this block.
     rbac:
-      admins: ${MM_ADMIN_USERS}       # comma-separated Mattermost usernames
+      documentation_only: true
+      admins: ${MM_ADMIN_USERS}       # comma-separated Mattermost usernames; documentation of the sole authority
       allowlists:
         admin_only:
           - sprint-kickoff
@@ -102,6 +106,7 @@ gateway:
           - edit-skill
           - edit-core-memory
         all_users:
+          - task-intake
           - check-sprint-status
           - reply-clarification
           - help
@@ -250,6 +255,16 @@ schedules:
     cron: "5 0 * * *"                 # 00:05 daily
     skill: sprint-lifecycle
     description: Auto-start/end sprints and roll over when no next sprint exists
+
+  # Pointer only. `entrypoint.sh` is authoritative: it registers the real
+  # jobs with `hermes cron create`, and Hermes does not consume this block.
+  # Removing the sprint-lifecycle tick and this sweep is the emergency stop.
+  task-sweep:
+    documentation_only: true
+    cron: "0 9,12,17 * * *"            # registered by entrypoint.sh as planner-reminder-sweep
+    skill: task-scheduler
+    source: entrypoint.sh             # authoritative
+    description: One global reminder sweep; private DMs only, never a team channel
 
 # ── Thresholds (Anomaly Detection) ──────────────────────────────────────────
 thresholds:
