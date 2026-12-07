@@ -7,6 +7,7 @@ temp vault. No private helper is imported here except the pure model in
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
@@ -200,6 +201,57 @@ class DraftInitTest(DraftTestCase):
         self.assertIs(payload["dry_run"], True)
         self.assertEqual(payload["details"]["planned"][0]["action"], "create")
         self.assertFalse(self.draft_path(self.SPRINT, self.DEVELOPER).exists())
+
+    def test_concurrent_reads_never_see_a_partial_draft(self):
+        workers = [
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    str(CLI),
+                    "draft",
+                    "init",
+                    "--sprint",
+                    self.SPRINT,
+                    "--actor",
+                    self.DEVELOPER,
+                    "--vault",
+                    str(self.vault),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=self.environment(),
+            )
+            for _ in range(5)
+        ]
+        reads = 0
+        try:
+            while True:
+                result = self.vault_cli(
+                    "draft",
+                    "show",
+                    "--sprint",
+                    self.SPRINT,
+                    "--actor",
+                    self.DEVELOPER,
+                )
+                payload = json.loads(result.stdout)
+                if result.returncode == 0:
+                    self.assertEqual(payload["data"]["revision"], 1)
+                    self.assertEqual(payload["data"]["state"], "drafting")
+                    reads += 1
+                else:
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(payload["code"], "DRAFT_NOT_FOUND", payload)
+                if all(worker.poll() is not None for worker in workers):
+                    break
+        finally:
+            results = [worker.communicate(timeout=30) for worker in workers]
+        for worker, (stdout, stderr) in zip(workers, results):
+            self.assertEqual(worker.returncode, 0, stderr)
+            self.assertIn('"ok": true', stdout)
+        self.assertGreater(reads, 0, "the reader never observed the completed Draft")
+        self.assert_no_temp_files(self.draft_path(self.SPRINT, self.DEVELOPER).parent)
 
     def test_concurrent_init_produces_one_complete_draft(self):
         workers = [
