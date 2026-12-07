@@ -27,6 +27,7 @@ from tasklib.commands import consent as consent_commands
 from tasklib.commands import dedup as dedup_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
+from tasklib.commands import peer as peer_commands
 from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
 from tasklib.commands import review as review_commands
@@ -320,6 +321,108 @@ def build_parser() -> Parser:
     task_request_change.add_argument("--actor", default=None, help="Mattermost username of the assignee")
     task_request_change.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_request_change.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request = root.add_parser("request", help="peer requests: propose, accept, counter, decline, withdraw")
+    request_verbs = request.add_subparsers(dest="verb", required=True)
+
+    request_create = request_verbs.add_parser(
+        "create", help="propose work to a mapped peer; it never counts against your plan"
+    )
+    request_create.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_create.add_argument("--sprint", required=True, help="sprint name")
+    request_create.add_argument("--developer", required=True, help="creator whose Draft holds the request")
+    request_create.add_argument("--target", required=True, help="mapped peer who would own the task")
+    request_create.add_argument("--actor", default=None, help="Mattermost username of the creator")
+    request_create.add_argument("--title", default=None, help="task title (1–255 characters)")
+    request_create.add_argument("--cause", default=None, help="why the work matters")
+    request_create.add_argument("--proposed-solution", default=None, help="how the work is done")
+    request_create.add_argument(
+        "--criterion", dest="criteria", action="append", default=None,
+        help="one acceptance criterion (repeatable)",
+    )
+    request_create.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    request_create.add_argument(
+        "--dedup", dest="dedup_choice", default=None, help="new | cancel for a candidate question"
+    )
+    request_create.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_create.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_create.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_create.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
+    request_accept = request_verbs.add_parser(
+        "accept", help="the target accepts; a ready peer-assigned task appears in their Draft"
+    )
+    request_accept.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_accept.add_argument("--sprint", required=True, help="sprint name")
+    request_accept.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_accept.add_argument("--actor", default=None, help="Mattermost username of the target")
+    request_accept.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_accept.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_accept.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_accept.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_counter = request_verbs.add_parser(
+        "counter", help="the target proposes changed hours and/or scope, once"
+    )
+    request_counter.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_counter.add_argument("--sprint", required=True, help="sprint name")
+    request_counter.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_counter.add_argument("--actor", default=None, help="Mattermost username of the target")
+    request_counter.add_argument("--hours", default=None, help="countered hours in steps of 0.5")
+    request_counter.add_argument("--scope-note", default=None, help="what the scope should say")
+    request_counter.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_counter.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_counter.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_counter.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_accept_counter = request_verbs.add_parser(
+        "accept-counter", help="the creator accepts the one counter and the task is created"
+    )
+    request_accept_counter.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_accept_counter.add_argument("--sprint", required=True, help="sprint name")
+    request_accept_counter.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_accept_counter.add_argument("--actor", default=None, help="Mattermost username of the creator")
+    request_accept_counter.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_accept_counter.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_accept_counter.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_accept_counter.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_decline = request_verbs.add_parser(
+        "decline", help="the target declines; terminal, with no reason revealed"
+    )
+    request_decline.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_decline.add_argument("--sprint", required=True, help="sprint name")
+    request_decline.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_decline.add_argument("--actor", default=None, help="Mattermost username of the target")
+    request_decline.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_decline.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_decline.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_decline.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_withdraw = request_verbs.add_parser(
+        "withdraw", help="the creator withdraws a request that has no task yet"
+    )
+    request_withdraw.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_withdraw.add_argument("--sprint", required=True, help="sprint name")
+    request_withdraw.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_withdraw.add_argument("--actor", default=None, help="Mattermost username of the creator")
+    request_withdraw.add_argument("--reason", default=None, help="why the request is withdrawn")
+    request_withdraw.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_withdraw.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_withdraw.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_withdraw.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_status = request_verbs.add_parser(
+        "status", help="read one request; cancels the ones the sprint or target invalidated"
+    )
+    request_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_status.add_argument("--sprint", required=True, help="sprint name")
+    request_status.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_status.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    request_status.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_status.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_status.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_status.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     tasks_group = root.add_parser(
         "tasks", help="scheduler-owned Jira writer for approved Draft tasks"
@@ -797,6 +900,100 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             task_id=args.task_id,
             note=args.note,
             actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "create":
+        return peer_commands.create(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            target=args.target,
+            actor=args.actor,
+            title=args.title,
+            cause=args.cause,
+            proposed_solution=args.proposed_solution,
+            criteria=args.criteria,
+            hours=args.hours,
+            dedup_choice=args.dedup_choice,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "accept":
+        return peer_commands.accept(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "counter":
+        return peer_commands.counter(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            hours=args.hours,
+            scope_note=args.scope_note,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "accept-counter":
+        return peer_commands.accept_counter(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "decline":
+        return peer_commands.decline(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "withdraw":
+        return peer_commands.withdraw(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "status":
+        return peer_commands.status(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            now_value=args.now,
+            config_path=args.config_path,
             base_revision=args.base_revision,
             dry_run=args.dry_run,
         )

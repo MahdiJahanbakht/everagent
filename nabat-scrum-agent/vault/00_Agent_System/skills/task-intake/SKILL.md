@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -19,11 +19,13 @@ This skill installs `draft init`, `draft show`, `draft validate`, the intake
 commands `task add`, `task list`, `task edit`, `task cancel`, `task confirm`,
 `task request-change`, `pending show`, `pending answer`, and `submit`, the
 capacity commands `capacity compute`, `capacity declare`, and `capacity
-remove`, the read-only `plan show` and `plan check`, `consent overload`, and the
-admin template commands `template ingest`, `template status`, and `template
-reset`, and the dedup commands `dedup search`, `dedup resolve`, `dedup
-escalate`, and `dedup show`. A manager owns `dedup decide` in `task-approval`.
-Manager review, peer requests, carry-over, notification delivery, and the Jira
+remove`, the read-only `plan show` and `plan check`, `consent overload`, the
+peer commands `request create`, `request accept`, `request counter`, `request
+accept-counter`, `request decline`, `request withdraw`, and `request status`,
+and the admin template commands `template ingest`, `template status`, and
+`template reset`, and the dedup commands `dedup search`, `dedup resolve`,
+`dedup escalate`, and `dedup show`. A manager owns `dedup decide` in
+`task-approval`. Manager review, carry-over, notification delivery, and the Jira
 writer are later tickets; do not invent their commands or write their values by
 hand. Dedup and template ingestion never create a Jira issue and never write a
 Jira key as an update result.
@@ -96,6 +98,13 @@ logs are on stderr.
 | Show my plan version and review gate | `plan show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Check whether review can open | `plan check --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Consent to overload | `consent overload --sprint "<Sprint name>" --developer <sender> [--note "<why>"] --actor <sender>` |
+| Propose work to a peer | `request create --sprint "<Sprint name>" --developer <sender> --target <username> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n> [--dedup new\|cancel] --actor <sender>` |
+| Accept a peer request | `request accept --sprint "<Sprint name>" --request-id <creator-Rn> --actor <sender>` |
+| Counter a peer request once | `request counter --sprint "<Sprint name>" --request-id <id> [--hours <n>] [--scope-note "<note>"] --actor <sender>` |
+| Accept the counter | `request accept-counter --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
+| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
+| Withdraw my request | `request withdraw --sprint "<Sprint name>" --request-id <id> [--reason "<why>"] --actor <sender>` |
+| Read one request | `request status --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
 
 `draft init` is idempotent: an existing Draft is returned unchanged with
 `created: false`. `task add` also creates the Draft when capture starts first.
@@ -296,6 +305,69 @@ unmapped sender gets the usual one refusal.
 Confirmation is not manager consent: it never opens a review batch, sends a
 report, or writes Jira.
 
+## Peer requests
+
+A **peer request** is a proposal from one person to another to own one unit of
+work. It is not a Task: it lives in the creator's Draft under `requests`, it
+adds nothing to the creator's planned hours, and it adds nothing to the
+target's capacity until the target accepts. Never call `task add` with another
+person's name to hand work over; that is refused. Use `request create`.
+
+**Creating.** Any mapped person may target any other mapped, non-exempt person
+with a developer entry for the same sprint. Self-targeting, an unknown target,
+an exempt target, a Draft from another sprint, and a request after the sprint
+end date are all refused; relay the code and the next action, never retry with
+a guessed name. The content is validated exactly like a task: title, cause,
+proposed solution, at least one acceptance criterion, and positive hours in
+steps of 0.5. A missing field returns `TASK_INCOMPLETE` with
+`details.missing_fields`; ask one field at a time and re-send `request create`.
+
+**Dedup at creation.** `request create` searches Jira, the current-sprint
+Drafts, and their requests. A pending request is itself a candidate, so a
+second identical request returns `DEDUP_REQUIRED` with the candidates and
+creates nothing. The creator must choose explicitly: re-run with `--dedup new`
+to keep it, or `--dedup cancel` to abandon it. A hard collision stays
+`DEDUP_REQUIRED`; do not decide it for the creator. Nothing unresolved is ever
+sent. Every search and decision is appended to the sprint's dedup log.
+
+**Delivery.** Inside the target's `preferred_dm_hours` the helper sends one
+private DM with the title, cause, solution, criteria, hours, the target's
+projected capacity (planned, capacity, utilization, gap), the deadline, the
+three commands, and a `ref:` line. Outside that window the request records the
+next window's `sent_at` and deadline and sends nothing yet; say when it is due.
+The deadline is the close of the next working day's window after delivery,
+skipping non-workdays, team holidays, and the target's declared full days off.
+The creator never sees the target's capacity data, only the outcome.
+
+**Target: accept, counter, decline.** Only the target may answer.
+- `request accept` creates a new `<target>-T<n>` in the target's Draft with
+  `origin: peer-assigned`, `peer_request_id`, the accepted content, and
+  `state: ready`, then recomputes the target's capacity. It is idempotent by
+  request id: a retry or a crash between the two Draft writes adopts the
+  existing task and never duplicates it. Acceptance never implies overload
+  consent; a gap is shown and needs the target's own `consent overload` later.
+  If the target has an open review batch, the accepted task stays outside the
+  batch and unfrozen.
+- `request counter` is allowed once and changes hours and/or adds a scope note.
+  The creator has one working day to `request accept-counter` (the task uses
+  the countered fields) or `request withdraw`; a creator timeout cancels the
+  request with `creator_no_response`.
+- `request decline` is terminal. It reveals no reason to anyone but the target,
+  cannot be overridden, and the same content cannot be sent to that target
+  again in the same sprint (`REQUEST_DECLINED_BEFORE`).
+
+**Withdraw and cancellation.** The creator may `request withdraw` while the
+request is pending, countered, or escalated and no task exists. After
+acceptance it returns `REQUEST_ALREADY_ACCEPTED`. `request status` reads one
+request and lazily cancels open ones when the sprint closed or switched to
+Kanban, the target was exempted or removed, or a counter deadline passed; it
+also refuses a Kanban sprint for every other peer command.
+
+**Not in scope here.** Deadline reminders, a question-only reply relay,
+escalation to managers, and manager override/extend belong to the scheduler and
+approval tickets. Never invent those commands, and never send a reminder
+yourself.
+
 ## Procedure
 
 1. **Guard identity** with Step 0.
@@ -322,6 +394,10 @@ report, or writes Jira.
    - see my plan version and gate → `plan show`
    - ask whether review can open → `plan check`
    - accept an over-capacity gap → `consent overload`
+   - propose work to a peer → `request create`
+   - answer a peer request → `request accept`, `request counter`, `request decline`
+   - settle a counter → `request accept-counter`, `request withdraw`
+   - read a peer request → `request status`
    - seed the team from a template → `template ingest` (admin), `template status`
    - confirm or change a seeded task → `task confirm`, `task request-change`
 4. **Relay the envelope.** Use `message` and the facts in `data`; never show raw
@@ -398,15 +474,41 @@ Every command returns exactly one envelope:
   `details.missing_fields` and ask the first one; the task stays `drafting` and
   is not confirmed until it is complete.
 - `TEMPLATE_NOT_COLLECTING` — only a collecting template buffer can be reset.
+- `REQUEST_NOT_FOUND` — the request id is malformed or is not in the creator's
+  Draft for that sprint. Run `request status` with the id from the DM; never
+  invent one.
+- `REQUEST_NOT_OPEN` — the request state no longer allows the action (already
+  declined, already countered, already settled). Relay `details.state` and the
+  next action; do not retry the same command.
+- `REQUEST_NOT_TARGET` / `REQUEST_NOT_CREATOR` — only the target may accept,
+  counter, or decline, and only the creator may accept a counter or withdraw.
+  Stop and do not act on someone else's request.
+- `REQUEST_SELF_TARGET` — a request cannot target the creator; offer `task add`
+  for their own work.
+- `REQUEST_TARGET_EXEMPT` — the target is exempt from the task flow this
+  sprint. Do not retry with another name unless the sender chooses one.
+- `REQUEST_AFTER_SPRINT_END` / `REQUEST_SPRINT_MISMATCH` — the sprint is
+  closed, past its end date, or the Draft belongs to another sprint. Say so and
+  point to the open sprint.
+- `REQUEST_ALREADY_ACCEPTED` — the request already produced a task and cannot
+  be withdrawn or changed as a proposal.
+- `REQUEST_ALREADY_COUNTERED` — one counter per request; the creator must
+  accept it or withdraw.
+- `REQUEST_DECLINED_BEFORE` — this target already declined the same work this
+  sprint. Do not send it again; offer different content or another target.
+- `REQUEST_EXPIRED` — the creator's counter reply window passed and the request
+  is cancelled with `creator_no_response`. Do not reopen it.
   An ingested plan is the record; do not offer reset as an undo.
 - `NO_PENDING` — there is no open question (or it belongs to another task).
   If `details.parked` is true, the task is parked: point to `task edit`. Do not
   re-ask an expired or parked question in a loop.
 - `DRAFT_FROZEN` — the task is in the open review batch. Say the change was
   recorded as deferred and was not applied; do not retry.
-- `DEDUP_REQUIRED` — the task is escalated or dedup is otherwise unsettled.
-  Say a manager must decide it; do not offer a developer `update` and do not
-  retry `dedup resolve` in a loop.
+- `DEDUP_REQUIRED` — the task or peer request is escalated or dedup is
+  otherwise unsettled. For a task, say a manager must decide it; for a peer
+  request, list the candidates and offer `--dedup new` and `--dedup cancel`,
+  and never send an unresolved request. Do not offer a developer `update` and
+  do not retry `dedup resolve` in a loop.
 - `DEDUP_UPDATE_INVALID` — the update target is not allowed: wrong project, a
   missing key, a hard-collision override that only a manager can give, or an
   unsafe issue state. Relay the reason and offer `new` or `cancel` instead.
@@ -436,6 +538,10 @@ Every command returns exactly one envelope:
   `pending.proposal` until the developer confirms it.
 - **Never expose another developer's Draft** to a non-admin sender. Do not echo
   task titles or capacity from a Draft the sender may not read.
+- **A peer request is not a task.** It lives in the creator's Draft, adds
+  nothing to the creator's planned hours, and adds nothing to the target's
+  capacity until the target accepts. Never create it with `task add`, never
+  count its hours, and never mark it ready, approved, or written.
 - **Never auto-merge.** Dedup always ends in a human `new`, `update`, or
   `cancel`. Do not merge tasks, create a second task, or write a Jira key from a
   guessed match. A hard collision or a cross-developer Draft match escalates;
