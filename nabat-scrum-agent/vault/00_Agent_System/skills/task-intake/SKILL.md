@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -21,9 +21,12 @@ commands `task add`, `task list`, `task edit`, `task cancel`, `task confirm`,
 capacity commands `capacity compute`, `capacity declare`, and `capacity
 remove`, the read-only `plan show` and `plan check`, `consent overload`, and the
 admin template commands `template ingest`, `template status`, and `template
-reset`. Deduplication, manager review, peer requests, carry-over, and the Jira
+reset`, and the dedup commands `dedup search`, `dedup resolve`, `dedup
+escalate`, and `dedup show`. A manager owns `dedup decide` in `task-approval`.
+Manager review, peer requests, carry-over, notification delivery, and the Jira
 writer are later tickets; do not invent their commands or write their values by
-hand. Template ingestion never calls Jira and never writes a Jira key by hand.
+hand. Dedup and template ingestion never create a Jira issue and never write a
+Jira key as an update result.
 
 A **plan version** is the helper's hash of the material plan: the sprint, the
 developer, the capacity snapshot, the declared days off, and each task's
@@ -78,6 +81,10 @@ logs are on stderr.
 | Edit one field before review | `task edit --sprint "<Sprint name>" --developer <sender> --task-id <id> --field <field> --value "<value>" --actor <sender>` |
 | Cancel a task before review | `task cancel --sprint "<Sprint name>" --developer <sender> --task-id <id> --reason "<why>" --actor <sender>` |
 | Confirm a manager-seeded task | `task confirm --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
+| Check one task for duplicates | `dedup search --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
+| Record new/update/cancel | `dedup resolve --sprint "<Sprint name>" --developer <sender> --task-id <id> --choice <new\|update\|cancel> [--key <KEY-or-task-id>] [--rationale "<why>"] --actor <sender>` |
+| Ask a manager to decide | `dedup escalate --sprint "<Sprint name>" --developer <sender> --task-id <id> [--reason "<why>"] --actor <sender>` |
+| Read dedup state and history | `dedup show --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
 | Request a change to a seeded task | `task request-change --sprint "<Sprint name>" --developer <sender> --task-id <id> --note "<what to change>" --actor <sender>` |
 | Ingest a template chunk (admin) | `template ingest --sprint "<Sprint name>" --admin <sender> --chunk "<chunk>"` |
 | Read the template buffer | `template status --sprint "<Sprint name>"` |
@@ -214,6 +221,57 @@ tasks keep `jira.write_status: pending`; only the later writer writes Jira.
 plan is the record and is refused with `TEMPLATE_NOT_COLLECTING`; do not offer
 reset as a way to undo tasks that already fanned out.
 
+## Deduplication
+
+**When to check.** Run `dedup search` after the title and cause are captured,
+before asking for the proposed solution. Run it again whenever the title or
+cause changes, and before a task becomes ready. The corpus is the configured
+Jira project (standard types, open plus Done/Closed updated in the last 90
+days), every current-sprint Draft, and every peer request in them. There is no
+prior-sprint Draft scan.
+
+**What comes back.** The helper returns at most three ranked candidates, each
+with a key or Draft task id, status, assignee, sprint, `why`, and one label:
+`likely duplicate`, `possible`, or `same-key`. Raw scores stay in the log, not
+the DM. The task holds `needs_clarification` while a choice is open.
+
+**Present, then choose.** One message per task: name the task, list the
+candidates compactly, and offer exactly `new`, `update <KEY>`, and `cancel`.
+Never choose for the developer. `new` keeps the task; `update` records the
+existing issue or the developer's own task id as the target; `cancel` ends the
+task with the reason `duplicate`. A changed decision before ready is a new log
+entry, never an edit of the old one.
+
+**Hard collisions.** A Jira key already referenced by another developer's Draft
+task, or a strong cross-developer Draft-only match, is a hard collision. The
+task is `escalated`, the developer is offered no `update`, and the manager
+decides privately with `dedup decide` in `task-approval`. Never take another
+developer's work unilaterally, and never merge.
+
+**Update is not automatic.** `update` is valid only for the same project, not
+linked to another Draft task, assigned to this developer (or approved by a
+manager), not Done, and not already in another sprint. A Done issue, another
+sprint, or another developer's task escalates instead. The update is recorded as
+`update_existing` plus `dedup_resolution_key`; the Jira writer in a later ticket
+performs the write.
+
+**Jira unavailable.** If Jira cannot be read, the helper sets
+`dedup_status: needs_clarification`, `dedup_reason: jira_unavailable`, and holds
+the task. Never mark it clear, never retry in a loop, and never create a Jira
+issue. Tell the developer the check is blocked and that a manager has been
+notified.
+
+**The log.** Every search and decision appends to
+`01_Sprints/<Sprint>/planning/dedup-log.md`. It is append-only and hash-chained;
+corrections are new entries. Never edit it by hand and never post it in a team
+channel.
+
+**The ready gate.** A task cannot become `ready` while dedup is
+`needs_clarification` or `escalated`, or while any candidate lacks a resolution.
+`submit` will not report the plan ready, and `task confirm` refuses. A manager
+decision or a settled search is the only way through; there is no timeout that
+resolves to `new`.
+
 ## Assignee confirmation of seeded tasks
 
 A task seeded by an admin (`origin: manager-assigned`,
@@ -344,6 +402,16 @@ Every command returns exactly one envelope:
   re-ask an expired or parked question in a loop.
 - `DRAFT_FROZEN` — the task is in the open review batch. Say the change was
   recorded as deferred and was not applied; do not retry.
+- `DEDUP_REQUIRED` — the task is escalated or dedup is otherwise unsettled.
+  Say a manager must decide it; do not offer a developer `update` and do not
+  retry `dedup resolve` in a loop.
+- `DEDUP_UPDATE_INVALID` — the update target is not allowed: wrong project, a
+  missing key, a hard-collision override that only a manager can give, or an
+  unsafe issue state. Relay the reason and offer `new` or `cancel` instead.
+- `ALREADY_DECIDED` — a dedup decision already exists. Report the winner from
+  `details.winner` and do not apply the conflicting choice.
+- `DEDUP_LOG_CORRUPT` — the append-only dedup log failed its hash-chain check.
+  Nothing was written; escalate the file to an admin and do not edit it by hand.
 - `REVIEW_BLOCKED` — the review gate refuses for a reason consent cannot fix.
   Zero capacity with tasks blocks `submit`; relay `details.reasons` and point
   back to changing the plan or the calendar. Never retry blindly.
@@ -366,6 +434,11 @@ Every command returns exactly one envelope:
   `pending.proposal` until the developer confirms it.
 - **Never expose another developer's Draft** to a non-admin sender. Do not echo
   task titles or capacity from a Draft the sender may not read.
+- **Never auto-merge.** Dedup always ends in a human `new`, `update`, or
+  `cancel`. Do not merge tasks, create a second task, or write a Jira key from a
+  guessed match. A hard collision or a cross-developer Draft match escalates;
+  a developer has no `update` choice there, only `dedup escalate` and a manager
+  `dedup decide`.
 - **No manager review yet.** `plan check` reports whether review *could* open,
   and `submit` records readiness; neither opens a batch, sends a report, or
   promises a manager approval or a Jira issue. Do not invent a review command.

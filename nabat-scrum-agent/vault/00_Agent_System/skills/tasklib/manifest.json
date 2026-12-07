@@ -184,6 +184,46 @@
       "supports_dry_run": true
     },
     {
+      "name": "dedup search",
+      "skill": "task-intake",
+      "summary": "Search the configured Jira project, current-sprint Drafts, and peer requests for one task, rank up to three candidates, and record the dedup state and log entry.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "dedup resolve",
+      "skill": "task-intake",
+      "summary": "Record the developer's new, update, or cancel choice, validate the update rules, and append the decision to the dedup log.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "dedup escalate",
+      "skill": "task-intake",
+      "summary": "Mark one task escalated and return the private admin-recipient payload; DM delivery belongs to the scheduler ticket.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "dedup decide",
+      "skill": "task-approval",
+      "summary": "Admin-only first-wins dedup decision, including an explicit hard-collision override recorded as dedup_override.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "dedup show",
+      "skill": "task-intake",
+      "summary": "Read one task's dedup fields, candidates, and log entries without writing.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "feature show",
       "skill": "task-approval",
       "summary": "Report the effective feature mode and where it came from.",
@@ -379,6 +419,26 @@
       "ok": false,
       "exit_code": 3,
       "description": "An unexpected exception escaped the command; the traceback is on stderr."
+    },
+    "ALREADY_DECIDED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A dedup decision already exists and a conflicting decision was attempted; details.winner names the first one."
+    },
+    "DEDUP_REQUIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Dedup is escalated or otherwise unsettled; only an admin decision (or a settled search) can clear it."
+    },
+    "DEDUP_UPDATE_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The requested update target is invalid: missing key, wrong project, or an unsafe issue state."
+    },
+    "DEDUP_LOG_CORRUPT": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The dedup log is unreadable or its prev_hash/entry_hash chain is broken; nothing was written."
     }
   }
 }

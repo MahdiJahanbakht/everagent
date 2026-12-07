@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import checkpoint, envelope, feature, intake, locking, model, rbac
+from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
 from ..errors import TaskError
 from . import capture
 from . import draft as draft_commands
@@ -251,6 +251,7 @@ def answer(
             task.get("state") == "drafting"
             and not intake.missing_fields(task, developer_name)
             and not intake.awaiting_assignee_confirmation(task)
+            and dedup.settled(task)
         ):
             allowed, _why = model.transition_allowed("drafting", "ready", role)
             if allowed:

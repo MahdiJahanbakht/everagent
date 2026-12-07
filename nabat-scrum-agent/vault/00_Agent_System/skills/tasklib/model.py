@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import dedup as dedup_engine
+
 SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
 TEMPLATE_RELATIVE = "99_Templates/task-draft-template.md"
@@ -713,11 +715,44 @@ def _check_task(
     _check_keys(report, task, TASK_KEYS, prefix)
 
     state = task.get("state")
+    requires_content = state in _CONTENT_REQUIRED_STATES
     _check_enum(report, f"{prefix}.state", state, TASK_STATES)
     _check_enum(report, f"{prefix}.origin", task.get("origin"), ORIGINS)
     _check_enum(report, f"{prefix}.phase", task.get("phase"), PHASES)
     _check_enum(report, f"{prefix}.dedup_status", task.get("dedup_status"), DEDUP_STATUSES)
     _check_enum(report, f"{prefix}.dedup_resolution", task.get("dedup_resolution"), DEDUP_RESOLUTIONS)
+    candidates = task.get("dedup_candidates")
+    if not isinstance(candidates, list):
+        report.error("INVALID_TYPE", f"{prefix}.dedup_candidates", "dedup_candidates must be a list")
+    else:
+        for candidate_index, candidate in enumerate(candidates):
+            candidate_prefix = f"{prefix}.dedup_candidates[{candidate_index}]"
+            if not isinstance(candidate, Mapping):
+                report.error("INVALID_TYPE", candidate_prefix, "each dedup candidate must be a mapping")
+                continue
+            for key in ("key", "summary", "source", "score", "why", "label"):
+                if key not in candidate:
+                    report.error(
+                        "MISSING_FIELD", f"{candidate_prefix}.{key}", f"candidate field {key!r} is missing"
+                    )
+    if task.get("dedup_resolution") == "update_existing" and not _is_text(
+        task.get("dedup_resolution_key")
+    ):
+        report.error(
+            "MISSING_VALUE",
+            f"{prefix}.dedup_resolution_key",
+            "an update_existing resolution needs dedup_resolution_key",
+        )
+    if not isinstance(task.get("dedup_override"), bool):
+        report.error("INVALID_TYPE", f"{prefix}.dedup_override", "dedup_override must be a boolean")
+    if requires_content:
+        blocking = dedup_engine.blocking_reasons(task)
+        if blocking:
+            report.error(
+                "DEDUP_UNRESOLVED",
+                f"{prefix}.dedup_status",
+                "dedup is not settled (" + ", ".join(blocking) + "); the task cannot be " + str(state),
+            )
     _check_enum(report, f"{prefix}.manager_consent", task.get("manager_consent"), MANAGER_CONSENT_STATES)
     _check_enum(report, f"{prefix}.consent_source", task.get("consent_source"), CONSENT_SOURCES)
 
@@ -738,7 +773,6 @@ def _check_task(
             f"a Draft for {developer!r} cannot hold a task assigned to {task.get('assignee')!r}",
         )
 
-    requires_content = state in _CONTENT_REQUIRED_STATES
     title = task.get("title")
     if title is not None and not isinstance(title, str):
         report.error("INVALID_TYPE", f"{prefix}.title", "title must be a string")

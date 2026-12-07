@@ -24,6 +24,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
 from tasklib import diagnostics, envelope, manifest, paths
 from tasklib.commands import capacity as capacity_commands
 from tasklib.commands import consent as consent_commands
+from tasklib.commands import dedup as dedup_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
 from tasklib.commands import pending as pending_commands
@@ -172,6 +173,72 @@ def build_parser() -> Parser:
     plan_check.add_argument("--sprint", required=True, help="sprint name")
     plan_check.add_argument("--developer", required=True, help="developer whose Draft to read")
     plan_check.add_argument("--actor", required=True, help="Mattermost username of the reader")
+
+    dedup_group = root.add_parser("dedup", help="search, resolve, escalate, or decide duplicates")
+    dedup_verbs = dedup_group.add_subparsers(dest="verb", required=True)
+
+    dedup_search = dedup_verbs.add_parser(
+        "search", help="search Jira and current-sprint Drafts for one task"
+    )
+    dedup_search.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    dedup_search.add_argument("--sprint", required=True, help="sprint name")
+    dedup_search.add_argument("--developer", required=True, help="developer whose Draft to search")
+    dedup_search.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    dedup_search.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    dedup_search.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    dedup_search.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    dedup_search.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    dedup_resolve = dedup_verbs.add_parser(
+        "resolve", help="record new, update, or cancel for one candidate question"
+    )
+    dedup_resolve.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    dedup_resolve.add_argument("--sprint", required=True, help="sprint name")
+    dedup_resolve.add_argument("--developer", required=True, help="developer whose Draft to change")
+    dedup_resolve.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    dedup_resolve.add_argument("--choice", required=True, help="new | update | cancel")
+    dedup_resolve.add_argument("--key", default=None, help="Jira key or own task id for update")
+    dedup_resolve.add_argument("--rationale", default=None, help="why this is the right decision")
+    dedup_resolve.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    dedup_resolve.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    dedup_resolve.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    dedup_resolve.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    dedup_escalate = dedup_verbs.add_parser(
+        "escalate", help="send one task to the admins for a private dedup decision"
+    )
+    dedup_escalate.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    dedup_escalate.add_argument("--sprint", required=True, help="sprint name")
+    dedup_escalate.add_argument("--developer", required=True, help="developer whose Draft to change")
+    dedup_escalate.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    dedup_escalate.add_argument("--reason", default=None, help="why a manager is needed")
+    dedup_escalate.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    dedup_escalate.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    dedup_escalate.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    dedup_decide = dedup_verbs.add_parser(
+        "decide", help="admin-only decision for an escalated or candidate task"
+    )
+    dedup_decide.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    dedup_decide.add_argument("--sprint", required=True, help="sprint name")
+    dedup_decide.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    dedup_decide.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    dedup_decide.add_argument("--choice", required=True, help="new | update | cancel")
+    dedup_decide.add_argument("--key", default=None, help="Jira key for update")
+    dedup_decide.add_argument("--override", action="store_true", help="accept a hard collision as new")
+    dedup_decide.add_argument("--rationale", default=None, help="why the manager decided this")
+    dedup_decide.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    dedup_decide.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    dedup_decide.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    dedup_show = dedup_verbs.add_parser(
+        "show", help="read a task's dedup state and log entries without writing"
+    )
+    dedup_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    dedup_show.add_argument("--sprint", required=True, help="sprint name")
+    dedup_show.add_argument("--developer", required=True, help="developer whose Draft to read")
+    dedup_show.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    dedup_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
 
     task = root.add_parser("task", help="capture, list, edit, or cancel one developer task")
     task_verbs = task.add_subparsers(dest="verb", required=True)
@@ -434,6 +501,69 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             actor=args.actor,
             developer=args.developer,
+        )
+
+    if args.group == "dedup" and args.verb == "search":
+        return dedup_commands.search(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "dedup" and args.verb == "resolve":
+        return dedup_commands.resolve(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            choice=args.choice,
+            key=args.key,
+            rationale=args.rationale,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "dedup" and args.verb == "escalate":
+        return dedup_commands.escalate(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            reason=args.reason,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "dedup" and args.verb == "decide":
+        return dedup_commands.decide(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            choice=args.choice,
+            key=args.key,
+            override=args.override,
+            rationale=args.rationale,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "dedup" and args.verb == "show":
+        return dedup_commands.show(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            actor=args.actor,
         )
 
     if args.group == "task" and args.verb == "add":

@@ -54,6 +54,10 @@ class ManifestTest(CliTestCase):
             "CONSENT_STALE",
             "NO_OVERLOAD_GAP",
             "REVIEW_BLOCKED",
+            "ALREADY_DECIDED",
+            "DEDUP_REQUIRED",
+            "DEDUP_UPDATE_INVALID",
+            "DEDUP_LOG_CORRUPT",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -93,6 +97,10 @@ class ManifestTest(CliTestCase):
                 "capacity declare",
                 "capacity remove",
                 "consent overload",
+                "dedup decide",
+                "dedup escalate",
+                "dedup resolve",
+                "dedup search",
                 "draft init",
                 "pending answer",
                 "sample",
