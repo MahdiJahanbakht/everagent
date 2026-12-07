@@ -7,7 +7,8 @@
 #
 # Usage:
 #   ./verify.sh              # run all checks
-#   ./verify.sh --section X  # run only section X (git, glab, jira, mattermost, vault, posture)
+#   ./verify.sh --section X  # run one section: ssl, posture, git, glab, jira,
+#                            #   mattermost, rbac, llm, tasks
 # =============================================================================
 set -euo pipefail
 
@@ -324,6 +325,44 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "llm" ]]; 
             warn "LiteLLM API unreachable — check network/auth"
         fi
     fi
+fi
+
+# ── Task helper runtime ─────────────────────────────────────────────────────
+# Stub gate: the unit suite plus the fail-closed feature switch. Ticket #42
+# hardens this section (manifest meta-test, strict templates, single-writer
+# grep, dry-run smoke); keep the checks here honest until then.
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "tasks" ]]; then
+    section "Task Helper Runtime"
+
+    TASKS_VAULT="${VAULT_PATH:-/workspace/vault}"
+    TASKS_SKILLS="${SKILLS_DIR:-${TASKS_VAULT}/00_Agent_System/skills}"
+    TASKS_PYTHON="${PYTHON_BIN:-python3}"
+
+    if [ -d "${TASKS_SKILLS}/tasklib" ]; then
+        pass "Task helper runtime present: tasklib/"
+    else
+        fail "Task helper runtime missing at ${TASKS_SKILLS}/tasklib"
+    fi
+
+    for suite in tasklib sprint-lifecycle; do
+        if suite_output=$("${TASKS_PYTHON}" -m unittest discover -s "${TASKS_SKILLS}/${suite}" -p 'test_*.py' 2>&1); then
+            pass "Unit suite green: ${suite}"
+        else
+            fail "Unit suite failed: ${suite}"
+            printf '%s\n' "${suite_output}" | tail -n 20
+        fi
+    done
+
+    # Missing, unreadable, or unknown must resolve to off — never to an
+    # enabled mode. A broken switch may not leave an unknown mode reported.
+    switch_mode=$(
+        "${TASKS_PYTHON}" "${TASKS_SKILLS}/tasklib/cli.py" feature show --vault "${TASKS_VAULT}" 2>/dev/null \
+            | "${TASKS_PYTHON}" -c 'import json, sys; print(json.load(sys.stdin)["data"]["mode"])' 2>/dev/null || true
+    )
+    case "${switch_mode}" in
+        off|dry_run|live) pass "Feature switch resolves to a known mode: ${switch_mode}" ;;
+        *) fail "Feature switch did not resolve to off/dry_run/live (got '${switch_mode:-nothing}')" ;;
+    esac
 fi
 
 # ── Summary ─────────────────────────────────────────────────────────────────
