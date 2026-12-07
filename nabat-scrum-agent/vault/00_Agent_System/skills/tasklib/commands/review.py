@@ -1,0 +1,1285 @@
+"""``review open``, ``accept``, ``accept-all``, ``show``, ``status``, ``exempt``.
+
+The pure readiness, send-moment, batch, and report rules live in
+:mod:`tasklib.review`. This command layer owns identity, the sprint context, the
+record lock, Draft writes, the review record, and the Mattermost post.
+"""
+
+from __future__ import annotations
+
+import copy
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+import frontmatter
+import yaml
+
+from .. import (
+    atomic,
+    capacity as capacity_engine,
+    diagnostics,
+    envelope,
+    feature,
+    locking,
+    model,
+    plan as plan_engine,
+    rbac,
+    review as review_engine,
+)
+from ..errors import TaskError, UsageError
+from ..transports import mattermost
+from . import capacity as capacity_commands
+from . import draft as draft_commands
+
+SKILL = "task-approval"
+SPRINT_ROOT = "01_Sprints"
+DRAFTS_FOLDER = "drafts"
+PLANNING_FOLDER = "planning"
+REVIEW_FILE = "manager-review.md"
+EXEMPTIONS_FILE = "exemptions.yaml"
+
+REVIEW_NOT_FOUND = "REVIEW_NOT_FOUND"
+REVIEW_NOT_READY = "REVIEW_NOT_READY"
+ALREADY_REPORTED = "ALREADY_REPORTED"
+REVIEW_BATCH_NOT_FOUND = "REVIEW_BATCH_NOT_FOUND"
+STALE_PLAN = "STALE_PLAN"
+
+
+# ── Paths ───────────────────────────────────────────────────────────────────
+
+
+def review_path(vault: Path, sprint: str) -> Path:
+    sprint_name = draft_commands._safe_sprint_name(sprint)
+    return vault / SPRINT_ROOT / sprint_name / PLANNING_FOLDER / REVIEW_FILE
+
+
+def exemptions_path(vault: Path, sprint: str) -> Path:
+    sprint_name = draft_commands._safe_sprint_name(sprint)
+    return vault / SPRINT_ROOT / sprint_name / PLANNING_FOLDER / EXEMPTIONS_FILE
+
+
+def _review_document(record: Mapping[str, Any]) -> str:
+    front = yaml.safe_dump(
+        dict(record), sort_keys=False, allow_unicode=True, default_flow_style=False
+    )
+    body = review_engine.render_record_body(record)
+    return f"---\n{front}---\n\n{body}"
+
+
+def save_review(path: Path, record: Mapping[str, Any]) -> None:
+    atomic.atomic_write_text(path, _review_document(record))
+
+
+def load_review(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        document = frontmatter.loads(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise TaskError(
+            "the manager-review record is unreadable; ask an operator to repair it",
+            code="REVIEW_NOT_FOUND",
+            details={"path": str(path), "error": str(exc)},
+        ) from exc
+    metadata = document.metadata if isinstance(document.metadata, dict) else {}
+    if not metadata:
+        raise TaskError(
+            "the manager-review record has no frontmatter; ask an operator to repair it",
+            code="REVIEW_NOT_FOUND",
+            details={"path": str(path)},
+        )
+    return model.jsonable(metadata)
+
+
+def load_exemptions(vault: Path, sprint: str) -> dict[str, Any]:
+    path = exemptions_path(vault, sprint)
+    if not path.is_file():
+        return {"schema_version": 1, "sprint": sprint, "exemptions": []}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {"schema_version": 1, "sprint": sprint, "exemptions": []}
+    if not isinstance(raw, Mapping):
+        return {"schema_version": 1, "sprint": sprint, "exemptions": []}
+    entries = raw.get("exemptions")
+    return {
+        "schema_version": 1,
+        "sprint": str(raw.get("sprint") or sprint),
+        "exemptions": [dict(item) for item in entries or [] if isinstance(item, Mapping)],
+    }
+
+
+def _save_exemptions(vault: Path, sprint: str, document: Mapping[str, Any]) -> None:
+    path = exemptions_path(vault, sprint)
+    atomic.atomic_write_text(
+        path,
+        yaml.safe_dump(
+            dict(document), sort_keys=False, allow_unicode=True, default_flow_style=False
+        ),
+    )
+
+
+# ── Sprint context and clock ────────────────────────────────────────────────
+
+
+def _raw_sprint(vault: Path, name: str) -> Mapping[str, Any]:
+    for sprint in draft_commands._registry_sprints(vault) or []:
+        if str(sprint.get("name") or "") == name:
+            return sprint
+    return {}
+
+
+def _holiday_dates(calendar: capacity_engine.CalendarInput) -> list[date]:
+    days: list[date] = []
+    for entry in calendar.team_holidays or []:
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            days.append(date.fromisoformat(str(entry.get("date"))))
+        except (TypeError, ValueError):
+            continue
+    return days
+
+
+def sprint_context(
+    vault: Path, sprint: str, *, config_path: str | None = None
+) -> dict[str, Any]:
+    ref = capacity_commands._resolve_sprint(vault, sprint)
+    raw = _raw_sprint(vault, str(ref["name"]))
+    config_file = capacity_engine.resolve_config_path(vault, config_path)
+    timezone_name = capacity_commands._timezone(
+        vault, str(raw.get("timezone") or "").strip() or None, config_file
+    )
+    from zoneinfo import ZoneInfo
+
+    timezone = ZoneInfo(timezone_name)
+    config = capacity_engine.load_config(config_file)
+    calendar = capacity_engine.load_calendar(vault, str(ref["name"]))
+    return {
+        "name": str(ref["name"]),
+        "number": ref.get("number"),
+        "start_date": ref["start_date"],
+        "end_date": ref["end_date"],
+        "method": str(ref.get("method") or "scrum"),
+        "status": str(ref.get("status") or ""),
+        "timezone_name": timezone_name,
+        "timezone": timezone,
+        "config": config,
+        "calendar": calendar,
+        "workdays": tuple(calendar.workdays or config.workdays),
+        "holidays": _holiday_dates(calendar),
+    }
+
+
+def parse_now(value: str | None, timezone: Any) -> datetime:
+    if value is None or not str(value).strip():
+        return datetime.now(timezone)
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise UsageError(
+            "--now must be an ISO date-time, for example 2026-12-02T10:00:00+03:30",
+            details={"now": value},
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone)
+    return parsed
+
+
+def _iso(moment: datetime) -> str:
+    return moment.replace(microsecond=0).isoformat()
+
+
+# ── Drafts and the active set ───────────────────────────────────────────────
+
+
+def draft_paths(vault: Path, sprint: str) -> list[Path]:
+    folder = vault / SPRINT_ROOT / draft_commands._safe_sprint_name(sprint) / DRAFTS_FOLDER
+    if not folder.is_dir():
+        return []
+    return sorted(path for path in folder.glob("*.md") if path.is_file())
+
+
+def _candidate_developers(
+    vault: Path, sprint: str, drafts: Mapping[str, Mapping[str, Any]]
+) -> list[str]:
+    names: set[str] = set(drafts)
+    for metadata in drafts.values():
+        for task in metadata.get("tasks") or []:
+            if isinstance(task, Mapping):
+                assignee = rbac.normalize(task.get("assignee"))
+                if assignee:
+                    names.add(assignee)
+        for request in metadata.get("requests") or []:
+            if isinstance(request, Mapping):
+                target = rbac.normalize(request.get("target"))
+                if target:
+                    names.add(target)
+    return sorted(names)
+
+
+def load_drafts(vault: Path, sprint: str) -> dict[str, dict[str, Any]]:
+    drafts: dict[str, dict[str, Any]] = {}
+    for path in draft_paths(vault, sprint):
+        developer = rbac.normalize(path.stem)
+        try:
+            metadata, _body = draft_commands.load_draft(path)
+        except TaskError:
+            continue
+        if developer:
+            drafts[developer] = metadata
+    return drafts
+
+
+def _exempt_developers(document: Mapping[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for entry in document.get("exemptions") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("active", True) is False:
+            continue
+        developer = rbac.normalize(entry.get("developer"))
+        if developer:
+            names.add(developer)
+    return names
+
+
+def _evaluate(
+    drafts: Mapping[str, Mapping[str, Any]],
+    developers: Sequence[str],
+    *,
+    exempt: set[str],
+) -> list[review_engine.Readiness]:
+    results: list[review_engine.Readiness] = []
+    for developer in developers:
+        results.append(
+            review_engine.evaluate_readiness(
+                drafts.get(developer),
+                developer=developer,
+                exempt=developer in exempt,
+            )
+        )
+    return results
+
+
+def _developers_in_batches(record: Mapping[str, Any] | None) -> set[str]:
+    if not record:
+        return set()
+    return {
+        str(batch.get("developer"))
+        for batch in record.get("batches") or []
+        if isinstance(batch, Mapping)
+    }
+
+
+# ── Report data helpers ─────────────────────────────────────────────────────
+
+
+def _display_blocks(
+    readiness: Sequence[review_engine.Readiness],
+    batches_by_developer: Mapping[str, Mapping[str, Any]],
+) -> list[tuple[review_engine.Readiness, Mapping[str, Any] | None]]:
+    blocks: list[tuple[review_engine.Readiness, Mapping[str, Any] | None]] = []
+    for item in readiness:
+        if item.status == "exception" or item.status == "exempt":
+            continue
+        blocks.append((item, batches_by_developer.get(item.developer)))
+    return blocks
+
+
+def _exceptions(readiness: Sequence[review_engine.Readiness]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for item in readiness:
+        exception = item.exception()
+        if exception is not None:
+            result.append(exception)
+    return result
+
+
+def _batch_data(batch: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "review_id": batch.get("review_id"),
+        "developer": batch.get("developer"),
+        "round": batch.get("round"),
+        "kind": batch.get("kind"),
+        "plan_version": batch.get("plan_version"),
+        "task_ids": [item.get("id") for item in batch.get("tasks") or []],
+        "decision": batch.get("decision"),
+    }
+
+
+def _record_data(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
+    batches = [item for item in record.get("batches") or [] if isinstance(item, Mapping)]
+    primary = record.get("primary_report") if isinstance(record.get("primary_report"), Mapping) else None
+    return {
+        "path": str(path),
+        "sprint": record.get("sprint"),
+        "sprint_number": record.get("sprint_number"),
+        "timezone": record.get("timezone"),
+        "primary_report": primary,
+        "batches": [_batch_data(batch) for batch in batches],
+        "open_batches": sum(1 for batch in batches if batch.get("decision") is None),
+        "accepted_batches": sum(1 for batch in batches if batch.get("decision") == "accepted"),
+        "exceptions": (primary or {}).get("exceptions") or [],
+        "report_log": [
+            {"kind": item.get("kind"), "at": item.get("at"), "review_id": item.get("review_id")}
+            for item in record.get("report_log") or []
+            if isinstance(item, Mapping)
+        ],
+        "created_at": record.get("created_at"),
+        "updated_at": record.get("updated_at"),
+    }
+
+
+# ── Broadcast (the transport seam) ──────────────────────────────────────────
+
+
+def _post_report(vault: Path, text: str, env: Mapping[str, str] | None) -> dict[str, Any]:
+    transport = mattermost.transport_for(dict(env) if env is not None else None)
+    return transport.send_report(text)
+
+
+# ── open ────────────────────────────────────────────────────────────────────
+
+
+def _open_core(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str | None,
+    now: datetime,
+    send: bool,
+    effective_dry_run: bool,
+    context: Mapping[str, Any],
+    env: Mapping[str, str] | None,
+    actor: str,
+) -> envelope.Envelope:
+    sprint_name = str(context["name"])
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    exemptions = load_exemptions(vault, sprint_name)
+    exempt = _exempt_developers(exemptions)
+    drafts = load_drafts(vault, sprint_name)
+    candidates = _candidate_developers(vault, sprint_name, drafts)
+    if developer:
+        target = rbac.normalize(developer)
+        if not target:
+            raise UsageError("--developer must not be empty", details={"developer": developer})
+        candidates = [target]
+    readiness = _evaluate(drafts, candidates, exempt=exempt)
+
+    already = _developers_in_batches(record)
+    primary_sent = bool(record and record.get("primary_report"))
+    if developer and rbac.normalize(developer) in already:
+        raise TaskError(
+            f"{rbac.normalize(developer)} already has a review batch for this sprint",
+            code=ALREADY_REPORTED,
+            details={
+                "sprint": sprint_name,
+                "developer": rbac.normalize(developer),
+                "reason": "developer_already_in_batch",
+            },
+        )
+    kind = "supplemental" if primary_sent else "primary"
+    ready_with_tasks = [
+        item
+        for item in readiness
+        if item.has_batch and item.developer not in already
+    ]
+    ready_no_tasks = [
+        item
+        for item in readiness
+        if item.status == "no_tasks" and item.developer not in already
+    ]
+    exceptions = _exceptions(readiness)
+    if primary_sent:
+        # A developer already inside a batch is not a supplemental exception.
+        exceptions = [
+            exception
+            for exception in exceptions
+            if str(exception.get("developer")) not in already
+        ]
+    pending_readiness = [item for item in readiness if item.developer not in already]
+    all_ready = all(
+        item.status in ("ready", "no_tasks", "exempt") for item in pending_readiness
+    )
+
+    if developer and readiness and readiness[0].status == "exception":
+        first = readiness[0]
+        raise TaskError(
+            f"{first.developer} is not ready for a supplemental batch: {first.detail}",
+            code=REVIEW_NOT_READY,
+            details={
+                "developer": first.developer,
+                "kind": first.exception_kind,
+                "detail": first.detail,
+            },
+        )
+
+    send_at, send_mode = review_engine.send_moment(
+        now,
+        all_ready=all_ready,
+        start_date=context["start_date"],
+        timezone=context["timezone"],
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+    )
+
+    base_data = {
+        "sprint": sprint_name,
+        "sprint_number": context["number"],
+        "developers": [item.to_data() for item in readiness],
+        "exceptions": exceptions,
+        "kind": kind,
+        "ready": [item.developer for item in ready_with_tasks],
+        "no_tasks": [item.developer for item in ready_no_tasks],
+        "fallback_at": _iso(
+            review_engine.fallback_moment(
+                context["start_date"],
+                timezone=context["timezone"],
+                workdays=context["workdays"],
+                holidays=context["holidays"],
+            )
+        ),
+        # #30 owns the notification ledger and DM recovery; the payload is
+        # returned here so the exception DMs can be delivered without a second
+        # readiness computation.
+        "notifications": [
+            {
+                "audience": "admins",
+                "channel": "dm",
+                "kind": "review_exception",
+                "developer": exception.get("developer"),
+                "detail": exception.get("detail"),
+                "recipients": rbac.admins(env),
+            }
+            for exception in exceptions
+        ],
+    }
+
+    if send_at is None:
+        raise TaskError(
+            "the review gate is waiting: not every developer is ready and the T-1 fallback "
+            "has not arrived",
+            code=REVIEW_NOT_READY,
+            details={
+                **base_data,
+                "waiting": [
+                    item.developer
+                    for item in readiness
+                    if item.status not in ("ready", "no_tasks", "exempt")
+                ],
+            },
+        )
+
+    if send_at > now:
+        return envelope.ok(
+            f"Manager review for {sprint_name} is scheduled for {_iso(send_at)}",
+            data={
+                **base_data,
+                "status": "scheduled",
+                "send_at": _iso(send_at),
+                "send_mode": send_mode,
+                "sent": False,
+                "message_id": None,
+            },
+        )
+
+    # A repeat call with no new ready developer retries a stored-but-unsent report.
+    if primary_sent and not ready_with_tasks:
+        primary = record.get("primary_report") if isinstance(record.get("primary_report"), Mapping) else {}
+        if send and not primary.get("message_id"):
+            text = _stored_report_text(record, "primary_report")
+            if text:
+                warnings: list[str] = []
+                try:
+                    posted = _post_report(vault, text, env)
+                except mattermost.MattermostUnavailable as exc:
+                    warnings.append(f"the report was stored but not sent: {exc}")
+                    return envelope.ok(
+                        f"Manager review for {sprint_name} is stored; the management post failed",
+                        data={**base_data, "status": "partial", "transport_status": "partial", "sent": False},
+                        warnings=warnings,
+                    )
+                _record_message(record, posted, primary=True)
+                record["updated_at"] = model.now_iso()
+                with locking.lock_for(path):
+                    save_review(path, record)
+                return envelope.ok(
+                    f"Manager review for {sprint_name} was posted",
+                    data={
+                        **base_data,
+                        "status": "resent",
+                        "transport_status": "sent",
+                        "sent": True,
+                        "message_id": posted.get("id"),
+                        "permalink": posted.get("permalink"),
+                        "review_path": str(path),
+                    },
+                )
+        raise TaskError(
+            "a primary report already exists for this sprint; open a supplemental batch with "
+            "--developer after a developer becomes ready",
+            code=ALREADY_REPORTED,
+            details={**base_data, "existing": _record_data(path, record)},
+        )
+
+    # Work on copies: dry-run returns the plan without touching a single file.
+    records = {name: copy.deepcopy(metadata) for name, metadata in drafts.items()}
+    record = copy.deepcopy(record) if record else review_engine.new_record(
+        sprint=sprint_name,
+        sprint_number=context["number"],
+        timezone=str(context["timezone_name"]),
+        at=model.now_iso(),
+    )
+    record.setdefault("batches", [])
+    record.setdefault("report_log", [])
+
+    sent_at_iso = _iso(send_at)
+    batches: list[dict[str, Any]] = []
+    blocks: list[tuple[review_engine.Readiness, Mapping[str, Any] | None]] = []
+    for item in readiness:
+        if item.status == "no_tasks" and item.developer not in already:
+            blocks.append((item, None))
+            continue
+        if not item.has_batch or item.developer in already:
+            continue
+        metadata = records.get(item.developer)
+        if metadata is None:
+            continue
+        round_number = int((metadata.get("review") or {}).get("round") or 1)
+        batch_kind = "primary" if kind == "primary" else "supplemental"
+        batch = review_engine.build_batch(
+            metadata,
+            sprint=sprint_name,
+            developer=item.developer,
+            round_number=round_number,
+            kind=batch_kind,
+            tasks=item.tasks,
+            sent_at=sent_at_iso,
+        )
+        review_engine.apply_open(metadata, batch, developer=item.developer, actor=actor)
+        batches.append(batch)
+        displayed = copy.copy(item)
+        displayed.metadata = metadata
+        displayed.tasks = list(item.tasks)
+        blocks.append((displayed, batch))
+
+    if not batches and not ready_no_tasks:
+        text = review_engine.render_notice(
+            sprint=sprint_name,
+            sprint_number=context["number"],
+            start_date=context["start_date"],
+            end_date=context["end_date"],
+            method=context["method"],
+            sent_at=send_at,
+            exceptions=exceptions,
+        )
+    else:
+        text = review_engine.render_report(
+            sprint=sprint_name,
+            sprint_number=context["number"],
+            start_date=context["start_date"],
+            end_date=context["end_date"],
+            method=context["method"],
+            sent_at=send_at,
+            blocks=blocks,
+            exceptions=exceptions,
+            kind=kind,
+            developer=developer,
+        )
+    body_sha = review_engine.digest_text(text)
+    for batch in batches:
+        batch["report"]["sent_at"] = sent_at_iso
+        batch["report"]["body_sha256"] = body_sha
+
+    if kind == "primary":
+        review_id = f"{sprint_name}:primary"
+    elif len(batches) == 1:
+        review_id = str(batches[0].get("review_id"))
+    else:
+        review_id = f"{sprint_name}:supplemental"
+    entry_kind = "primary_report" if kind == "primary" else "supplemental_report"
+
+    planned = {
+        "action": "open_review",
+        "kind": kind,
+        "path": str(path),
+        "send_at": sent_at_iso,
+        "send_mode": send_mode,
+        "batches": [
+            {"review_id": batch["review_id"], "developer": batch["developer"]}
+            for batch in batches
+        ],
+        "exceptions": exceptions,
+        "would_post": {"channel": mattermost.management_channel(env), "text": text},
+    }
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would open a {kind} manager review for {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": [planned]},
+            data={**base_data, "status": "planned", "send_at": sent_at_iso, "send_mode": send_mode},
+        )
+
+    if kind == "primary":
+        record["primary_report"] = {
+            "sent_at": sent_at_iso,
+            "send_at": sent_at_iso,
+            "message_id": None,
+            "permalink": None,
+            "channel_id": None,
+            "body_sha256": body_sha,
+            "exceptions": [
+                {**exception, "notified_at": sent_at_iso} for exception in exceptions
+            ],
+        }
+    record["batches"].extend(batches)
+    record["report_log"].append(
+        review_engine.report_log_entry(
+            review_id=review_id, at=sent_at_iso, kind=entry_kind, text=text
+        )
+    )
+    record["sprint"] = sprint_name
+    record["sprint_number"] = context["number"]
+    record["timezone"] = str(context["timezone_name"])
+    record["updated_at"] = model.now_iso()
+
+    with locking.lock_for(path):
+        for batch in batches:
+            name = str(batch.get("developer"))
+            metadata = records.get(name)
+            target = draft_commands.draft_path(vault, sprint_name, name)
+            if metadata is not None and target.is_file():
+                draft_commands.save_draft(target, metadata)
+        save_review(path, record)
+
+    warnings: list[str] = []
+    transport_status = "not_sent"
+    posted: dict[str, Any] | None = None
+    if send:
+        try:
+            posted = _post_report(vault, text, env)
+            transport_status = "sent"
+            _record_message(record, posted, primary=(kind == "primary"), batches=batches)
+            record["updated_at"] = model.now_iso()
+            with locking.lock_for(path):
+                save_review(path, record)
+            for batch in batches:
+                batch.setdefault("report", {})
+                batch["report"]["message_id"] = posted.get("id")
+                batch["report"]["permalink"] = posted.get("permalink")
+        except mattermost.MattermostUnavailable as exc:
+            transport_status = "partial"
+            warnings.append(
+                "the review record and batch were stored, but the management post failed; "
+                f"retry the report: {exc}"
+            )
+
+    data = {
+        **base_data,
+        "status": "opened",
+        "review_path": str(path),
+        "send_at": sent_at_iso,
+        "send_mode": send_mode,
+        "sent": transport_status == "sent",
+        "transport_status": transport_status,
+        "message_id": (posted or {}).get("id"),
+        "permalink": (posted or {}).get("permalink"),
+        "batches": [_batch_data(batch) for batch in batches],
+        "report": text,
+        "report_text": text,
+        "report_sha256": body_sha,
+    }
+    diagnostics.log(
+        "review.opened",
+        sprint=sprint_name,
+        kind=kind,
+        batches=len(batches),
+        transport=transport_status,
+    )
+    message = (
+        f"{sprint_name}: opened a {kind} manager review for "
+        f"{len(batches)} developer(s) with {len(exceptions)} exception(s)"
+    )
+    if transport_status == "partial":
+        message += "; the report is stored but the management post is retrying"
+    return envelope.ok(message, data=data, warnings=warnings)
+
+
+def _stored_report_text(record: Mapping[str, Any], kind: str) -> str | None:
+    for entry in record.get("report_log") or []:
+        if isinstance(entry, Mapping) and entry.get("kind") == kind:
+            return str(entry.get("text") or "")
+    return None
+
+
+def _record_message(
+    record: dict[str, Any],
+    posted: Mapping[str, Any],
+    *,
+    primary: bool,
+    batches: Sequence[dict[str, Any]] = (),
+) -> None:
+    if primary:
+        report = record.get("primary_report") if isinstance(record.get("primary_report"), dict) else {}
+        report.update(
+            {
+                "message_id": posted.get("id"),
+                "permalink": posted.get("permalink"),
+                "channel_id": posted.get("channel_id"),
+            }
+        )
+        record["primary_report"] = report
+    for batch in batches or record.get("batches") or []:
+        if not isinstance(batch, dict):
+            continue
+        report = batch.get("report") if isinstance(batch.get("report"), dict) else {}
+        report.update(
+            {
+                "message_id": posted.get("id"),
+                "permalink": posted.get("permalink"),
+                "channel_id": posted.get("channel_id"),
+            }
+        )
+        batch["report"] = report
+
+
+def open_review(
+    vault: Path,
+    *,
+    sprint: str,
+    actor: str,
+    developer: str | None = None,
+    now_value: str | None = None,
+    send: bool = True,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    actor_name = rbac.require_admin(actor, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    moment = parse_now(now_value, context["timezone"])
+    return _open_core(
+        vault,
+        sprint=str(context["name"]),
+        developer=developer,
+        now=moment,
+        send=send,
+        effective_dry_run=effective_dry_run,
+        context=context,
+        env=env,
+        actor=actor_name,
+    )
+
+
+# ── accept ──────────────────────────────────────────────────────────────────
+
+
+def _open_batch(record: Mapping[str, Any], developer: str) -> tuple[Mapping[str, Any], str | None]:
+    found: Mapping[str, Any] | None = None
+    for batch in record.get("batches") or []:
+        if not isinstance(batch, Mapping) or str(batch.get("developer")) != developer:
+            continue
+        if batch.get("decision") is None:
+            found = batch
+    if found is not None:
+        return found, None
+    for batch in record.get("batches") or []:
+        if isinstance(batch, Mapping) and str(batch.get("developer")) == developer:
+            return {}, str(batch.get("decision") or "decided")
+    return {}, "missing"
+
+
+def _verify_batch(
+    metadata: Mapping[str, Any], batch: Mapping[str, Any], *, path: Path
+) -> list[Mapping[str, Any]]:
+    tasks = review_engine.batch_tasks_by_id(metadata, batch)
+    if not tasks:
+        raise TaskError(
+            "the batch has no tasks in the Draft; the plan changed after the report",
+            code=STALE_PLAN,
+            details={"path": str(path), "review_id": batch.get("review_id")},
+        )
+    try:
+        plan_engine.verify_bundle(metadata, review_engine.internal_bundle(batch), tasks)
+    except plan_engine.PlanError as exc:
+        raise TaskError(
+            "the plan changed after the manager report; the batch cannot be accepted until "
+            "it is reviewed again",
+            code=STALE_PLAN,
+            details={
+                "path": str(path),
+                "review_id": batch.get("review_id"),
+                "reason": exc.details.get("reason") if exc.details else None,
+            },
+        ) from exc
+    return tasks
+
+
+def _decision_data(
+    developer: str,
+    batch: Mapping[str, Any],
+    *,
+    path: Path,
+    revision: int | None,
+    late: bool,
+) -> dict[str, Any]:
+    return {
+        "developer": developer,
+        "path": str(path),
+        "revision": revision,
+        "review_id": batch.get("review_id"),
+        "round": batch.get("round"),
+        "decision": "accepted",
+        "late": late,
+        "task_ids": [item.get("id") for item in batch.get("tasks") or []],
+        "consent": review_engine.consent_from_bundle(review_engine.internal_bundle(batch)),
+    }
+
+
+def accept(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    developer: str,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    developer_name = rbac.normalize(developer)
+    if not developer_name:
+        raise UsageError("--developer must not be empty", details={"developer": developer})
+    path = review_path(vault, str(context["name"]))
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {context['name']} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    batch, reason = _open_batch(record, developer_name)
+    if reason == "missing":
+        raise TaskError(
+            f"{developer_name} has no batch in the {context['name']} review",
+            code=REVIEW_BATCH_NOT_FOUND,
+            details={"path": str(path), "developer": developer_name},
+        )
+    if reason is not None:
+        raise TaskError(
+            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            code="ALREADY_DECIDED",
+            details={"path": str(path), "developer": developer_name, "winner": reason},
+        )
+
+    draft_file = draft_commands.draft_path(vault, str(context["name"]), developer_name)
+    metadata, _body = draft_commands.load_draft(draft_file)
+    current = metadata.get("revision")
+    if base_revision is not None and base_revision != current:
+        raise TaskError(
+            "the Draft changed since you read it; re-read it and retry",
+            code="STALE_REVISION",
+            details={
+                "path": str(draft_file),
+                "base_revision": base_revision,
+                "current_revision": current,
+            },
+        )
+    _verify_batch(metadata, batch, path=draft_file)
+    at = model.now_iso()
+    late = parse_now(None, context["timezone"]).date() >= context["start_date"]
+
+    if effective_dry_run:
+        planned = copy.deepcopy(metadata)
+        report = copy.deepcopy(record)
+        review_engine.apply_accept(planned, batch, admin=admin_name, at=at, late=late)
+        decided = _decide_record(report, batch, admin=admin_name, at=at, late=late)
+        return envelope.ok(
+            f"dry run: would accept {developer_name} · {context['name']}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "accept_batch",
+                        "path": str(draft_file),
+                        "review_path": str(path),
+                        "review_id": batch.get("review_id"),
+                        "task_ids": [item.get("id") for item in batch.get("tasks") or []],
+                        "consent": decided.get("consent"),
+                    }
+                ]
+            },
+            data=_decision_data(
+                developer_name,
+                decided,
+                path=draft_file,
+                revision=planned.get("revision"),
+                late=late,
+            ),
+        )
+
+    with locking.lock_for(path):
+        record = load_review(path)
+        if record is None:
+            raise TaskError(
+                f"there is no manager review for {context['name']} yet",
+                code=REVIEW_NOT_FOUND,
+                details={"path": str(path)},
+            )
+        batch, reason = _open_batch(record, developer_name)
+        if reason is not None:
+            raise TaskError(
+                f"{developer_name} has no open batch to accept",
+                code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
+                details={"path": str(path), "developer": developer_name, "winner": reason},
+            )
+        metadata, _body = draft_commands.load_draft(draft_file)
+        if base_revision is not None and base_revision != metadata.get("revision"):
+            raise TaskError(
+                "the Draft changed since you read it; re-read it and retry",
+                code="STALE_REVISION",
+                details={"path": str(draft_file), "base_revision": base_revision},
+            )
+        _verify_batch(metadata, batch, path=draft_file)
+        at = model.now_iso()
+        late = parse_now(None, context["timezone"]).date() >= context["start_date"]
+        review_engine.apply_accept(metadata, batch, admin=admin_name, at=at, late=late)
+        decided = _decide_record(record, batch, admin=admin_name, at=at, late=late)
+        report = model.validate_draft(metadata)
+        if not report.valid:
+            first = report.errors[0]
+            raise TaskError(
+                f"the accept would write an invalid Draft: {first.message}",
+                code="DRAFT_INVALID",
+                details={"path": str(draft_file), **report.to_data()},
+            )
+        draft_commands.save_draft(draft_file, metadata)
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    diagnostics.log(
+        "review.accepted",
+        sprint=str(context["name"]),
+        developer=developer_name,
+        review_id=batch.get("review_id"),
+        late=late,
+    )
+    data = _decision_data(
+        developer_name, decided, path=draft_file, revision=metadata.get("revision"), late=late
+    )
+    return envelope.ok(
+        f"Accepted {developer_name} · {context['name']}: "
+        f"{len(decided.get('tasks') or [])} task(s) approved, consent recorded",
+        data=data,
+    )
+
+
+def _decide_record(
+    record: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    admin: str,
+    at: str,
+    late: bool,
+) -> dict[str, Any]:
+    review_id = str(batch.get("review_id"))
+    target: dict[str, Any] | None = None
+    for item in record.get("batches") or []:
+        if isinstance(item, dict) and str(item.get("review_id")) == review_id:
+            target = item
+            break
+    if target is None:
+        target = dict(batch)
+        record.setdefault("batches", []).append(target)
+    target["decision"] = "accepted"
+    target["decided_by"] = admin
+    target["decided_at"] = at
+    target["late"] = bool(late)
+    target["consent"] = review_engine.consent_from_bundle(
+        review_engine.internal_bundle(target)
+    )
+    for item in target.get("tasks") or []:
+        if isinstance(item, dict):
+            item["decision"] = "accepted"
+    report = target.get("report") if isinstance(target.get("report"), dict) else {}
+    report.setdefault("sent_at", None)
+    target["report"] = report
+    return target
+
+
+def accept_all(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {sprint_name} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    open_batches = [
+        batch
+        for batch in record.get("batches") or []
+        if isinstance(batch, Mapping) and batch.get("decision") is None
+    ]
+    if not open_batches:
+        raise TaskError(
+            f"the {sprint_name} review has no open batch to accept",
+            code=REVIEW_BATCH_NOT_FOUND,
+            details={"path": str(path)},
+        )
+
+    if effective_dry_run:
+        results = []
+        planned_record = copy.deepcopy(record)
+        for batch in open_batches:
+            developer_name = rbac.normalize(batch.get("developer"))
+            draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+            metadata, _body = draft_commands.load_draft(draft_file)
+            try:
+                _verify_batch(metadata, batch, path=draft_file)
+            except TaskError as exc:
+                results.append(
+                    {
+                        "developer": developer_name,
+                        "review_id": batch.get("review_id"),
+                        "ok": False,
+                        "code": exc.code,
+                    }
+                )
+                continue
+            decided = _decide_record(
+                planned_record, batch, admin=admin_name, at=model.now_iso(), late=False
+            )
+            results.append(
+                {
+                    "developer": developer_name,
+                    "review_id": batch.get("review_id"),
+                    "ok": True,
+                    "consent": decided.get("consent"),
+                }
+            )
+        return envelope.ok(
+            f"dry run: would accept {len(results)} batch(es) · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": results},
+            data={"results": results, "review_path": str(path)},
+        )
+
+    results: list[dict[str, Any]] = []
+    first_failure: TaskError | None = None
+    with locking.lock_for(path):
+        record = load_review(path)
+        if record is None:
+            raise TaskError(
+                f"there is no manager review for {sprint_name} yet",
+                code=REVIEW_NOT_FOUND,
+                details={"path": str(path)},
+            )
+        for batch in [
+            item
+            for item in record.get("batches") or []
+            if isinstance(item, Mapping) and item.get("decision") is None
+        ]:
+            developer_name = rbac.normalize(batch.get("developer"))
+            draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+            try:
+                metadata, _body = draft_commands.load_draft(draft_file)
+                _verify_batch(metadata, batch, path=draft_file)
+                at = model.now_iso()
+                late = parse_now(None, context["timezone"]).date() >= context["start_date"]
+                review_engine.apply_accept(metadata, batch, admin=admin_name, at=at, late=late)
+                review_report = model.validate_draft(metadata)
+                if not review_report.valid:
+                    raise TaskError(
+                        f"the accept would write an invalid Draft: {review_report.errors[0].message}",
+                        code="DRAFT_INVALID",
+                        details={"path": str(draft_file), **review_report.to_data()},
+                    )
+                decided = _decide_record(record, batch, admin=admin_name, at=at, late=late)
+                draft_commands.save_draft(draft_file, metadata)
+                results.append(
+                    {
+                        "developer": developer_name,
+                        "review_id": batch.get("review_id"),
+                        "ok": True,
+                        "task_ids": [item.get("id") for item in decided.get("tasks") or []],
+                        "consent": decided.get("consent"),
+                    }
+                )
+            except TaskError as exc:
+                results.append(
+                    {
+                        "developer": developer_name,
+                        "review_id": batch.get("review_id"),
+                        "ok": False,
+                        "code": exc.code,
+                        "message": exc.message,
+                    }
+                )
+                if first_failure is None:
+                    first_failure = exc
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    data = {"review_path": str(path), "results": results}
+    if first_failure is not None:
+        return envelope.failure(
+            first_failure.code,
+            f"{sum(1 for item in results if item['ok'])} of {len(results)} batch(es) accepted; "
+            "the rest need review",
+            details={**first_failure.details, "results": results},
+            data=data,
+        )
+    diagnostics.log("review.accepted_all", sprint=sprint_name, batches=len(results))
+    return envelope.ok(
+        f"Accepted every open batch · {sprint_name} ({len(results)} developer(s))",
+        data=data,
+    )
+
+
+# ── read-only and exemption ─────────────────────────────────────────────────
+
+
+def show(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str | None = None,
+    actor: str | None = None,
+) -> envelope.Envelope:
+    context = sprint_context(vault, sprint)
+    path = review_path(vault, str(context["name"]))
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {context['name']} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    data = _record_data(path, record)
+    data["record"] = record
+    data["developers"] = [
+        item.to_data()
+        for item in _evaluate(
+            load_drafts(vault, str(context["name"])),
+            _candidate_developers(
+                vault, str(context["name"]), load_drafts(vault, str(context["name"]))
+            ),
+            exempt=_exempt_developers(load_exemptions(vault, str(context["name"]))),
+        )
+    ]
+    if developer:
+        target = rbac.normalize(developer)
+        data["developers"] = [
+            item for item in data["developers"] if item.get("developer") == target
+        ]
+    return envelope.ok(
+        f"Manager review for {context['name']}: {data['open_batches']} open batch(es)",
+        data=data,
+    )
+
+
+def status(
+    vault: Path,
+    *,
+    sprint: str,
+    actor: str | None = None,
+) -> envelope.Envelope:
+    context = sprint_context(vault, sprint)
+    path = review_path(vault, str(context["name"]))
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {context['name']} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    data = _record_data(path, record)
+    primary = data.get("primary_report") or {}
+    data["status"] = "awaiting_decision" if data["open_batches"] else "decided"
+    data["sent"] = bool(primary.get("message_id"))
+    data["message_id"] = primary.get("message_id")
+    data["permalink"] = primary.get("permalink")
+    return envelope.ok(
+        f"{context['name']}: {data['open_batches']} open, "
+        f"{data['accepted_batches']} accepted, {len(data['exceptions'])} exception(s)",
+        data=data,
+    )
+
+
+def exempt(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    developer: str,
+    reason: str,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint)
+    sprint_name = str(context["name"])
+    target = rbac.normalize(developer)
+    if not target:
+        raise UsageError("--developer must not be empty", details={"developer": developer})
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason must not be empty", details={"reason": reason})
+    path = exemptions_path(vault, sprint_name)
+    entry = {
+        "developer": target,
+        "reason": text,
+        "exempted_by": admin_name,
+        "exempted_at": model.now_iso(),
+        "active": True,
+    }
+    document = load_exemptions(vault, sprint_name)
+    entries = [
+        item
+        for item in document.get("exemptions") or []
+        if isinstance(item, Mapping) and rbac.normalize(item.get("developer")) != target
+    ]
+    entries.append(entry)
+    document = {"schema_version": 1, "sprint": sprint_name, "exemptions": entries}
+
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would exempt {target} from review · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": [{"action": "exempt", "path": str(path), "entry": entry}]},
+            data={"path": str(path), "exemption": entry},
+        )
+
+    with locking.lock_for(path):
+        _save_exemptions(vault, sprint_name, document)
+    diagnostics.log("review.exempted", sprint=sprint_name, developer=target, admin=admin_name)
+    return envelope.ok(
+        f"Exempted {target} from manager review · {sprint_name}",
+        data={"path": str(path), "exemption": entry},
+    )

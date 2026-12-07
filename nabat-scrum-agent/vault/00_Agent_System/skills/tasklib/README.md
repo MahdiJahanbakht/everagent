@@ -158,6 +158,34 @@ clear tasks, full blocks for candidates/escalations, and a `prev_hash`/
 become `ready` while dedup is `needs_clarification` or `escalated`, or while a
 candidate is unresolved.
 
+## Manager review
+
+`review` is the admin-only batched consent surface. It computes the active set
+(every mapped developer with a Draft plus every task/peer-request assignee) and
+the ready definition: capacity computed (or no tasks), no open question, every
+submitted task `ready`, dedup settled, and a valid Draft. No-tasks developers are
+`ready — no tasks` with no decision row.
+
+```bash
+python3 .../cli.py review open --sprint Sprint-12 --actor alice.admin --now 2026-12-02T12:00:00+03:30
+python3 .../cli.py review accept --sprint Sprint-12 --admin alice.admin --developer jane.doe
+python3 .../cli.py review accept-all --sprint Sprint-12 --admin alice.admin
+python3 .../cli.py review show --sprint Sprint-12
+python3 .../cli.py review status --sprint Sprint-12
+python3 .../cli.py review exempt --sprint Sprint-12 --admin alice.admin --developer john.smith --reason "on leave"
+```
+
+`open` sends immediately inside 08:00–19:00 sprint time, schedules 09:00 the
+next day otherwise, and uses 12:00 on the last working day before start as the
+fallback, sending the ready subset and listing every not-ready developer as an
+exception. If nobody is ready it posts a short notice and opens no batch. The
+exact report text, message id, permalink, batches, capacity snapshot, plan
+version, and consent bundle live in `01_Sprints/<Sprint>/planning/manager-review.md`.
+A later-ready developer gets a supplemental batch; a second primary is refused.
+`accept` approves every task in the batch and records the bundle; there is no
+auto-approval. A management post failure keeps the record and returns a
+retryable `partial` warning; #30 adds the notification ledger and DM recovery.
+
 ## The envelope
 
 Exactly one JSON document on stdout, nothing else:

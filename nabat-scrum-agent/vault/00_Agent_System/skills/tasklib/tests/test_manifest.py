@@ -58,6 +58,11 @@ class ManifestTest(CliTestCase):
             "DEDUP_REQUIRED",
             "DEDUP_UPDATE_INVALID",
             "DEDUP_LOG_CORRUPT",
+            "REVIEW_NOT_FOUND",
+            "REVIEW_NOT_READY",
+            "ALREADY_REPORTED",
+            "REVIEW_BATCH_NOT_FOUND",
+            "STALE_PLAN",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -103,6 +108,10 @@ class ManifestTest(CliTestCase):
                 "dedup search",
                 "draft init",
                 "pending answer",
+                "review accept",
+                "review accept-all",
+                "review exempt",
+                "review open",
                 "sample",
                 "submit",
                 "task add",
