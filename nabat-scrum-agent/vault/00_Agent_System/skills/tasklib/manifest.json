@@ -412,6 +412,38 @@
       "supports_dry_run": false
     },
     {
+      "name": "carry open",
+      "skill": "task-approval",
+      "summary": "Open the closing sprint's carry-over review on the second-to-last working day: query Jira for not-Done issues in the closing sprint, join them to written Drafts by key, flag unmatched items, render the management report, send one clarification DM per developer, and persist planning/carry-over-review.md. A zero-working-day sprint records zero_workdays and opens nothing.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry collect",
+      "skill": "task-intake",
+      "summary": "Parse one developer's carry-over reply (valid, reduced, extend, blocked, or scope changed), record the proposal verbatim with its sender, time, and version, and require explicit confirmation before recording a reduced or extend change.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry propose",
+      "skill": "task-approval",
+      "summary": "Admin-only proposal for an absent developer, recorded with source: admin and supplied_by, audited, and still requiring a different admin's decision.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry status",
+      "skill": "task-approval",
+      "summary": "Read the carry-over record: candidates, proposals, unclarified tasks, unmatched items, report ids, and the open/reply/decision deadlines.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -716,6 +748,31 @@
       "ok": false,
       "exit_code": 2,
       "description": "The creator's one-working-day counter reply deadline passed; the request is cancelled with creator_no_response."
+    },
+    "CARRY_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No carry-over review record exists for the closing sprint yet, or the stored record is unreadable."
+    },
+    "CARRY_CLOSED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The carry-over review is closed; a late change is a separate late carry edit, not a proposal."
+    },
+    "CARRY_AMBIGUOUS": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The reply names a task that is not a carry-over candidate, or the helper cannot tell which task it belongs to without guessing."
+    },
+    "CARRY_REPLY_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The carry-over reply does not match the accepted form, has contradictory hours, or no candidate exists for the developer; nothing was recorded."
+    },
+    "CARRY_JIRA_UNAVAILABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Jira could not be read, so no carry-over candidates were recorded and no report was sent."
     }
   }
 }

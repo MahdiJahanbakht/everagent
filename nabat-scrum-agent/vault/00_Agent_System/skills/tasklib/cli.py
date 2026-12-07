@@ -23,6 +23,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
 
 from tasklib import diagnostics, envelope, manifest, paths
 from tasklib.commands import capacity as capacity_commands
+from tasklib.commands import carry as carry_commands
 from tasklib.commands import consent as consent_commands
 from tasklib.commands import dedup as dedup_commands
 from tasklib.commands import draft as draft_commands
@@ -641,6 +642,74 @@ def build_parser() -> Parser:
     )
     scheduler_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
 
+    carry = root.add_parser(
+        "carry", help="open the carry-over review, collect replies, and record proposals"
+    )
+    carry_verbs = carry.add_subparsers(dest="verb", required=True)
+
+    carry_open = carry_verbs.add_parser(
+        "open", help="open the closing sprint review and send the management report"
+    )
+    carry_open.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_open.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_open.add_argument(
+        "--actor", "--admin", dest="actor", default=None, help="Mattermost username of the actor"
+    )
+    carry_open.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_open.add_argument(
+        "--send", dest="send", action="store_true", default=True, help="post the report (default)"
+    )
+    carry_open.add_argument(
+        "--no-send", dest="send", action="store_false", help="store the report without posting"
+    )
+    carry_open.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_open.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
+    carry_collect = carry_verbs.add_parser(
+        "collect", help="parse and record one developer's carry-over reply"
+    )
+    carry_collect.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_collect.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_collect.add_argument("--developer", required=True, help="developer answering the review")
+    carry_collect.add_argument("--reply", required=True, help="the developer's reply text")
+    carry_collect.add_argument(
+        "--confirm",
+        action="store_true",
+        help="confirm a parsed reduced or extend proposal (required before recording)",
+    )
+    carry_collect.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    carry_collect.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_collect.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_collect.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    carry_propose = carry_verbs.add_parser(
+        "propose", help="admin-only proposal for an absent developer"
+    )
+    carry_propose.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_propose.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_propose.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    carry_propose.add_argument("--developer", required=True, help="developer the proposal is for")
+    carry_propose.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T3")
+    carry_propose.add_argument(
+        "--kind", required=True, help="valid | reduced | extend | blocked | scope_changed"
+    )
+    carry_propose.add_argument("--hours", type=float, default=None, help="hours for reduced or extend")
+    carry_propose.add_argument(
+        "--note", default=None, help="the blocked reason or the scope note"
+    )
+    carry_propose.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_propose.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_propose.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    carry_status = carry_verbs.add_parser(
+        "status", help="read the carry-over record, proposals, and unclarified tasks"
+    )
+    carry_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_status.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_status.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    carry_status.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_status.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -1180,6 +1249,54 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
 
     if args.group == "scheduler" and args.verb == "status":
         return scheduler_commands.status(vault)
+
+    if args.group == "carry" and args.verb == "open":
+        return carry_commands.open_review(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            now_value=args.now,
+            send=args.send,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "collect":
+        return carry_commands.collect(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            reply=args.reply,
+            confirm=args.confirm,
+            now_value=args.now,
+            actor=args.actor,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "propose":
+        return carry_commands.propose(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            developer=args.developer,
+            task_id=args.task_id,
+            kind=args.kind,
+            hours=args.hours,
+            note=args.note,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "status":
+        return carry_commands.status(
+            vault,
+            sprint=args.sprint,
+            now_value=args.now,
+            actor=args.actor,
+            config_path=args.config_path,
+        )
 
     if args.group == "sample":
         return sample_commands.run(

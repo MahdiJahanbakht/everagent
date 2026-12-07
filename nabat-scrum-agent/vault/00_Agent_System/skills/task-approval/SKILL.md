@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision and the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, and the carry-over review with `carry open`, `carry propose`, and `carry status`. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -15,9 +15,10 @@ recognize the admin, relay one envelope, and never decide with prose alone.
 This ticket installs two decision surfaces: `dedup decide` and the manager
 review (`review open`, `review accept`, `review accept-all`, `review edit`,
 `review send-back`, `review cancel-task`, `review show`, `review status`,
-`review exempt`, and the scheduler's `review expire`). Manager-assigned tasks,
-peer escalation, carry-over decisions, and metrics/faults are later tickets; do
-not invent their commands.
+`review exempt`, and the scheduler's `review expire`). It also installs the
+opening of the carry-over review (`carry open`, `carry propose`, `carry
+status`). Peer escalation, carry-over **decisions**, and metrics/faults are
+later tickets; do not invent their commands.
 
 The review flow owns the batched manager report. It computes the active set and
 what "ready" means, sends the report at the right moment, opens primary and
@@ -62,6 +63,9 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Read batch/exception counts | `review status --sprint "<Sprint name>"` |
 | Exempt a developer with a reason | `review exempt --sprint "<Sprint name>" --admin <admin> --developer <dev> --reason "<why>"` |
 | Expire undecided batches at close (scheduler) | `review expire --sprint "<Sprint name>" [--now <ISO>] [--dry-run]` |
+| Open the closing sprint's carry-over review | `carry open --sprint "<Sprint name>" [--now <ISO>] [--send\|--no-send]` |
+| Supply a proposal for an absent developer | `carry propose --sprint "<Sprint name>" --admin <admin> --developer <dev> --task-id <id> --kind <valid\|reduced\|extend\|blocked\|scope_changed> [--hours <n>] [--note "<reason>"]` |
+| Read the carry-over review | `carry status --sprint "<Sprint name>" [--now <ISO>]` |
 
 ## Manager review
 
@@ -159,6 +163,54 @@ ledger and DM recovery arrive in #30.
 **Dry run.** `--dry-run` computes the gate, batches, and report and sends
 nothing; relay `details.planned`. `--no-send` stores the report without posting.
 
+## Carry-over review
+
+**Opening.** `carry open` opens the **closing** sprint's review at 09:00 sprint
+time on the second-to-last working day inside `[start, end)`. The reply deadline
+is 17:00 on the last working day and the decision deadline is the 00:05 end-date
+tick; only team holidays move the schedule. A sprint with one working day opens
+and closes the reply on that same day; a zero-working-day sprint records
+`zero_workdays` and opens nothing. Calling `carry open` again is idempotent: it
+never reopens, never resends, and only refreshes the unclarified list. Before the
+scheduled moment it reports `status: scheduled` and writes nothing.
+
+**Candidates.** The helper queries the closing sprint's Jira issues with
+`statusCategory != Done` (by `jira_sprint_id`, else the exact sprint name),
+paged at 50, and joins each issue to the closing sprint's Drafts by
+`jira.key`. Only **written, non-cancelled** vault tasks become candidates; a
+never-written or cancelled task is excluded. An issue with no vault task is
+`needs_vault_link`; a written task whose assignee is not mapped is
+`needs_assignee`; an issue already Done at the open is `closed`. None of the
+unmatched items counts in capacity or gets a proposal until an admin links it.
+
+**The report and the DMs.** The helper renders one management-channel report
+with the candidate table, the unmatched items, the deadline, and the statement
+that only a reduced or extended estimate needs approval. It stores the exact
+text, its hash, and the post id/permalink in
+`01_Sprints/<Closing_Sprint>/planning/carry-over-review.md`. It sends **one**
+clarification DM per developer, sorted by task id, with the task id, Jira key,
+title, original estimate, last known remaining, Jira status category, and the
+accepted reply form. Never post any of this to a team channel; the developer DM
+is private and the report is admin-only.
+
+**Admin-supplied proposals.** When a developer is absent, `carry propose`
+records a proposal with `source: admin` and `supplied_by: <admin>`, audited as
+`carry.proposal_supplied`. It uses the same direction rules as a developer reply
+(`reduced` below, `extend` above the last known remaining; `blocked` and
+`scope_changed` need `--note`; `valid` changes nothing). It still needs a
+**different** admin's decision; the decision itself belongs to the next ticket.
+
+**Status.** `carry status` is read-only. It returns the candidates, proposals,
+unmatched items, report ids, the open/reply/decision deadlines, and the task ids
+still unclarified. After the reply deadline, a task with no proposal is
+unclarified: the last known remaining is kept and no Draft or Jira write is
+made. Silence never means done, blocked, or changed.
+
+**Not here.** This skill opens the review and records proposals only. Decisions
+(`approve`, `modify`, `reject`, `cancel`), the Jira description update, the late
+carry edit, and the successor import belong to the carry decision ticket; do not
+invent those commands or edit the record by hand.
+
 ## Dedup decisions
 
 1. Read the task with `dedup show`. It returns the developer, title, candidates,
@@ -221,6 +273,17 @@ is never written, and is not carried over.
 - `ALREADY_DECIDED` — name the winner from `details.winner`; never apply a second
   decision to the same batch.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
+- `CARRY_NOT_FOUND` — no carry-over review exists for the closing sprint yet.
+  Run `carry open` on the scheduled working day; do not create the file by hand.
+- `CARRY_CLOSED` — the review is closed; a late change is a late carry edit in
+  the next ticket, not a new proposal.
+- `CARRY_AMBIGUOUS` — the reply names a task that is not a candidate, or the
+  helper cannot attribute the line without guessing. Relay `details.errors` or
+  `details.unknown_tasks`; nothing was recorded.
+- `CARRY_REPLY_INVALID` — the reply form, hours, or direction is invalid, or the
+  developer has no candidate. Relay `details.errors` and the accepted form.
+- `CARRY_JIRA_UNAVAILABLE` — Jira could not be read. No candidate and no report
+  was recorded; retry on the next run, do not invent candidates.
 
 ## Rules
 
