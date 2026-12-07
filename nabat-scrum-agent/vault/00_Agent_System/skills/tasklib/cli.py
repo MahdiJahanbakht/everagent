@@ -409,8 +409,59 @@ def build_parser() -> Parser:
     review_accept.add_argument("--admin", required=True, help="Mattermost username of the admin")
     review_accept.add_argument("--developer", required=True, help="developer whose batch is accepted")
     review_accept.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_accept.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_accept.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_accept.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_edit = review_verbs.add_parser(
+        "edit", help="admin-only content edit with a re-hash and a developer diff"
+    )
+    review_edit.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_edit.add_argument("--sprint", required=True, help="sprint name or number")
+    review_edit.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_edit.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    review_edit.add_argument(
+        "--field",
+        required=True,
+        help="title | cause | proposed_solution | acceptance_criteria | hours_needed",
+    )
+    review_edit.add_argument("--value", required=True, help="the new value")
+    review_edit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_edit.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_edit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_send_back = review_verbs.add_parser(
+        "send-back", help="admin-only whole-batch refinement with a note and round"
+    )
+    review_send_back.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_send_back.add_argument("--sprint", required=True, help="sprint name or number")
+    review_send_back.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_send_back.add_argument("--developer", required=True, help="developer whose batch is sent back")
+    review_send_back.add_argument("--note", required=True, help="what the developer must refine")
+    review_send_back.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_send_back.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_send_back.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_cancel_task = review_verbs.add_parser(
+        "cancel-task", help="admin-only withdrawal of one task from the open batch"
+    )
+    review_cancel_task.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_cancel_task.add_argument("--sprint", required=True, help="sprint name or number")
+    review_cancel_task.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_cancel_task.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    review_cancel_task.add_argument("--reason", required=True, help="why the task is withdrawn")
+    review_cancel_task.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_cancel_task.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_cancel_task.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_expire = review_verbs.add_parser(
+        "expire", help="scheduler-owned close-time expiry of every undecided batch"
+    )
+    review_expire.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_expire.add_argument("--sprint", required=True, help="sprint name or number")
+    review_expire.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    review_expire.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_expire.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     review_accept_all = review_verbs.add_parser(
         "accept-all", help="admin-only consent for every open batch in the sprint"
@@ -775,6 +826,53 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             admin=args.admin,
             developer=args.developer,
             base_revision=args.base_revision,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "edit":
+        return review_commands.edit(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            field=args.field,
+            value=args.value,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "send-back":
+        return review_commands.send_back(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            developer=args.developer,
+            note=args.note,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "cancel-task":
+        return review_commands.cancel_task(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            reason=args.reason,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "expire":
+        return review_commands.expire(
+            vault,
+            sprint=args.sprint,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )

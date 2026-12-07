@@ -134,6 +134,8 @@ review:
   escalated: false
   escalation_reason: null           # round_cap | null
   late_consent: false
+  consent_at: null                  # when the manager decision was recorded
+  sprint_started_at: null           # start date 00:05, the late-consent boundary
   report_sent_at: null
 
 pending:                            # at most one; developer DM flow only

@@ -8,7 +8,7 @@ record lock, Draft writes, the review record, and the Mattermost post.
 from __future__ import annotations
 
 import copy
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -21,6 +21,7 @@ from .. import (
     diagnostics,
     envelope,
     feature,
+    intake,
     locking,
     model,
     plan as plan_engine,
@@ -30,6 +31,7 @@ from .. import (
 from ..errors import TaskError, UsageError
 from ..transports import mattermost
 from . import capacity as capacity_commands
+from . import capture as capture_commands
 from . import draft as draft_commands
 
 SKILL = "task-approval"
@@ -44,6 +46,9 @@ REVIEW_NOT_READY = "REVIEW_NOT_READY"
 ALREADY_REPORTED = "ALREADY_REPORTED"
 REVIEW_BATCH_NOT_FOUND = "REVIEW_BATCH_NOT_FOUND"
 STALE_PLAN = "STALE_PLAN"
+FIELD_NOT_EDITABLE = "FIELD_NOT_EDITABLE"
+ROUND_CAP_REACHED = "ROUND_CAP_REACHED"
+OVERLOAD_CONSENT_REQUIRED = "OVERLOAD_CONSENT_REQUIRED"
 
 
 # ── Paths ───────────────────────────────────────────────────────────────────
@@ -372,36 +377,71 @@ def _open_core(
 
     already = _developers_in_batches(record)
     primary_sent = bool(record and record.get("primary_report"))
-    if developer and rbac.normalize(developer) in already:
+
+    # A sent-back developer may open the next numbered round. A round-3
+    # escalation stays blocked until an admin accepts, edits, or cancels.
+    reopenable: set[str] = set()
+    escalated: set[str] = set()
+    for name in already:
+        draft = drafts.get(name)
+        review = draft.get("review") if isinstance(draft, Mapping) else None
+        review = review if isinstance(review, Mapping) else {}
+        if review.get("escalated"):
+            escalated.add(name)
+            continue
+        latest = _latest_batch(record, name)
+        if latest is not None and latest.get("decision") == "sent_back":
+            reopenable.add(name)
+
+    requested = rbac.normalize(developer) if developer else None
+    if requested and requested in escalated:
         raise TaskError(
-            f"{rbac.normalize(developer)} already has a review batch for this sprint",
+            f"{requested} reached the {review_engine.MAX_REVIEW_ROUNDS}-round cap; "
+            "an admin must accept, edit, or cancel the batch",
+            code=ROUND_CAP_REACHED,
+            details={
+                "sprint": sprint_name,
+                "developer": requested,
+                "round": _latest_batch(record or {}, requested).get("round")
+                if _latest_batch(record or {}, requested)
+                else None,
+                "reason": "round_cap",
+            },
+        )
+    if requested and requested in already and requested not in reopenable:
+        raise TaskError(
+            f"{requested} already has a review batch for this sprint",
             code=ALREADY_REPORTED,
             details={
                 "sprint": sprint_name,
-                "developer": rbac.normalize(developer),
+                "developer": requested,
                 "reason": "developer_already_in_batch",
             },
         )
+    already_blocking = already - reopenable - escalated
     kind = "supplemental" if primary_sent else "primary"
     ready_with_tasks = [
         item
         for item in readiness
-        if item.has_batch and item.developer not in already
+        if item.has_batch and item.developer not in already_blocking
     ]
     ready_no_tasks = [
         item
         for item in readiness
-        if item.status == "no_tasks" and item.developer not in already
+        if item.status == "no_tasks" and item.developer not in already_blocking
     ]
     exceptions = _exceptions(readiness)
     if primary_sent:
-        # A developer already inside a batch is not a supplemental exception.
+        # A developer already inside a decided batch is not a supplemental
+        # exception; a sent-back or escalated developer still is.
         exceptions = [
             exception
             for exception in exceptions
-            if str(exception.get("developer")) not in already
+            if str(exception.get("developer")) not in already_blocking
         ]
-    pending_readiness = [item for item in readiness if item.developer not in already]
+    pending_readiness = [
+        item for item in readiness if item.developer not in already_blocking
+    ]
     all_ready = all(
         item.status in ("ready", "no_tasks", "exempt") for item in pending_readiness
     )
@@ -541,15 +581,19 @@ def _open_core(
     batches: list[dict[str, Any]] = []
     blocks: list[tuple[review_engine.Readiness, Mapping[str, Any] | None]] = []
     for item in readiness:
-        if item.status == "no_tasks" and item.developer not in already:
+        if item.status == "no_tasks" and item.developer not in already_blocking:
             blocks.append((item, None))
             continue
-        if not item.has_batch or item.developer in already:
+        if not item.has_batch or item.developer in already_blocking:
             continue
         metadata = records.get(item.developer)
         if metadata is None:
             continue
-        round_number = int((metadata.get("review") or {}).get("round") or 1)
+        latest = _latest_batch(record or {}, item.developer)
+        if latest is not None and latest.get("decision") == "sent_back":
+            round_number = int(latest.get("round") or 1) + 1
+        else:
+            round_number = int((metadata.get("review") or {}).get("round") or 1)
         batch_kind = "primary" if kind == "primary" else "supplemental"
         batch = review_engine.build_batch(
             metadata,
@@ -795,6 +839,182 @@ def _open_batch(record: Mapping[str, Any], developer: str) -> tuple[Mapping[str,
     return {}, "missing"
 
 
+def _record_batch(record: Mapping[str, Any], review_id: Any) -> dict[str, Any] | None:
+    for item in record.get("batches") or []:
+        if isinstance(item, dict) and str(item.get("review_id")) == str(review_id):
+            return item
+    return None
+
+
+def _latest_batch(record: Mapping[str, Any], developer: str) -> Mapping[str, Any] | None:
+    found: Mapping[str, Any] | None = None
+    for item in record.get("batches") or []:
+        if isinstance(item, Mapping) and str(item.get("developer")) == developer:
+            found = item
+    return found
+
+
+def _find_open_batch_for_task(
+    record: Mapping[str, Any], task_id: str
+) -> tuple[Mapping[str, Any], str | None]:
+    """The open (or escalated) batch that holds one task, or the winner."""
+    for batch in record.get("batches") or []:
+        if not isinstance(batch, Mapping):
+            continue
+        ids = {
+            str(item.get("id"))
+            for item in batch.get("tasks") or []
+            if isinstance(item, Mapping)
+        }
+        if task_id not in ids:
+            continue
+        if batch.get("decision") is None:
+            return batch, None
+        return {}, str(batch.get("decision") or "decided")
+    return {}, "missing"
+
+
+def _live_batch_tasks(
+    metadata: Mapping[str, Any], batch: Mapping[str, Any]
+) -> list[Mapping[str, Any]]:
+    return [
+        task
+        for task in review_engine.batch_tasks_by_id(metadata, batch)
+        if task.get("state") != "cancelled"
+    ]
+
+
+_OVERLOAD_REASONS = frozenset(
+    {
+        plan_engine.GATE_OVERLOAD_UNCONSENTED,
+        plan_engine.GATE_CONSENT_STALE,
+        plan_engine.GATE_ZERO_CAPACITY,
+    }
+)
+
+
+def _overload_reasons(metadata: Mapping[str, Any], tasks: Sequence[Mapping[str, Any]]) -> list[str]:
+    gate = plan_engine.review_gate(metadata, tasks)
+    return [reason for reason in gate.reasons if reason in _OVERLOAD_REASONS]
+
+
+def _rebuild_batch_bundle(
+    metadata: dict[str, Any], record: dict[str, Any], batch: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Recompute the plan version, capacity hash, and task hashes in place."""
+    target = _record_batch(record, batch.get("review_id"))
+    if target is None:
+        target = dict(batch)
+        record.setdefault("batches", []).append(target)
+    live = _live_batch_tasks(metadata, target)
+    bundle = plan_engine.consent_bundle(metadata, live)
+    target["plan_version"] = bundle["plan_version"]
+    target["capacity_snapshot_hash"] = bundle["capacity_hash"]
+    hashes = {item["id"]: item["hash"] for item in bundle["tasks"]}
+    hours = {
+        str(task.get("id")): task.get("hours_needed") for task in metadata.get("tasks") or []
+    }
+    for item in target.get("tasks") or []:
+        if not isinstance(item, dict):
+            continue
+        identifier = str(item.get("id"))
+        if identifier in hashes:
+            item["task_hash"] = hashes[identifier]
+            item["hours"] = hours.get(identifier)
+    review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    review["plan_version"] = bundle["plan_version"]
+    metadata["review"] = review
+    return target, bundle
+
+
+def _batch_state(metadata: Mapping[str, Any], batch: Mapping[str, Any]) -> str:
+    escalation = batch.get("escalation") if isinstance(batch.get("escalation"), Mapping) else {}
+    if escalation.get("reason") == "round_cap":
+        return "escalated"
+    live = _live_batch_tasks(metadata, batch)
+    if not live:
+        return "closed"
+    if _overload_reasons(metadata, live):
+        return "overload_consent_required"
+    return "open"
+
+
+def _recompute_capacity(
+    vault: Path,
+    context: Mapping[str, Any],
+    metadata: dict[str, Any],
+    *,
+    config_path: str | None,
+    actor: str,
+) -> None:
+    """Refresh the capacity snapshot after a task-hours change."""
+    sprint = {
+        "name": context["name"],
+        "number": context.get("number"),
+        "start_date": context["start_date"],
+        "end_date": context["end_date"],
+        "method": context.get("method"),
+    }
+    config, result = capacity_commands._inputs(
+        vault,
+        sprint,
+        metadata,
+        config_path=config_path,
+        timezone_name=str(context["timezone_name"]),
+        actor=actor,
+    )
+    counts = result.snapshot["counts"]
+    planned = result.snapshot["planned"]
+    metadata["capacity_hours"] = counts["capacity_hours"]
+    metadata["capacity_status"] = "computed"
+    metadata["capacity_basis"] = capacity_commands._basis(result, config)
+    metadata["planned_hours"] = planned["hours"]
+    metadata["utilization_pct"] = planned["utilization_pct"]
+
+
+def _parse_content(field: str, value: Any, *, task_id: str) -> Any:
+    try:
+        return intake.parse_field(field, value)
+    except intake.FieldValueError as error:
+        raise TaskError(
+            intake.failure_message(error, task_id=task_id),
+            code=error.code,
+            details={
+                "task_id": task_id,
+                "field": field,
+                "accepted": error.accepted,
+                "value": error.value,
+            },
+        ) from error
+
+
+def _render_value(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(item) for item in value) or "—"
+    if value is None or value == "":
+        return "—"
+    return str(value)
+
+
+def _sprint_start_moment(context: Mapping[str, Any]) -> datetime:
+    return datetime.combine(context["start_date"], time(0, 5), tzinfo=context["timezone"])
+
+
+def _sprint_started_at(context: Mapping[str, Any]) -> str:
+    return _iso(_sprint_start_moment(context))
+
+
+def _decision_notice(
+    record: dict[str, Any], *, review_id: Any, at: str, text: str, kind: str = "decision_notice"
+) -> None:
+    record.setdefault("report_log", []).append(
+        review_engine.report_log_entry(
+            review_id=str(review_id), at=at, kind=kind, text=text
+        )
+    )
+
+
+
 def _verify_batch(
     metadata: Mapping[str, Any], batch: Mapping[str, Any], *, path: Path
 ) -> list[Mapping[str, Any]]:
@@ -821,6 +1041,22 @@ def _verify_batch(
     return tasks
 
 
+def _require_no_overload_pause(
+    metadata: Mapping[str, Any], batch: Mapping[str, Any], *, path: Path
+) -> None:
+    live = _live_batch_tasks(metadata, batch)
+    reasons = _overload_reasons(metadata, live)
+    if not reasons:
+        return
+    gate = plan_engine.review_gate(metadata, live)
+    raise TaskError(
+        "the batch is paused until the developer consents to the new plan version or the "
+        "hours drop within capacity",
+        code=OVERLOAD_CONSENT_REQUIRED,
+        details={"path": str(path), "review_id": batch.get("review_id"), "gate": gate.to_dict()},
+    )
+
+
 def _decision_data(
     developer: str,
     batch: Mapping[str, Any],
@@ -828,6 +1064,7 @@ def _decision_data(
     path: Path,
     revision: int | None,
     late: bool,
+    sprint_started_at: str | None = None,
 ) -> dict[str, Any]:
     return {
         "developer": developer,
@@ -837,6 +1074,7 @@ def _decision_data(
         "round": batch.get("round"),
         "decision": "accepted",
         "late": late,
+        "sprint_started_at": sprint_started_at,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
         "consent": review_engine.consent_from_bundle(review_engine.internal_bundle(batch)),
     }
@@ -849,6 +1087,7 @@ def accept(
     admin: str,
     developer: str,
     base_revision: int | None = None,
+    now_value: str | None = None,
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
@@ -895,14 +1134,31 @@ def accept(
             },
         )
     _verify_batch(metadata, batch, path=draft_file)
+    _require_no_overload_pause(metadata, batch, path=draft_file)
     at = model.now_iso()
-    late = parse_now(None, context["timezone"]).date() >= context["start_date"]
+    moment = parse_now(now_value, context["timezone"])
+    sprint_started_at = _sprint_started_at(context)
+    late = moment >= _sprint_start_moment(context)
 
     if effective_dry_run:
         planned = copy.deepcopy(metadata)
         report = copy.deepcopy(record)
-        review_engine.apply_accept(planned, batch, admin=admin_name, at=at, late=late)
-        decided = _decide_record(report, batch, admin=admin_name, at=at, late=late)
+        review_engine.apply_accept(
+            planned,
+            batch,
+            admin=admin_name,
+            at=at,
+            late=late,
+            sprint_started_at=sprint_started_at,
+        )
+        decided = _decide_record(
+            report,
+            batch,
+            admin=admin_name,
+            at=at,
+            late=late,
+            sprint_started_at=sprint_started_at,
+        )
         return envelope.ok(
             f"dry run: would accept {developer_name} · {context['name']}",
             code="DRY_RUN",
@@ -925,6 +1181,7 @@ def accept(
                 path=draft_file,
                 revision=planned.get("revision"),
                 late=late,
+                sprint_started_at=sprint_started_at,
             ),
         )
 
@@ -951,10 +1208,27 @@ def accept(
                 details={"path": str(draft_file), "base_revision": base_revision},
             )
         _verify_batch(metadata, batch, path=draft_file)
+        _require_no_overload_pause(metadata, batch, path=draft_file)
         at = model.now_iso()
-        late = parse_now(None, context["timezone"]).date() >= context["start_date"]
-        review_engine.apply_accept(metadata, batch, admin=admin_name, at=at, late=late)
-        decided = _decide_record(record, batch, admin=admin_name, at=at, late=late)
+        moment = parse_now(now_value, context["timezone"])
+        sprint_started_at = _sprint_started_at(context)
+        late = moment >= _sprint_start_moment(context)
+        review_engine.apply_accept(
+            metadata,
+            batch,
+            admin=admin_name,
+            at=at,
+            late=late,
+            sprint_started_at=sprint_started_at,
+        )
+        decided = _decide_record(
+            record,
+            batch,
+            admin=admin_name,
+            at=at,
+            late=late,
+            sprint_started_at=sprint_started_at,
+        )
         report = model.validate_draft(metadata)
         if not report.valid:
             first = report.errors[0]
@@ -975,7 +1249,12 @@ def accept(
         late=late,
     )
     data = _decision_data(
-        developer_name, decided, path=draft_file, revision=metadata.get("revision"), late=late
+        developer_name,
+        decided,
+        path=draft_file,
+        revision=metadata.get("revision"),
+        late=late,
+        sprint_started_at=sprint_started_at,
     )
     return envelope.ok(
         f"Accepted {developer_name} · {context['name']}: "
@@ -991,6 +1270,7 @@ def _decide_record(
     admin: str,
     at: str,
     late: bool,
+    sprint_started_at: str | None = None,
 ) -> dict[str, Any]:
     review_id = str(batch.get("review_id"))
     target: dict[str, Any] | None = None
@@ -1005,6 +1285,9 @@ def _decide_record(
     target["decided_by"] = admin
     target["decided_at"] = at
     target["late"] = bool(late)
+    target["consent_at"] = at
+    target["sprint_started_at"] = sprint_started_at
+    target["state"] = "closed"
     target["consent"] = review_engine.consent_from_bundle(
         review_engine.internal_bundle(target)
     )
@@ -1050,6 +1333,7 @@ def accept_all(
             details={"path": str(path)},
         )
 
+    sprint_started_at = _sprint_started_at(context)
     if effective_dry_run:
         results = []
         planned_record = copy.deepcopy(record)
@@ -1059,6 +1343,7 @@ def accept_all(
             metadata, _body = draft_commands.load_draft(draft_file)
             try:
                 _verify_batch(metadata, batch, path=draft_file)
+                _require_no_overload_pause(metadata, batch, path=draft_file)
             except TaskError as exc:
                 results.append(
                     {
@@ -1070,7 +1355,12 @@ def accept_all(
                 )
                 continue
             decided = _decide_record(
-                planned_record, batch, admin=admin_name, at=model.now_iso(), late=False
+                planned_record,
+                batch,
+                admin=admin_name,
+                at=model.now_iso(),
+                late=False,
+                sprint_started_at=sprint_started_at,
             )
             results.append(
                 {
@@ -1108,9 +1398,17 @@ def accept_all(
             try:
                 metadata, _body = draft_commands.load_draft(draft_file)
                 _verify_batch(metadata, batch, path=draft_file)
+                _require_no_overload_pause(metadata, batch, path=draft_file)
                 at = model.now_iso()
-                late = parse_now(None, context["timezone"]).date() >= context["start_date"]
-                review_engine.apply_accept(metadata, batch, admin=admin_name, at=at, late=late)
+                late = parse_now(None, context["timezone"]) >= _sprint_start_moment(context)
+                review_engine.apply_accept(
+                    metadata,
+                    batch,
+                    admin=admin_name,
+                    at=at,
+                    late=late,
+                    sprint_started_at=sprint_started_at,
+                )
                 review_report = model.validate_draft(metadata)
                 if not review_report.valid:
                     raise TaskError(
@@ -1118,7 +1416,14 @@ def accept_all(
                         code="DRAFT_INVALID",
                         details={"path": str(draft_file), **review_report.to_data()},
                     )
-                decided = _decide_record(record, batch, admin=admin_name, at=at, late=late)
+                decided = _decide_record(
+                    record,
+                    batch,
+                    admin=admin_name,
+                    at=at,
+                    late=late,
+                    sprint_started_at=sprint_started_at,
+                )
                 draft_commands.save_draft(draft_file, metadata)
                 results.append(
                     {
@@ -1157,6 +1462,884 @@ def accept_all(
     return envelope.ok(
         f"Accepted every open batch · {sprint_name} ({len(results)} developer(s))",
         data=data,
+    )
+
+
+# ── edit, send-back, cancel-task, expire ────────────────────────────────────
+
+
+def _edit_data(
+    *,
+    draft_file: Path,
+    metadata: Mapping[str, Any],
+    outcome: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "path": str(draft_file),
+        "developer": outcome.get("developer"),
+        "task_id": outcome.get("task_id"),
+        "field": outcome.get("field"),
+        "diff": outcome.get("diff"),
+        "amendment": outcome.get("amendment"),
+        "developer_message": outcome.get("developer_message"),
+        "paused": bool(outcome.get("paused")),
+        "batch_state": (outcome.get("target") or {}).get("state"),
+        "review_id": (outcome.get("target") or {}).get("review_id"),
+        "plan_version": outcome.get("plan_version"),
+        "revision": metadata.get("revision"),
+    }
+
+
+def _apply_edit(
+    vault: Path,
+    context: Mapping[str, Any],
+    metadata: dict[str, Any],
+    record: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    task_id: str,
+    field: str,
+    parsed: Any,
+    admin: str,
+    at: str,
+    config_path: str | None,
+) -> dict[str, Any]:
+    task = intake.find_task(metadata, task_id)
+    if task is None:
+        raise TaskError(
+            f"task {task_id!r} is not in this Draft",
+            code="TASK_NOT_FOUND",
+            details={"task_id": task_id},
+        )
+    old = task.get(field)
+    plan_version_before = batch.get("plan_version")
+    task[field] = parsed  # type: ignore[index]
+    task["updated_at"] = at
+    task["updated_by"] = admin
+    if field == "hours_needed":
+        _recompute_capacity(
+            vault, context, metadata, config_path=config_path, actor=admin
+        )
+    metadata["planned_hours"] = capture_commands.planned_hours(metadata)
+    metadata["utilization_pct"] = capture_commands.utilization(
+        metadata, metadata["planned_hours"]
+    )
+    capture_commands.audit(
+        metadata,
+        actor=admin,
+        role="manager",
+        action="review.edited",
+        task_id=task_id,
+        detail=f"{field}: {_render_value(old)} -> {_render_value(parsed)}",
+    )
+    capture_commands.finish(metadata, actor=admin, material_change=False)
+    target, bundle = _rebuild_batch_bundle(metadata, record, batch)
+    target["state"] = _batch_state(metadata, target)
+    plan_version_after = bundle["plan_version"]
+    target.setdefault("edits", []).append(
+        {
+            "at": at,
+            "by": admin,
+            "task_id": task_id,
+            "field": field,
+            "from": model.jsonable(old),
+            "to": model.jsonable(parsed),
+            "plan_version_after": plan_version_after,
+        }
+    )
+    developer = str(target.get("developer") or metadata.get("developer"))
+    amendment = (
+        f"Amendment — {admin} edited {task_id} {field}: "
+        f"{_render_value(old)} → {_render_value(parsed)}. "
+        f"Current plan version: {plan_version_after}."
+    )
+    _decision_notice(
+        record,
+        review_id=target.get("review_id"),
+        at=at,
+        text=amendment,
+        kind="amendment",
+    )
+    developer_message = (
+        f"{context['name']}: the manager edited your task {task_id} ({field}). "
+        f"Before: {_render_value(old)}. After: {_render_value(parsed)}. "
+        "The plan was re-hashed; you do not need to re-approve. Reply if you object."
+    )
+    return {
+        "developer": developer,
+        "task_id": task_id,
+        "field": field,
+        "diff": {
+            "task_id": task_id,
+            "field": field,
+            "from": model.jsonable(old),
+            "to": model.jsonable(parsed),
+            "plan_version_before": plan_version_before,
+            "plan_version_after": plan_version_after,
+        },
+        "amendment": amendment,
+        "developer_message": developer_message,
+        "paused": target.get("state") == "overload_consent_required",
+        "target": target,
+        "plan_version": plan_version_after,
+    }
+
+
+def edit(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    task_id: str,
+    field: str,
+    value: str,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    field = str(field or "").strip()
+    if field not in review_engine.EDITABLE_CONTENT_FIELDS:
+        raise TaskError(
+            f"{field!r} is not a manager-editable content field; reassignment is a "
+            "cancel plus a new manager-assigned task",
+            code=FIELD_NOT_EDITABLE,
+            details={
+                "field": field,
+                "editable": list(review_engine.EDITABLE_CONTENT_FIELDS),
+            },
+        )
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {sprint_name} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    batch, reason = _find_open_batch_for_task(record, task_id)
+    if reason == "missing":
+        raise TaskError(
+            f"task {task_id} is not in the {sprint_name} review",
+            code=REVIEW_BATCH_NOT_FOUND,
+            details={"path": str(path), "task_id": task_id},
+        )
+    if reason is not None:
+        raise TaskError(
+            f"the batch holding {task_id} is already {reason}; first valid decision wins",
+            code="ALREADY_DECIDED",
+            details={"path": str(path), "task_id": task_id, "winner": reason},
+        )
+    developer = rbac.normalize(batch.get("developer"))
+    draft_file = draft_commands.draft_path(vault, sprint_name, developer)
+    metadata, _body = draft_commands.load_draft(draft_file)
+    capture_commands.check_base_revision(metadata, draft_file, base_revision)
+    _verify_batch(metadata, batch, path=draft_file)
+    parsed = _parse_content(field, value, task_id=task_id)
+    at = model.now_iso()
+
+    if effective_dry_run:
+        planned_metadata = copy.deepcopy(metadata)
+        planned_record = copy.deepcopy(record)
+        planned_batch = (
+            _record_batch(planned_record, batch.get("review_id")) or planned_record["batches"][0]
+        )
+        outcome = _apply_edit(
+            vault,
+            context,
+            planned_metadata,
+            planned_record,
+            planned_batch,
+            task_id=task_id,
+            field=field,
+            parsed=parsed,
+            admin=admin_name,
+            at=at,
+            config_path=config_path,
+        )
+        return envelope.ok(
+            f"dry run: would edit {task_id} {field}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "edit_task",
+                        "path": str(draft_file),
+                        "review_path": str(path),
+                        "review_id": batch.get("review_id"),
+                        "task_id": task_id,
+                        "field": field,
+                        "plan_version_after": outcome["plan_version"],
+                        "paused": outcome["paused"],
+                    }
+                ]
+            },
+            data=_edit_data(
+                draft_file=draft_file, metadata=planned_metadata, outcome=outcome
+            ),
+        )
+
+    with locking.lock_for(draft_file):
+        record = load_review(path)
+        if record is None:
+            raise TaskError(
+                f"there is no manager review for {sprint_name} yet",
+                code=REVIEW_NOT_FOUND,
+                details={"path": str(path)},
+            )
+        batch, reason = _find_open_batch_for_task(record, task_id)
+        if reason is not None:
+            raise TaskError(
+                f"the batch holding {task_id} is already {reason}; first valid decision wins",
+                code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
+                details={"path": str(path), "task_id": task_id, "winner": reason},
+            )
+        metadata, _body = draft_commands.load_draft(draft_file)
+        capture_commands.check_base_revision(metadata, draft_file, base_revision)
+        _verify_batch(metadata, batch, path=draft_file)
+        outcome = _apply_edit(
+            vault,
+            context,
+            metadata,
+            record,
+            batch,
+            task_id=task_id,
+            field=field,
+            parsed=parsed,
+            admin=admin_name,
+            at=at,
+            config_path=config_path,
+        )
+        report = model.validate_draft(metadata)
+        if not report.valid:
+            first = report.errors[0]
+            raise TaskError(
+                f"the edit would write an invalid Draft: {first.message}",
+                code="DRAFT_INVALID",
+                details={"path": str(draft_file), **report.to_data()},
+            )
+        draft_commands.save_draft(draft_file, metadata)
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    diagnostics.log(
+        "review.edited",
+        sprint=sprint_name,
+        developer=developer,
+        task_id=task_id,
+        field=field,
+        paused=outcome["paused"],
+    )
+    return envelope.ok(
+        f"Edited {task_id} {field} for {developer} · {sprint_name}"
+        + ("; the batch is paused for fresh overload consent" if outcome["paused"] else ""),
+        data=_edit_data(draft_file=draft_file, metadata=metadata, outcome=outcome),
+    )
+
+
+def _apply_send_back(
+    record: dict[str, Any],
+    metadata: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    admin: str,
+    at: str,
+    note: str,
+    escalate: bool,
+    sprint: str,
+) -> dict[str, Any]:
+    review_engine.apply_send_back(
+        metadata, batch, admin=admin, at=at, note=note, escalate=escalate
+    )
+    target = _record_batch(record, batch.get("review_id"))
+    if target is None:
+        target = dict(batch)
+        record.setdefault("batches", []).append(target)
+    round_number = int(batch.get("round") or 1)
+    ids = [str(item.get("id")) for item in target.get("tasks") or []]
+    target["round"] = round_number
+    target["notes"] = note
+    for item in target.get("tasks") or []:
+        if isinstance(item, dict):
+            item["decision"] = "sent_back"
+    target["consent"] = None
+    if escalate:
+        target["state"] = "escalated"
+        target["escalation"] = {"at": at, "reason": "round_cap"}
+        target["decision"] = None
+        review_engine.record_exception(
+            record,
+            developer=str(target.get("developer")),
+            kind="round_cap",
+            detail=(
+                f"{target.get('developer')} reached the {review_engine.MAX_REVIEW_ROUNDS}-round "
+                "cap; an admin must accept, edit, or cancel"
+            ),
+            at=at,
+        )
+    else:
+        target["state"] = "closed"
+        target["decision"] = "sent_back"
+        target["decided_by"] = admin
+        target["decided_at"] = at
+    developer = str(target.get("developer"))
+    if escalate:
+        developer_message = (
+            f"{sprint}: round {round_number} is the last review round. Your plan stays in "
+            "refinement and an admin will make the final accept/edit/cancel decision. "
+            f"Manager note: {note}"
+        )
+    else:
+        developer_message = (
+            f"{sprint}: your plan was sent back for refinement (round {round_number}). "
+            f"Manager note: {note}. Update the tasks and submit again."
+        )
+    notice = (
+        f"{admin} sent back {developer} · round {round_number}"
+        + (" · round cap escalated" if escalate else "")
+        + f": {note}"
+    )
+    _decision_notice(record, review_id=target.get("review_id"), at=at, text=notice)
+    notification = {
+        "audience": "developer",
+        "channel": "dm",
+        "recipient": developer,
+        "kind": "review_sent_back",
+        "round": round_number,
+        "note": note,
+        "escalated": bool(escalate),
+        "task_ids": ids,
+        "text": developer_message,
+    }
+    return {
+        "developer": developer,
+        "review_id": target.get("review_id"),
+        "round": round_number,
+        "note": note,
+        "escalated": bool(escalate),
+        "task_ids": ids,
+        "developer_message": developer_message,
+        "notification": notification,
+        "batch_state": target.get("state"),
+    }
+
+
+def send_back(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    developer: str,
+    note: str,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    text = str(note or "").strip()
+    if not text:
+        raise UsageError("--note is required to send a batch back", details={"note": note})
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    developer_name = rbac.normalize(developer)
+    if not developer_name:
+        raise UsageError("--developer must not be empty", details={"developer": developer})
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {sprint_name} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    batch, reason = _open_batch(record, developer_name)
+    if reason == "missing":
+        raise TaskError(
+            f"{developer_name} has no batch in the {sprint_name} review",
+            code=REVIEW_BATCH_NOT_FOUND,
+            details={"path": str(path), "developer": developer_name},
+        )
+    if reason is not None:
+        raise TaskError(
+            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            code="ALREADY_DECIDED",
+            details={"path": str(path), "developer": developer_name, "winner": reason},
+        )
+    if (batch.get("escalation") or {}).get("reason") == "round_cap":
+        raise TaskError(
+            f"the {developer_name} batch is already escalated at the round cap",
+            code="ALREADY_DECIDED",
+            details={"path": str(path), "developer": developer_name, "winner": "escalated"},
+        )
+    draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+    metadata, _body = draft_commands.load_draft(draft_file)
+    capture_commands.check_base_revision(metadata, draft_file, base_revision)
+    _verify_batch(metadata, batch, path=draft_file)
+    round_number = int(batch.get("round") or 1)
+    escalate = round_number >= review_engine.MAX_REVIEW_ROUNDS
+    at = model.now_iso()
+
+    if effective_dry_run:
+        planned_metadata = copy.deepcopy(metadata)
+        planned_record = copy.deepcopy(record)
+        planned_batch = (
+            _record_batch(planned_record, batch.get("review_id")) or planned_record["batches"][0]
+        )
+        outcome = _apply_send_back(
+            planned_record,
+            planned_metadata,
+            planned_batch,
+            admin=admin_name,
+            at=at,
+            note=text,
+            escalate=escalate,
+            sprint=sprint_name,
+        )
+        return envelope.ok(
+            f"dry run: would send back {developer_name} · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "send_back_batch",
+                        "path": str(draft_file),
+                        "review_path": str(path),
+                        "review_id": batch.get("review_id"),
+                        "round": round_number,
+                        "escalated": escalate,
+                        "task_ids": outcome["task_ids"],
+                    }
+                ]
+            },
+            data={**outcome, "path": str(draft_file), "revision": planned_metadata.get("revision")},
+        )
+
+    with locking.lock_for(draft_file):
+        record = load_review(path)
+        if record is None:
+            raise TaskError(
+                f"there is no manager review for {sprint_name} yet",
+                code=REVIEW_NOT_FOUND,
+                details={"path": str(path)},
+            )
+        batch, reason = _open_batch(record, developer_name)
+        if reason is not None:
+            raise TaskError(
+                f"the {developer_name} batch is already {reason}; first valid decision wins",
+                code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
+                details={"path": str(path), "developer": developer_name, "winner": reason},
+            )
+        if (batch.get("escalation") or {}).get("reason") == "round_cap":
+            raise TaskError(
+                f"the {developer_name} batch is already escalated at the round cap",
+                code="ALREADY_DECIDED",
+                details={"path": str(path), "developer": developer_name, "winner": "escalated"},
+            )
+        metadata, _body = draft_commands.load_draft(draft_file)
+        capture_commands.check_base_revision(metadata, draft_file, base_revision)
+        _verify_batch(metadata, batch, path=draft_file)
+        round_number = int(batch.get("round") or 1)
+        escalate = round_number >= review_engine.MAX_REVIEW_ROUNDS
+        outcome = _apply_send_back(
+            record,
+            metadata,
+            batch,
+            admin=admin_name,
+            at=at,
+            note=text,
+            escalate=escalate,
+            sprint=sprint_name,
+        )
+        report = model.validate_draft(metadata)
+        if not report.valid:
+            first = report.errors[0]
+            raise TaskError(
+                f"the send-back would write an invalid Draft: {first.message}",
+                code="DRAFT_INVALID",
+                details={"path": str(draft_file), **report.to_data()},
+            )
+        draft_commands.save_draft(draft_file, metadata)
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    diagnostics.log(
+        "review.sent_back",
+        sprint=sprint_name,
+        developer=developer_name,
+        round=round_number,
+        escalated=escalate,
+    )
+    return envelope.ok(
+        f"Sent back {developer_name} · {sprint_name} · round {round_number}"
+        + ("; the round cap escalated the batch" if escalate else ""),
+        data={
+            **outcome,
+            "path": str(draft_file),
+            "revision": metadata.get("revision"),
+            "review_path": str(path),
+        },
+    )
+
+
+def _apply_cancel_task(
+    vault: Path,
+    context: Mapping[str, Any],
+    metadata: dict[str, Any],
+    record: dict[str, Any],
+    batch: Mapping[str, Any],
+    *,
+    task_id: str,
+    reason: str,
+    admin: str,
+    at: str,
+    config_path: str | None,
+) -> dict[str, Any]:
+    task = intake.find_task(metadata, task_id)
+    if task is None:
+        raise TaskError(
+            f"task {task_id!r} is not in this Draft",
+            code="TASK_NOT_FOUND",
+            details={"task_id": task_id},
+        )
+    task["state"] = "cancelled"
+    task["updated_at"] = at
+    task["updated_by"] = admin
+    capture_commands.audit(
+        metadata,
+        actor=admin,
+        role="manager",
+        action="task.cancelled",
+        task_id=task_id,
+        detail=reason,
+    )
+    review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    review["open_batch"] = [
+        str(item) for item in review.get("open_batch") or [] if str(item) != task_id
+    ]
+    metadata["review"] = review
+    _recompute_capacity(vault, context, metadata, config_path=config_path, actor=admin)
+    capture_commands.finish(metadata, actor=admin, material_change=False)
+    target = _record_batch(record, batch.get("review_id"))
+    if target is None:
+        target = dict(batch)
+        record.setdefault("batches", []).append(target)
+    for item in target.get("tasks") or []:
+        if isinstance(item, dict) and str(item.get("id")) == task_id:
+            item["decision"] = "cancelled"
+    remaining = [
+        str(item.get("id"))
+        for item in target.get("tasks") or []
+        if isinstance(item, Mapping)
+        and item.get("decision") not in ("cancelled", "expired")
+    ]
+    target, bundle = _rebuild_batch_bundle(metadata, record, target)
+    review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    if not remaining:
+        target["decision"] = "cancelled"
+        target["decided_by"] = admin
+        target["decided_at"] = at
+        target["notes"] = reason
+        target["state"] = "closed"
+        review.update(
+            {
+                "open_batch": [],
+                "last_decision": "cancelled",
+                "last_reviewed_by": admin,
+                "last_reviewed_at": at,
+            }
+        )
+        metadata["review"] = review
+    else:
+        target["state"] = _batch_state(metadata, target)
+    notice = (
+        f"{admin} cancelled {task_id}: {reason}"
+        + ("; the batch is closed" if not remaining else "")
+    )
+    _decision_notice(record, review_id=target.get("review_id"), at=at, text=notice)
+    return {
+        "task_id": task_id,
+        "reason": reason,
+        "remaining": remaining,
+        "review_id": target.get("review_id"),
+        "plan_version": bundle["plan_version"],
+        "batch_state": target.get("state"),
+        "closed": not remaining,
+        "target": target,
+    }
+
+
+def cancel_task(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    task_id: str,
+    reason: str,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    admin_name = rbac.require_admin(admin, env)
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to cancel a task", details={"reason": reason})
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {sprint_name} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    batch, reason_code = _find_open_batch_for_task(record, task_id)
+    if reason_code == "missing":
+        raise TaskError(
+            f"task {task_id} is not in the {sprint_name} review",
+            code=REVIEW_BATCH_NOT_FOUND,
+            details={"path": str(path), "task_id": task_id},
+        )
+    if reason_code is not None:
+        raise TaskError(
+            f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+            code="ALREADY_DECIDED",
+            details={"path": str(path), "task_id": task_id, "winner": reason_code},
+        )
+    developer = rbac.normalize(batch.get("developer"))
+    draft_file = draft_commands.draft_path(vault, sprint_name, developer)
+    metadata, _body = draft_commands.load_draft(draft_file)
+    capture_commands.check_base_revision(metadata, draft_file, base_revision)
+    _verify_batch(metadata, batch, path=draft_file)
+    at = model.now_iso()
+
+    if effective_dry_run:
+        planned_metadata = copy.deepcopy(metadata)
+        planned_record = copy.deepcopy(record)
+        planned_batch = (
+            _record_batch(planned_record, batch.get("review_id")) or planned_record["batches"][0]
+        )
+        outcome = _apply_cancel_task(
+            vault,
+            context,
+            planned_metadata,
+            planned_record,
+            planned_batch,
+            task_id=task_id,
+            reason=text,
+            admin=admin_name,
+            at=at,
+            config_path=config_path,
+        )
+        return envelope.ok(
+            f"dry run: would cancel {task_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "cancel_task",
+                        "path": str(draft_file),
+                        "review_path": str(path),
+                        "review_id": batch.get("review_id"),
+                        "task_id": task_id,
+                        "remaining": outcome["remaining"],
+                    }
+                ]
+            },
+            data={
+                key: outcome[key]
+                for key in ("task_id", "reason", "remaining", "review_id", "plan_version", "batch_state", "closed")
+            }
+            | {"path": str(draft_file), "revision": planned_metadata.get("revision")},
+        )
+
+    with locking.lock_for(draft_file):
+        record = load_review(path)
+        if record is None:
+            raise TaskError(
+                f"there is no manager review for {sprint_name} yet",
+                code=REVIEW_NOT_FOUND,
+                details={"path": str(path)},
+            )
+        batch, reason_code = _find_open_batch_for_task(record, task_id)
+        if reason_code is not None:
+            raise TaskError(
+                f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+                code="ALREADY_DECIDED" if reason_code != "missing" else REVIEW_BATCH_NOT_FOUND,
+                details={"path": str(path), "task_id": task_id, "winner": reason_code},
+            )
+        metadata, _body = draft_commands.load_draft(draft_file)
+        capture_commands.check_base_revision(metadata, draft_file, base_revision)
+        _verify_batch(metadata, batch, path=draft_file)
+        outcome = _apply_cancel_task(
+            vault,
+            context,
+            metadata,
+            record,
+            batch,
+            task_id=task_id,
+            reason=text,
+            admin=admin_name,
+            at=at,
+            config_path=config_path,
+        )
+        report = model.validate_draft(metadata)
+        if not report.valid:
+            first = report.errors[0]
+            raise TaskError(
+                f"the cancellation would write an invalid Draft: {first.message}",
+                code="DRAFT_INVALID",
+                details={"path": str(draft_file), **report.to_data()},
+            )
+        draft_commands.save_draft(draft_file, metadata)
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    diagnostics.log(
+        "task.cancelled",
+        sprint=sprint_name,
+        task_id=task_id,
+        admin=admin_name,
+        empty=not outcome["remaining"],
+    )
+    return envelope.ok(
+        f"Cancelled {task_id} · {sprint_name}"
+        + ("; the batch is closed" if not outcome["remaining"] else ""),
+        data={
+            key: outcome[key]
+            for key in ("task_id", "reason", "remaining", "review_id", "plan_version", "batch_state", "closed")
+        }
+        | {
+            "path": str(draft_file),
+            "revision": metadata.get("revision"),
+            "review_path": str(path),
+        },
+    )
+
+
+def expire(
+    vault: Path,
+    *,
+    sprint: str,
+    now_value: str | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+) -> envelope.Envelope:
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    path = review_path(vault, sprint_name)
+    record = load_review(path)
+    if record is None:
+        raise TaskError(
+            f"there is no manager review for {sprint_name} yet",
+            code=REVIEW_NOT_FOUND,
+            details={"path": str(path)},
+        )
+    moment = parse_now(now_value, context["timezone"])
+    at = _iso(moment)
+    open_batches = [
+        batch
+        for batch in record.get("batches") or []
+        if isinstance(batch, Mapping) and batch.get("decision") is None
+    ]
+    data = {
+        "sprint": sprint_name,
+        "review_path": str(path),
+        "expired": [],
+        "tasks": [],
+        "now": at,
+        "end_date": context["end_date"].isoformat(),
+    }
+    if not open_batches:
+        return envelope.ok(
+            f"{sprint_name} has no undecided review batch to expire", data=data
+        )
+    if moment.date() < context["end_date"]:
+        data["skipped"] = "before_close"
+        return envelope.ok(
+            f"{sprint_name} has not reached close; no batch expired", data=data
+        )
+
+    planned = [
+        {
+            "action": "expire_batch",
+            "review_id": batch.get("review_id"),
+            "developer": batch.get("developer"),
+            "task_ids": [
+                item.get("id")
+                for item in batch.get("tasks") or []
+                if isinstance(item, Mapping) and item.get("decision") not in ("cancelled", "expired")
+            ],
+            "path": str(
+                draft_commands.draft_path(
+                    vault, sprint_name, rbac.normalize(batch.get("developer"))
+                )
+            ),
+        }
+        for batch in open_batches
+    ]
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would expire {len(planned)} batch(es) · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": planned},
+            data={**data, "planned": planned},
+        )
+
+    expired_ids: list[str] = []
+    expired_tasks: list[str] = []
+    for batch in open_batches:
+        developer = rbac.normalize(batch.get("developer"))
+        draft_file = draft_commands.draft_path(vault, sprint_name, developer)
+        target = _record_batch(record, batch.get("review_id"))
+        if target is None:
+            continue
+        with locking.lock_for(draft_file):
+            if draft_file.is_file():
+                metadata, _body = draft_commands.load_draft(draft_file)
+                ids = review_engine.apply_expire(metadata, target, at=at, reason="consent_expired")
+                report = model.validate_draft(metadata)
+                if not report.valid:
+                    first = report.errors[0]
+                    raise TaskError(
+                        f"the expiry would write an invalid Draft: {first.message}",
+                        code="DRAFT_INVALID",
+                        details={"path": str(draft_file), **report.to_data()},
+                    )
+                draft_commands.save_draft(draft_file, metadata)
+            else:
+                ids = [str(item.get("id")) for item in target.get("tasks") or []]
+        target["decision"] = "expired"
+        target["decided_by"] = "scheduler"
+        target["decided_at"] = at
+        target["notes"] = "consent expired at sprint close"
+        target["state"] = "closed"
+        for item in target.get("tasks") or []:
+            if isinstance(item, dict):
+                item["decision"] = "expired"
+        expired_ids.append(str(target.get("review_id")))
+        expired_tasks.extend(ids)
+
+    record["updated_at"] = model.now_iso()
+    with locking.lock_for(path):
+        save_review(path, record)
+    diagnostics.log("review.expired", sprint=sprint_name, batches=len(expired_ids))
+    return envelope.ok(
+        f"Expired {len(expired_ids)} undecided batch(es) · {sprint_name}",
+        data={**data, "expired": expired_ids, "tasks": expired_tasks},
     )
 
 

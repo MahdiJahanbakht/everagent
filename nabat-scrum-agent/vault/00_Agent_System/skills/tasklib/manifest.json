@@ -5,7 +5,11 @@
   "entry_point": "tasklib/cli.py",
   "feature_switch": {
     "path": "01_Sprints/.task-feature.yaml",
-    "modes": ["off", "dry_run", "live"],
+    "modes": [
+      "off",
+      "dry_run",
+      "live"
+    ],
     "default": "off"
   },
   "lock": {
@@ -203,6 +207,38 @@
       "name": "review accept-all",
       "skill": "task-approval",
       "summary": "Admin-only consent for every open batch in the sprint, reporting per-batch results and recording one consent bundle per developer.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "review edit",
+      "skill": "task-approval",
+      "summary": "Admin-only content edit of one batch task: parse the field, take the draft lock, re-hash the plan, recompute capacity on an hours change, append the edit and an amendment, return the developer diff, and pause on an unconsented overload.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "review send-back",
+      "skill": "task-approval",
+      "summary": "Admin-only whole-batch send-back: every task goes to needs_refinement with manager consent sent_back, the note and round are recorded, and a round-3 send-back escalates at the cap.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "review cancel-task",
+      "skill": "task-approval",
+      "summary": "Admin-only withdrawal of one task from the open batch: cancel it, recompute planned hours and the plan version, remove it from the frozen set, and close the batch when it empties.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "review expire",
+      "skill": "task-approval",
+      "summary": "Scheduler-owned close-time expiry: cancel every undecided batch task with consent_expired, mark the batch expired, write no Jira task and no carry, and stay idempotent.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -512,6 +548,21 @@
       "ok": false,
       "exit_code": 2,
       "description": "The plan version or consent bundle changed after the report; the batch cannot be accepted until it is reviewed again."
+    },
+    "FIELD_NOT_EDITABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The field is identity or cross-draft state and cannot be edited in place; reassignment is a cancel plus a new manager-assigned task."
+    },
+    "ROUND_CAP_REACHED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The developer already reached the three-round review cap; an admin must accept, edit, or cancel the batch."
+    },
+    "OVERLOAD_CONSENT_REQUIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The batch is paused because the current plan version is over capacity without a matching overload consent."
     }
   }
 }

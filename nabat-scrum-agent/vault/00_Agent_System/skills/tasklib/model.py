@@ -142,6 +142,8 @@ REVIEW_KEYS = (
     "escalated",
     "escalation_reason",
     "late_consent",
+    "consent_at",
+    "sprint_started_at",
     "report_sent_at",
 )
 
@@ -955,7 +957,13 @@ def validate_draft(draft: Any) -> ValidationReport:
     review = draft.get("review")
     open_batch: list[str] = []
     if isinstance(review, Mapping):
-        _check_keys(report, review, REVIEW_KEYS, "review")
+        _check_keys(
+            report,
+            review,
+            REVIEW_KEYS,
+            "review",
+            optional=("consent_at", "sprint_started_at"),
+        )
         _check_enum(report, "review.last_decision", review.get("last_decision"), REVIEW_DECISIONS)
         round_number = review.get("round")
         if not isinstance(round_number, int) or isinstance(round_number, bool) or round_number < 1:

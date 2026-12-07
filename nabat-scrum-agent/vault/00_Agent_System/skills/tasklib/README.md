@@ -170,6 +170,10 @@ submitted task `ready`, dedup settled, and a valid Draft. No-tasks developers ar
 python3 .../cli.py review open --sprint Sprint-12 --actor alice.admin --now 2026-12-02T12:00:00+03:30
 python3 .../cli.py review accept --sprint Sprint-12 --admin alice.admin --developer jane.doe
 python3 .../cli.py review accept-all --sprint Sprint-12 --admin alice.admin
+python3 .../cli.py review edit --sprint Sprint-12 --admin alice.admin --task-id jane.doe-T1 --field hours_needed --value 4
+python3 .../cli.py review send-back --sprint Sprint-12 --admin alice.admin --developer jane.doe --note "Split T2"
+python3 .../cli.py review cancel-task --sprint Sprint-12 --admin alice.admin --task-id jane.doe-T1 --reason "out of scope"
+python3 .../cli.py review expire --sprint Sprint-12 --now 2026-12-16T09:00:00+03:30
 python3 .../cli.py review show --sprint Sprint-12
 python3 .../cli.py review status --sprint Sprint-12
 python3 .../cli.py review exempt --sprint Sprint-12 --admin alice.admin --developer john.smith --reason "on leave"
@@ -185,6 +189,18 @@ A later-ready developer gets a supplemental batch; a second primary is refused.
 `accept` approves every task in the batch and records the bundle; there is no
 auto-approval. A management post failure keeps the record and returns a
 retryable `partial` warning; #30 adds the notification ledger and DM recovery.
+
+`edit` changes only content (`title`, `cause`, `proposed_solution`,
+`acceptance_criteria`, `hours_needed`), re-hashes the plan, recomputes capacity
+on an hours change, records the edit, and returns the developer diff and thread
+amendment; the developer does not re-approve. An edit-introduced overload pauses
+the batch in `overload_consent_required`. `send-back` moves the whole batch to
+`needs_refinement` with the note and round; a round-3 send-back escalates and a
+fourth `open` returns `ROUND_CAP_REACHED`. `cancel-task` withdraws one task and
+closes the batch when it empties. `accept` after 00:05 on the start date is
+flagged `late_consent`. At close, `expire` cancels undecided tasks with
+`consent_expired`, writes nothing, and is idempotent. Stale plans return
+`STALE_PLAN`; a second decision returns `ALREADY_DECIDED`.
 
 ## The envelope
 
