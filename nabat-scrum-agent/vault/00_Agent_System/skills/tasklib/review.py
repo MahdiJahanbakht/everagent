@@ -27,7 +27,10 @@ SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
 TEMPLATE_RELATIVE = "99_Templates/manager-plan-review-template.md"
 
-MAX_REVIEW_ROUNDS = 3
+MAX_REFINEMENT_ROUNDS = 3
+# The historical name: consent is still bounded, but the cap now counts
+# send-backs (refinements), not consent cycles.
+MAX_REVIEW_ROUNDS = MAX_REFINEMENT_ROUNDS
 
 BATCH_KINDS = ("primary", "supplemental", "adhoc", "late")
 BATCH_STATES = ("open", "overload_consent_required", "escalated", "closed")
@@ -195,14 +198,15 @@ def evaluate_readiness(
     if review.get("escalated"):
         return blocked(
             "round_cap",
-            "the round-3 send-back escalated; an admin must accept, edit, or cancel",
+            "the refinement cap escalated; an admin must accept, edit, or cancel",
         )
-    round_number = review.get("round")
-    if isinstance(round_number, int) and not isinstance(round_number, bool):
-        if round_number > MAX_REVIEW_ROUNDS:
+    refinements = review.get("refinement_rounds")
+    if isinstance(refinements, int) and not isinstance(refinements, bool):
+        if refinements > MAX_REFINEMENT_ROUNDS:
             return blocked(
                 "round_cap",
-                f"round {round_number} is past the {MAX_REVIEW_ROUNDS}-round cap",
+                f"refinement round {refinements} is past the "
+                f"{MAX_REFINEMENT_ROUNDS}-round cap",
             )
 
     pending = metadata.get("pending") if isinstance(metadata.get("pending"), Mapping) else {}
@@ -528,6 +532,7 @@ def apply_accept(
     review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
     review.update(
         {
+            "round": round_number + 1 if batch.get("kind") == "adhoc" else round_number,
             "open_batch": [],
             "last_decision": "accepted",
             "last_reviewed_by": admin,
@@ -561,12 +566,15 @@ def apply_send_back(
     at: str,
     note: str,
     escalate: bool,
-) -> None:
-    """Move every batch task to ``needs_refinement`` and retain the round.
+    refinement_rounds: int | None = None,
+) -> int:
+    """Move every batch task to ``needs_refinement`` and count the refinement.
 
-    At the round cap the record keeps the batch open for the admin's final
-    accept/edit/cancel; the Draft flags the escalation and a fourth open is
-    refused by the command layer.
+    ``refinement_rounds`` is separate from ``round``: a send-back consumes one
+    refinement (three per developer per sprint), while an ad-hoc approval moves
+    the consent round and consumes none. At the cap the record keeps the batch
+    open for the admin's final accept/edit/cancel; the Draft flags the
+    escalation and a later open is refused by the command layer.
     """
     ids = {str(item.get("id")) for item in batch.get("tasks") or []}
     round_number = batch.get("round") or 1
@@ -579,8 +587,12 @@ def apply_send_back(
         task["manager_consent_at"] = at
         task["manager_consent_round"] = round_number
     review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+    if refinement_rounds is None:
+        refinement_rounds = int(review.get("refinement_rounds") or 0) + 1
     review.update(
         {
+            "refinement_rounds": refinement_rounds,
+            "round": round_number,
             "open_batch": [],
             "last_decision": "sent_back",
             "last_reviewed_by": admin,
@@ -596,11 +608,13 @@ def apply_send_back(
         role="manager",
         action="review.sent_back",
         detail=(
-            f"batch {batch.get('review_id')} sent back for round {round_number}: {note}"
-            + (" (round cap escalated)" if escalate else "")
+            f"batch {batch.get('review_id')} sent back for round {round_number} "
+            f"(refinement {refinement_rounds}): {note}"
+            + (" (refinement cap escalated)" if escalate else "")
         ),
     )
     _finish(metadata, actor=admin)
+    return refinement_rounds
 
 
 def apply_expire(
@@ -886,6 +900,8 @@ def render_report(
 
     if kind == "supplemental":
         heading = f"# {sprint} planning — supplemental review: {developer or 'developer'}"
+    elif kind == "adhoc":
+        heading = f"# {sprint} ad-hoc review — {developer or 'developer'}"
     else:
         heading = f"# {sprint} planning — manager review"
     lines = [
@@ -920,10 +936,19 @@ def render_report(
             "`accept <developer>` · `accept all` · `edit <task-id> <field> <value>` ·",
             "`send-back <developer> <note>` · `cancel <task-id> <reason>` · `status`",
             "",
-            f"Consent before {start_date.isoformat()} 00:05 avoids a late flag. "
-            "There is no auto-approval.",
         ]
     )
+    if kind == "adhoc":
+        lines.append(
+            "This is mid-sprint work: consent writes the issue immediately when the "
+            "sprint is active, and otherwise waits for the writer. Silence is not consent; "
+            "an undecided task expires at close."
+        )
+    else:
+        lines.append(
+            f"Consent before {start_date.isoformat()} 00:05 avoids a late flag. "
+            "There is no auto-approval."
+        )
     return "\n".join(lines) + "\n"
 
 

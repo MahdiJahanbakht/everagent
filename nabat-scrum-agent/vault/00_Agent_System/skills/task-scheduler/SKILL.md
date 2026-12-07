@@ -233,6 +233,17 @@ the lifecycle tick that triggers them, and the carry decision, are later
 tickets. Ad-hoc reminders are a later ticket too: the sweep must not invent a
 kind, a decision, or a carry write.
 
+### Ad-hoc consent expiry at close
+
+An ad-hoc (mid-sprint) task that is still undecided at close is **not** written
+and **not** carried. The close tick runs `review expire --sprint <name>`, which
+cancels every undecided batch task with `consent_expired`, records the expiry,
+and leaves `jira.pending_action` empty and `carry.apply_status: none`. Expiry is
+not an approval and this skill never approves in its place. `review expire` is
+declared in `task-approval`; the 00:05 tick that calls it is a later ticket, so
+until it lands an operator runs the same command at close. `review expire` is
+idempotent: a second run returns `expired: []` and writes nothing.
+
 ### Delivery rules the helper enforces
 
 - **Window-first.** A reminder is delivered at the first sweep at/after its

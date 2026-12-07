@@ -140,6 +140,14 @@
       "supports_dry_run": true
     },
     {
+      "name": "adhoc request",
+      "skill": "task-intake",
+      "summary": "Create a mid-sprint task in the developer's own Draft: validate the content, classify phase mid-sprint and origin ad-hoc, refresh the capacity snapshot, and open the per-developer ad-hoc consent batch with its own plan version, capacity snapshot hash, and task hashes; it never approves or writes Jira.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "template ingest",
       "skill": "task-intake",
       "summary": "Append and acknowledge one admin template chunk; parse the accumulated paste only after END OF PLAN, DONE, or the final notes section, then fan blocks out per assignee.",
@@ -310,7 +318,7 @@
     {
       "name": "review open",
       "skill": "task-approval",
-      "summary": "Evaluate the active set and readiness gate, open the primary or a supplemental manager batch, render the report, post it to the management channel, and persist manager-review.md; a later-ready developer gets a supplemental batch, never a second primary.",
+      "summary": "Evaluate the active set and readiness gate, open the primary or a supplemental manager batch, render the report, post it to the management channel, and persist manager-review.md; a later-ready developer gets a supplemental batch, never a second primary. With --kind adhoc and one --developer it opens that developer's mid-sprint batch instead.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -885,6 +893,16 @@
       "ok": false,
       "exit_code": 2,
       "description": "The assignee is the only admin, so the self-decision exclusion cannot be satisfied; report the deadlock and never auto-approve."
+    },
+    "ADHOC_NOT_OPEN": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint is still inside the day-1 23:59:59 sprint-start window, or it is completed, so new work cannot enter the ad-hoc path; nothing was written."
+    },
+    "REFINEMENT_CAP_REACHED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The fourth send-back for one developer in one sprint was applied as the escalation; the batch needs a final admin accept, edit, or cancel and cannot be reopened."
     }
   }
 }

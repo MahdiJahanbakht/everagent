@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, relay a target's question without moving the deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, add mid-sprint (ad-hoc) work and open its lightweight review, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, relay a target's question without moving the deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -18,19 +18,19 @@ envelope.
 This skill installs `draft init`, `draft show`, `draft validate`, the intake
 commands `task add`, `task list`, `task edit`, `task cancel`, `task confirm`,
 `task request-change`, `pending show`, `pending answer`, and `submit`, the
-capacity commands `capacity compute`, `capacity declare`, and `capacity
-remove`, the read-only `plan show` and `plan check`, `consent overload`, the
-peer commands `request create`, `request accept`, `request counter`, `request
-accept-counter`, `request decline`, `request question`, `request withdraw`, and
-`request status`,
-the admin template commands `template ingest`, `template status`, and `template
-reset`, and the dedup commands `dedup search`, `dedup resolve`, `dedup
-escalate`, and `dedup show`, plus the developer side of carry-over
-`carry collect`. A manager owns `dedup decide`, `carry open`, `carry propose`,
-and `carry status` in `task-approval`. Manager review, notification delivery,
-and the Jira writer are later tickets; do not invent their commands or write
-their values by hand. Dedup and template ingestion never create a Jira issue and
-never write a Jira key as an update result.
+mid-sprint command `adhoc request`, the capacity commands `capacity compute`,
+`capacity declare`, and `capacity remove`, the read-only `plan show` and `plan
+check`, `consent overload`, the peer commands `request create`, `request accept`,
+`request counter`, `request accept-counter`, `request decline`, `request
+question`, `request withdraw`, and `request status`, the admin template commands
+`template ingest`, `template status`, and `template reset`, and the dedup
+commands `dedup search`, `dedup resolve`, `dedup escalate`, and `dedup show`,
+plus the developer side of carry-over `carry collect`. A manager owns `dedup
+decide`, `carry open`, `carry propose`, and `carry status` in `task-approval`.
+Manager review decisions, notification delivery, and the Jira writer are other
+tickets; do not invent their commands or write their values by hand. Dedup,
+template ingestion, and ad-hoc requests never create a Jira issue and never
+write a Jira key as an update result.
 
 A **plan version** is the helper's hash of the material plan: the sprint, the
 developer, the capacity snapshot, the declared days off, and each task's
@@ -79,6 +79,7 @@ logs are on stderr.
 | Show my Draft and its state | `draft show --sprint "<Sprint name>" --actor <sender>` |
 | Check my Draft is valid | `draft validate --sprint "<Sprint name>" --actor <sender>` |
 | Add a task | `task add --sprint "<Sprint name>" --developer <sender> [--title "<t>"] [--cause "<c>"] [--proposed-solution "<s>"] [--criterion "<c>"]… [--hours <n>] --actor <sender>` |
+| Add mid-sprint (ad-hoc) work | `adhoc request --sprint "<Sprint name>" --developer <sender> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n> --actor <sender> [--now <ISO>] [--send\|--no-send]` |
 | List my tasks and what is missing | `task list --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Show the open question | `pending show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Answer the open question | `pending answer --sprint "<Sprint name>" --developer <sender> --value "<answer>" [--confirm] [--task-id <id>] --actor <sender>` |
@@ -182,6 +183,44 @@ issues and the next action; do not promise a manager decision or a Jira issue.
 ready, a task is cancelled, declarations are confirmed, and on `submit`. Never
 run Git yourself; any checkpoint warning is plain information, because the
 Draft on disk is authoritative and the next checkpoint retries.
+
+## Mid-sprint (ad-hoc) work
+
+A task first created after the sprint is active belongs on the ad-hoc path: the
+helper classifies it `phase: mid-sprint` and, when the developer authored it,
+`origin: ad-hoc`. The boundary is **23:59:59 on the sprint's first day**; work
+created at that second is still sprint-start work. An existing sprint-start task
+is never reclassified later, even when the review opens after the sprint starts.
+
+**Use `adhoc request`, not `task add`.** Once the sprint is active (or its first
+day has ended), an `add task` / `add to current sprint` DM is an ad-hoc request.
+`adhoc request` validates the whole content in one call — title, cause, proposed
+solution, at least one acceptance criterion, and positive hours in steps of 0.5
+— creates the task `ready`, refreshes the capacity snapshot, and opens the
+developer's ad-hoc review batch. There is no drafting conversation on this path:
+when a field is missing or invalid the helper creates nothing and returns
+`TASK_INCOMPLETE` or the field code; ask for the missing value and re-send the
+whole command.
+
+**What the helper returns.** `data.classification` shows the phase, origin,
+deadline, and whether the work is ad-hoc. `data.batch` shows the review id,
+round, plan version, capacity snapshot hash, and task ids. The batch freezes
+only the new task: tasks outside it stay editable and an earlier consent is not
+invalidated. The helper posts one ad-hoc report to the management channel; with
+`--no-send` it stores the batch without posting. If an earlier ad-hoc batch for
+that developer is still undecided, the task is created but the new batch is
+refused with `ALREADY_REPORTED`; a manager must decide the open batch first.
+
+**Overload.** If the new hours push the plan past capacity, the batch does not
+open and the helper returns `OVERLOAD_CONSENT_REQUIRED`. Show the gap from
+`details.gate` and ask the developer to cut work or run `consent overload`; never
+consent for them. The task already exists in that case; after the developer
+consents, a manager opens the batch with `review open --kind adhoc --developer
+<user>` in `task-approval`.
+
+**It is not a write.** `adhoc request` never creates a Jira issue and never
+approves anything. The manager's `review accept` is the consent; the writer then
+writes immediately while the sprint is active, or gates the task.
 
 ## Admin template ingestion
 
@@ -445,6 +484,7 @@ skills. Never invent those commands, and never send a reminder yourself.
 3. **Run one command** for the intent:
    - start → `draft init`
    - add a task → `task add`
+   - add mid-sprint work → `adhoc request`
    - answer the open question → `pending answer`
    - read the open question → `pending show`
    - list tasks and gaps → `task list`
@@ -497,6 +537,9 @@ Every command returns exactly one envelope:
     confirm on the assignee's behalf.
 - `FEATURE_DISABLED` — say the task flow is not enabled yet and no file was
   written; do not retry in a loop.
+- `ADHOC_NOT_OPEN` — the sprint is still inside the day-1 23:59:59 sprint-start
+  window, or it is already completed. Use `task add` before the deadline; after
+  a completed sprint there is no ad-hoc path. Do not force the flag.
 - `UNKNOWN_SPRINT` — list `details.candidates` and ask one question; do not
   guess a folder.
 - `STALE_REVISION` — re-read with `draft show`, show the current revision, and
@@ -617,6 +660,11 @@ Every command returns exactly one envelope:
   Neither opens a batch, sends a report, or promises a manager approval or a
   Jira issue. The admin-owned `review open`, `accept`, and `accept all`
   commands live in `task-approval`; do not run or invent them here.
+- **Mid-sprint work needs a manager's consent.** `adhoc request` creates the
+  task and opens the per-developer ad-hoc batch; it never approves, never writes
+  Jira, and never reclassifies an existing sprint-start task. Only
+  `review accept` in `task-approval` consents, and an undecided ad-hoc task
+  expires at close without a write or a carry.
 - **Consent is the developer's word.** Run `consent overload` only after the
   developer explicitly accepts the reported gap. Never infer consent from
   silence, from a manager's request, or from the fact that the plan is

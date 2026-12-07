@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
+from .. import adhoc as adhoc_engine
 from ..errors import TaskError, Unauthorized, UsageError
 from . import capture
 from . import draft as draft_commands
@@ -102,6 +103,20 @@ def add(
     assignee_name = capture.resolve_assignee(vault, assignee, developer=developer_name)
     warnings = list(state.warnings) + sprint_warnings
 
+    sprint_status = capture.sprint_status(vault, sprint_ref.name)
+    mid_sprint = sprint_status == "active"
+    phase = adhoc_engine.MID_SPRINT if mid_sprint else adhoc_engine.SPRINT_START
+    origin = (
+        adhoc_engine.origin_for(creator=actor_name, developer=developer_name)
+        if mid_sprint
+        else None
+    )
+    if mid_sprint:
+        warnings.append(
+            f"sprint {sprint_ref.name} is active: this task is mid-sprint work and needs an "
+            "ad-hoc manager review before it can be written"
+        )
+
     values, invalid = _parse_supplied(
         {
             "title": title,
@@ -131,6 +146,8 @@ def add(
             proposed_solution=values.get("proposed_solution"),
             acceptance_criteria=values.get("acceptance_criteria"),
             hours_needed=values.get("hours_needed"),
+            origin=origin,
+            phase=phase,
         )
         tasks.append(task)
         capture.audit(
