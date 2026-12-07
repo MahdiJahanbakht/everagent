@@ -36,74 +36,34 @@ llm:
 # ── MCP Servers ──────────────────────────────────────────────────────────────
 mcp_servers:
   jira:
+    # Hermes reads authentication from a top-level `headers` mapping (or the
+    # string `auth: "oauth"`); a nested auth object is ignored. The jira-mcp
+    # server rejects every unauthenticated MCP request with 401.
     url: ${JIRA_MCP_URL}
-    auth:
-      type: bearer
-      token: ${JIRA_TOKEN}
+    headers:
+      Authorization: "Bearer ${JIRA_TOKEN}"
+    # Hermes reads `tools` as an include/exclude mapping, and the server's tool
+    # names are the real snake_case `jira_*` tools — declare nothing invented.
     tools:
-      # Primitives
-      - name: getIssue
-        description: Fetch a single Jira issue by key
-        input: { key: string }
-        output: { issue: object }
-      - name: createIssue
-        description: Create a new Jira issue
-        input: { project: string, type: string, summary: string, description: string, assignee: string, fields: object }
-        output: { key: string, url: string }
-      - name: updateIssue
-        description: Update fields on an existing Jira issue
-        input: { key: string, fields: object }
-        output: { success: boolean }
-      - name: transitionIssue
-        description: Move an issue to a new status
-        input: { key: string, transition: string }
-        output: { success: boolean }
-      - name: searchIssues
-        description: Search issues via JQL
-        input: { jql: string, maxResults: int }
-        output: { issues: array }
-      # Convenience wrappers
-      - name: getActiveSprintTasks
-        description: Get all tasks in the active sprint
-        input: { project: string }
-        output: { tasks: array }
-      - name: getTasksByAssignee
-        description: Get tasks assigned to a specific user
-        input: { project: string, assignee: string }
-        output: { tasks: array }
-      - name: getSprintBoard
-        description: Get the sprint board overview (columns + task counts)
-        input: { project: string }
-        output: { board: object }
-      # Agile boards & sprints (used by automatic rollover)
-      - name: getAgileBoards
-        description: Find Jira agile boards by project key or name
-        input: { project_key: string, board_type: string, board_name: string, limit: int }
-        output: { boards: array }
-      - name: getSprintsFromBoard
-        description: List Jira sprints on a board
-        input: { board_id: string, state: string }
-        output: { sprints: array }
-      - name: getBoardIssues
-        description: Search issues on a Jira board using JQL
-        input: { board_id: string, jql: string, fields: string, maxResults: int }
-        output: { issues: array }
-      - name: createSprint
-        description: Create a Jira sprint on a board
-        input: { board_id: string, name: string, start_date: string, end_date: string, goal: string }
-        output: { id: string, name: string }
-      - name: updateSprint
-        description: Update a Jira sprint's state, dates, or name
-        input: { sprint_id: string, state: string, name: string, start_date: string, end_date: string, goal: string }
-        output: { success: boolean }
-      - name: addIssuesToSprint
-        description: Move issues to a Jira sprint
-        input: { sprint_id: string, issue_keys: string }
-        output: { success: boolean }
-      - name: getSprintIssues
-        description: List issues in a Jira sprint
-        input: { sprint_id: string }
-        output: { issues: array }
+      include:
+        # Reads and dedup
+        - jira_search
+        - jira_get_issue
+        - jira_get_create_fields
+        # Task writes (the single writer owns these calls)
+        - jira_create_issue
+        - jira_update_issue
+        - jira_add_issues_to_sprint
+        - jira_get_transitions
+        - jira_transition_issue
+        # Agile boards and sprints (sprint lifecycle rollover)
+        - jira_get_agile_boards
+        - jira_get_sprints_from_board
+        - jira_get_sprint_issues
+        - jira_create_sprint
+        - jira_update_sprint
+      # Everything else stays unavailable to the agent.
+      exclude: []
 
 # ── Mattermost Built-in Connection (Inbound & Outbound) ──────────────────────
 mattermost:
@@ -181,6 +141,8 @@ gitlab:
 # ── Jira ─────────────────────────────────────────────────────────────────────
 jira:
   base_url: ${JIRA_BASE_URL}
+  # Service account login used as the reporter fallback on the create screen.
+  service_username: ${JIRA_SERVICE_USERNAME}
   project_keys:
     - ${JIRA_PROJECT_KEY}
   board_id: ${JIRA_BOARD_ID}          # optional scrum board id; kanban iterations do not create Jira sprints

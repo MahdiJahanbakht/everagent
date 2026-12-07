@@ -239,6 +239,95 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "jira" ]];
         fail "JIRA_TOKEN is not set"
     fi
 
+    # Static shape checks: Hermes reads auth from a top-level `headers` mapping
+    # and `tools` as an include/exclude mapping. The old `auth` object and the
+    # invented camelCase tool declarations were silently ignored (or raised).
+    CONFIG_FILE="${CONFIG_FILE:-/app/config.yaml}"
+    JIRA_PYTHON="${PYTHON_BIN:-python3}"
+
+    if [ -f "${CONFIG_FILE}" ]; then
+        if "${JIRA_PYTHON}" - "${CONFIG_FILE}" <<'PY' 2>/dev/null
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = yaml.safe_load(handle) or {}
+
+server = ((config.get("mcp_servers") or {}).get("jira")) or {}
+headers = server.get("headers")
+
+ok = (
+    isinstance(headers, dict)
+    and str(headers.get("Authorization", "")).strip() == "Bearer ${JIRA_TOKEN}"
+    and "auth" not in server
+    and "token" not in server
+)
+sys.exit(0 if ok else 1)
+PY
+        then
+            pass 'Jira MCP auth uses top-level headers (Authorization: Bearer ${JIRA_TOKEN})'
+        else
+            fail "Jira MCP auth is not the Hermes shape (needs headers.Authorization, no auth/token block)"
+        fi
+
+        if "${JIRA_PYTHON}" - "${CONFIG_FILE}" <<'PY' 2>/dev/null
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = yaml.safe_load(handle) or {}
+
+server = ((config.get("mcp_servers") or {}).get("jira")) or {}
+tools = server.get("tools")
+include = tools.get("include") if isinstance(tools, dict) else None
+
+ok = (
+    isinstance(include, list)
+    and {"jira_search", "jira_get_issue"}.issubset(include)
+    and all(str(name).startswith("jira_") for name in include)
+)
+sys.exit(0 if ok else 1)
+PY
+        then
+            pass "Jira MCP tools filter is an include list of real jira_* names"
+        else
+            fail "Jira MCP tools filter is not an include list of real jira_* tool names"
+        fi
+
+        if "${JIRA_PYTHON}" - "${CONFIG_FILE}" <<'PY' 2>/dev/null
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = yaml.safe_load(handle) or {}
+
+sys.exit(0 if "service_username" in (config.get("jira") or {}) else 1)
+PY
+        then
+            pass "Jira reporter fallback exposes jira.service_username"
+        else
+            fail "Jira reporter fallback is not configured (missing jira.service_username)"
+        fi
+    else
+        fail "config.yaml not found at ${CONFIG_FILE}"
+    fi
+
+    # Hermes 0.19 gates HTTP transport on ``streamablehttp_client`` and then
+    # prefers ``streamable_http_client`` (mcp >= 1.24). mcp 2.x dropped the
+    # gated name, so the whole 2.x line is unusable here.
+    if "${JIRA_PYTHON}" - <<'PY' 2>/dev/null
+from mcp.client.streamable_http import streamable_http_client  # noqa: F401
+from mcp.client.streamable_http import streamablehttp_client  # noqa: F401
+PY
+    then
+        pass "mcp SDK streamable-HTTP client is importable"
+    else
+        fail "mcp SDK missing the streamable-HTTP client Hermes needs — install requirements.txt (mcp>=1.24,<2)"
+    fi
+
     # Test MCP server connectivity
     if [ -n "${JIRA_MCP_URL:-}" ]; then
         MCP_BASE="${JIRA_MCP_URL%/mcp}"
