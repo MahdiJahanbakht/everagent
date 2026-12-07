@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
 ENVELOPE_FIELDS = [
@@ -113,6 +115,89 @@ class CliTestCase(unittest.TestCase):
 
     def read_record(self) -> dict:
         return json.loads(self.record().read_text(encoding="utf-8"))
+
+    def write_yaml(self, relative: str, data) -> Path:
+        path = self.vault / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        )
+        return path
+
+    def write_text(self, relative: str, text: str) -> Path:
+        path = self.vault / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_team_mapping(self, developers=None) -> Path:
+        developers = developers or [
+            {
+                "name": "Jane Doe",
+                "jira_username": "jane.doe",
+                "gitlab_username": "jdoe",
+                "mattermost_username": "jane.doe",
+                "preferred_dm_hours": "09:00-17:00",
+                "role": "developer",
+            },
+            {
+                "name": "John Smith",
+                "jira_username": "john.smith",
+                "gitlab_username": "jsmith",
+                "mattermost_username": "john.smith",
+                "preferred_dm_hours": "10:00-18:00",
+                "role": "developer",
+            },
+            {
+                "name": "Alice Admin",
+                "jira_username": "alice.admin",
+                "gitlab_username": "aalice",
+                "mattermost_username": "alice.admin",
+                "preferred_dm_hours": "08:00-19:00",
+                "role": "admin",
+            },
+        ]
+        return self.write_yaml("00_Agent_System/team-mapping.yaml", {"developers": developers})
+
+    def write_registry(self, sprints=None) -> Path:
+        if sprints is None:
+            sprints = [
+                {
+                    "number": 12,
+                    "name": "Sprint-12",
+                    "goal": "Ship the draft artifact",
+                    "start_date": "2026-12-05",
+                    "end_date": "2026-12-16",
+                    "status": "planned",
+                    "method": "scrum",
+                }
+            ]
+        return self.write_yaml(
+            "01_Sprints/sprint-registry.yaml", {"version": 1, "sprints": sprints}
+        )
+
+    def draft_path(self, sprint: str, developer: str) -> Path:
+        return self.sprint_root / sprint / "drafts" / f"{developer}.md"
+
+    def read_draft(self, sprint: str, developer: str):
+        """Return (frontmatter dict, body) for a live Draft."""
+        import frontmatter
+
+        path = self.draft_path(sprint, developer)
+        document = frontmatter.loads(path.read_text(encoding="utf-8"))
+        return dict(document.metadata), document.content
+
+    def write_draft(self, sprint: str, developer: str, metadata: dict, body: str = "") -> Path:
+        path = self.sprint_root / sprint / "drafts" / f"{developer}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        document = (
+            "---\n"
+            + yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True)
+            + "---\n"
+            + body
+        )
+        path.write_text(document, encoding="utf-8")
+        return path
 
     def assert_no_temp_files(self, directory: Path | None = None) -> None:
         directory = directory or self.sprint_root

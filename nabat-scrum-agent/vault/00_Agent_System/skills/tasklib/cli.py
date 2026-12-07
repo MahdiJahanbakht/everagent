@@ -22,6 +22,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
         sys.path.insert(0, _skills)
 
 from tasklib import diagnostics, envelope, manifest, paths
+from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
 from tasklib.commands import sample as sample_commands
 from tasklib.errors import TaskError, UsageError
@@ -59,6 +60,40 @@ def build_parser() -> Parser:
     )
     mode.add_argument("--dry-run", action="store_true", help="report the planned change only")
 
+    draft = root.add_parser("draft", help="create, read, or validate a developer Draft")
+    draft_verbs = draft.add_subparsers(dest="verb", required=True)
+
+    draft_init = draft_verbs.add_parser("init", help="create the Draft or return the existing one")
+    draft_init.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    draft_init.add_argument("--sprint", required=True, help="registry sprint name or provisional name")
+    draft_init.add_argument("--actor", required=True, help="Mattermost username of the sender")
+    draft_init.add_argument("--developer", default=None, help="developer whose Draft to open (admin only)")
+    draft_init.add_argument("--display-name", default=None, help="display name override")
+    draft_init.add_argument(
+        "--provisional",
+        action="store_true",
+        help="allow a Draft for a sprint that is not in the registry yet",
+    )
+    draft_init.add_argument(
+        "--base-revision",
+        type=int,
+        default=None,
+        help="compare-and-swap token; a mismatch returns STALE_REVISION",
+    )
+    draft_init.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    draft_show = draft_verbs.add_parser("show", help="read the parsed Draft and its derived state")
+    draft_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    draft_show.add_argument("--sprint", required=True, help="sprint name")
+    draft_show.add_argument("--actor", required=True, help="Mattermost username of the reader")
+    draft_show.add_argument("--developer", default=None, help="developer whose Draft to read (admin only)")
+
+    draft_validate = draft_verbs.add_parser("validate", help="validate the Draft schema and invariants")
+    draft_validate.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    draft_validate.add_argument("--sprint", required=True, help="sprint name")
+    draft_validate.add_argument("--actor", required=True, help="Mattermost username of the reader")
+    draft_validate.add_argument("--developer", default=None, help="developer whose Draft to validate (admin only)")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -89,6 +124,34 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             reason=args.reason,
             cutover_sprint_number=args.cutover_sprint_number,
             dry_run=args.dry_run,
+        )
+
+    if args.group == "draft" and args.verb == "init":
+        return draft_commands.init(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
+            display_name=args.display_name,
+            provisional=args.provisional,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "draft" and args.verb == "show":
+        return draft_commands.show(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
+        )
+
+    if args.group == "draft" and args.verb == "validate":
+        return draft_commands.validate(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
         )
 
     if args.group == "sample":

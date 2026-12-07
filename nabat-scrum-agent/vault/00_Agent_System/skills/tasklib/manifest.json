@@ -16,6 +16,30 @@
   },
   "commands": [
     {
+      "name": "draft init",
+      "skill": "task-intake",
+      "summary": "Create one developer's Draft for one sprint with canonical frontmatter, a generated body, revision, and audit; idempotent when it already exists.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "draft show",
+      "skill": "task-intake",
+      "summary": "Read one Draft and return the parsed frontmatter plus the derived draft state.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "draft validate",
+      "skill": "task-intake",
+      "summary": "Validate the Draft schema, shapes, derived state, and template version without writing.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "feature show",
       "skill": "task-approval",
       "summary": "Report the effective feature mode and where it came from.",
@@ -51,6 +75,41 @@
       "ok": false,
       "exit_code": 2,
       "description": "The feature switch is off, missing, unreadable, or unknown; mutations fail closed."
+    },
+    "STALE_REVISION": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The record changed since it was read; --base-revision does not match the current revision."
+    },
+    "DRAFT_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The Draft fails its schema or invariants; nothing was written."
+    },
+    "DRAFT_FROZEN": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The task is in the open review batch; the developer change was deferred, not applied."
+    },
+    "DRAFT_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No Draft exists at the requested sprint and developer path."
+    },
+    "UNKNOWN_SPRINT": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint name is not in the registry and --provisional was not given."
+    },
+    "TEMPLATE_OUTDATED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The record uses an older template_version than the installed contract."
+    },
+    "TEMPLATE_TOO_NEW": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The record uses a newer template_version than the installed contract."
     },
     "LOCK_TIMEOUT": {
       "ok": false,

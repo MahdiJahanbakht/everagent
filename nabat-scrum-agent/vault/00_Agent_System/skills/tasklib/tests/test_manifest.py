@@ -44,6 +44,13 @@ class ManifestTest(CliTestCase):
             "UNAUTHORIZED",
             "USAGE_ERROR",
             "INTERNAL_ERROR",
+            "STALE_REVISION",
+            "DRAFT_INVALID",
+            "DRAFT_FROZEN",
+            "DRAFT_NOT_FOUND",
+            "UNKNOWN_SPRINT",
+            "TEMPLATE_OUTDATED",
+            "TEMPLATE_TOO_NEW",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -76,7 +83,7 @@ class ManifestTest(CliTestCase):
             for command in self.document["commands"]
             if command.get("requires_feature")
         ]
-        self.assertEqual(sorted(gated), ["sample"])
+        self.assertEqual(sorted(gated), ["draft init", "sample"])
         self.fail("FEATURE_DISABLED", "sample")
         self.ok("feature", "show")
 

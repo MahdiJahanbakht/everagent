@@ -9,11 +9,28 @@ own I/O primitives.
 
 ```bash
 python3 .../skills/tasklib/cli.py feature show --vault /workspace/vault
+python3 .../skills/tasklib/cli.py draft init --sprint Sprint-12 --actor jane.doe
+python3 .../skills/tasklib/cli.py draft show --sprint Sprint-12 --actor jane.doe
+python3 .../skills/tasklib/cli.py draft validate --sprint Sprint-12 --actor jane.doe
 python3 -m tasklib feature show            # from the skills directory
 ```
 
 A skill calls the module and reads the envelope. The default vault is
 `--vault`, then `VAULT_PATH`, then the vault this package lives in.
+
+## The Draft
+
+`draft init` creates `01_Sprints/<Sprint>/drafts/<developer>.md` from the
+contract in `99_Templates/task-draft-template.md`: canonical YAML frontmatter
+plus a generated body. It gates on the feature switch, takes the record lock,
+writes atomically, and is idempotent (`--base-revision` is the CAS token). The
+caller must be in `00_Agent_System/team-mapping.yaml` or, for another mapped
+developer's Draft, an admin in `MM_ADMIN_USERS`.
+
+`draft show` and `draft validate` are lock-free reads. `validate` enforces the
+schema, ids, task/request/audit shapes, template version, derived state, planned
+hours, consent binding, and the body render; a hand-edited body is a warning
+(the next write regenerates it), not canonical data.
 
 ## The envelope
 
