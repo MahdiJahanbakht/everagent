@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import checkpoint, envelope, feature, intake, locking, model, rbac
+from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
 from ..errors import TaskError, Unauthorized, UsageError
 from . import capture
 from . import draft as draft_commands
@@ -156,7 +156,7 @@ def add(
                     metadata["pending"]["proposal"][field] = intake.proposal_value(
                         field, error.value
                     )
-        elif not intake.missing_fields(task, developer_name):
+        elif not intake.missing_fields(task, developer_name) and dedup.settled(task):
             allowed, _why = model.transition_allowed("drafting", "ready", identity.actor_role)
             if allowed:
                 task["state"] = "ready"
@@ -352,7 +352,11 @@ def _settle_state(
                         task_id=str(task["id"]),
                         detail="task reopened for drafting",
                     )
-        elif task["state"] == "drafting" and not intake.awaiting_assignee_confirmation(task):
+        elif (
+            task["state"] == "drafting"
+            and not intake.awaiting_assignee_confirmation(task)
+            and dedup.settled(task)
+        ):
             if model.transition_allowed("drafting", "ready", role)[0]:
                 task["state"] = "ready"
                 became_ready = True
@@ -365,6 +369,8 @@ def _settle_state(
                     detail="all required fields are present",
                 )
         elif task["state"] == "needs_refinement":
+            if not dedup.settled(task):
+                return became_ready
             if model.transition_allowed("needs_refinement", "drafting", role)[0]:
                 task["state"] = "drafting"
                 if model.transition_allowed("drafting", "ready", role)[0]:
@@ -801,6 +807,14 @@ def confirm(
             detail="assignee confirmed the seeded content",
         )
         became_ready = False
+        blocking = dedup.blocking_reasons(task)
+        if blocking:
+            raise TaskError(
+                f"task {task_id} cannot become ready: dedup is not settled "
+                f"({', '.join(blocking)})",
+                code="DEDUP_REQUIRED",
+                details={"task_id": task_id, "reasons": blocking},
+            )
         if task.get("state") == "drafting":
             allowed, why = model.transition_allowed("drafting", "ready", "developer")
             if not allowed:

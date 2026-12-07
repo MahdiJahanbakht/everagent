@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import checkpoint, envelope, feature, intake, locking, model, plan as plan_engine, rbac
+from .. import checkpoint, dedup, envelope, feature, intake, locking, model, plan as plan_engine, rbac
 from ..errors import TaskError
 from . import capture
 from . import draft as draft_commands
@@ -40,6 +40,20 @@ def _outstanding(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
     for task in tasks:
         task_id = str(task.get("id"))
         missing = intake.missing_fields(task, developer)
+        blocking = dedup.blocking_reasons(task)
+        for reason in blocking:
+            issues.append(
+                {
+                    "code": reason,
+                    "task_id": task_id,
+                    "state": task.get("state"),
+                    "reasons": blocking,
+                    "message": (
+                        f"{task_id} cannot reach ready until dedup is settled "
+                        f"({reason})"
+                    ),
+                }
+            )
         if missing or task.get("state") == "drafting":
             issues.append(
                 {

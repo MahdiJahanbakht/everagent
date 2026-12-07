@@ -97,6 +97,7 @@ gateway:
         admin_only:
           - sprint-kickoff
           - sprint-lifecycle
+          - task-approval
           - agent-backlog-groomer
           - edit-skill
           - edit-core-memory
@@ -164,6 +165,74 @@ capacity:
   ceremony_days: 1
   task_hours_step: 0.5
   utilization_decimals: 1
+
+# ── Deduplication ───────────────────────────────────────────────────────────
+# Read by the tasklib dedup helper, never by Hermes. Weights are the exact
+# scoring mix from decision ticket #7; thresholds decide when a candidate is
+# shown and when it is a likely duplicate. stopwords is a bilingual seed list;
+# an absent block uses these same defaults in tasklib/dedup.py.
+dedup:
+  weights:
+    title: 0.6
+    cause: 0.3
+    assignee: 0.1
+  title_threshold: 0.6
+  likely_threshold: 0.8
+  shared_token_min: 3
+  jira_lookback_days: 90
+  jira_max_results: 50
+  max_candidates: 3
+  max_query_tokens: 5
+  stopwords:
+    - a
+    - an
+    - and
+    - are
+    - as
+    - at
+    - be
+    - by
+    - can
+    - for
+    - from
+    - has
+    - have
+    - in
+    - into
+    - is
+    - it
+    - its
+    - not
+    - of
+    - "on"
+    - or
+    - that
+    - the
+    - their
+    - this
+    - to
+    - was
+    - we
+    - were
+    - will
+    - with
+    - you
+    - از
+    - است
+    - آن
+    - این
+    - بر
+    - برای
+    - به
+    - با
+    - در
+    - را
+    - که
+    - می
+    - هم
+    - و
+    - یا
+    - یک
 
 # ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
 schedules:

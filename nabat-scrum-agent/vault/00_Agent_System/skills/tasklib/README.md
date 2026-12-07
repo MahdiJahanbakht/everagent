@@ -125,6 +125,39 @@ change makes that version stale; the gate reports `consent_stale` until the
 developer consents again. `verify_bundle` raises `CONSENT_STALE` on any mismatch
 for the review flow to call before writing.
 
+## Deduplication
+
+Before a task becomes ready, `dedup` checks the configured Jira project (open
+plus Done/Closed updated in the last 90 days, standard types, summary and keys
+only), every current-sprint Draft, and every peer request in them. Titles and
+causes are normalized with NFKC, lowercasing, punctuation stripping, whitespace
+collapse, and a small English/Persian stopword list; no stemming. The score is
+`0.6*Jaccard(title, summary) + 0.3*overlap(cause, summary) + 0.1*assignee`, and
+the weights and thresholds live under `dedup:` in `config.yaml`.
+
+```bash
+python3 .../cli.py dedup search  --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T2
+python3 .../cli.py dedup resolve --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T2 --choice update --key PROJ-123
+python3 .../cli.py dedup escalate --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T2
+python3 .../cli.py dedup decide  --sprint Sprint-12 --admin alice.admin --task-id jane.doe-T2 --choice new --override
+python3 .../cli.py dedup show    --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T2
+```
+
+`search` stores up to three ranked candidates and sets `clear`,
+`needs_clarification`, or `escalated`. A hard collision (a key another Draft
+task already references, or a strong cross-developer Draft match) always
+escalates and offers no developer `update`. Jira unavailable holds the task as
+`needs_clarification` with `jira_unavailable`; it is never clear. The developer
+chooses `new`, `update`, or `cancel`; an admin decides an escalation first-wins
+and may override a hard collision as `new`. Nothing auto-merges.
+
+Every search and decision appends to
+`01_Sprints/<Sprint>/planning/dedup-log.md`: `D-####` ids, compact entries for
+clear tasks, full blocks for candidates/escalations, and a `prev_hash`/
+`entry_hash` chain from `GENESIS`. Corrections are new entries. A task cannot
+become `ready` while dedup is `needs_clarification` or `escalated`, or while a
+candidate is unresolved.
+
 ## The envelope
 
 Exactly one JSON document on stdout, nothing else:
