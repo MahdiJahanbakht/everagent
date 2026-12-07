@@ -16,7 +16,7 @@ from typing import Any, Mapping
 import yaml
 
 from .. import capacity as engine
-from .. import diagnostics, envelope, feature, locking, model, rbac
+from .. import checkpoint, diagnostics, envelope, feature, locking, model, rbac
 from ..errors import TaskError, UsageError
 from . import draft as draft_commands
 
@@ -594,6 +594,14 @@ def declare(
         date=entry["date"],
         hours=entry["hours"],
         actor=actor_name,
+    )
+    warnings.extend(
+        checkpoint.checkpoint(
+            vault,
+            developer=developer_name,
+            sprint=str(sprint_ref["name"]),
+            event="declarations confirmed",
+        )
     )
     return envelope.ok(
         f"Declared {entry['hours']}h off on {entry['date']} for {developer_name}; "

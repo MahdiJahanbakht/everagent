@@ -88,6 +88,62 @@
       "supports_dry_run": false
     },
     {
+      "name": "task add",
+      "skill": "task-intake",
+      "summary": "Create a drafting task with whatever fields are supplied, allocate the next <assignee>-T<n> id, validate, and ask the first missing field as the one pending question.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "task list",
+      "skill": "task-intake",
+      "summary": "Read the tasks, their states, their missing fields, the open question, capacity, and the plan summary for one Draft.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "task edit",
+      "skill": "task-intake",
+      "summary": "Change one task field before review; a frozen task is rejected with DRAFT_FROZEN and the requested change is recorded in deferred.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "task cancel",
+      "skill": "task-intake",
+      "summary": "Cancel a task before review with a reason, recompute planned hours, and checkpoint-commit the vault.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "pending show",
+      "skill": "task-intake",
+      "summary": "Read the one open intake question, its unconfirmed proposal, its attempts, and whether it expired; writes nothing.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "pending answer",
+      "skill": "task-intake",
+      "summary": "Answer the open question: a confirmed value is validated and written, an unconfirmed value waits in pending.proposal, and two failed attempts park the task.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "submit",
+      "skill": "task-intake",
+      "summary": "Validate the whole Draft, clear the pending question, record intake.submitted, and report readiness plus outstanding issues without opening a review batch.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "feature show",
       "skill": "task-approval",
       "summary": "Report the effective feature mode and where it came from.",
@@ -143,6 +199,46 @@
       "ok": false,
       "exit_code": 2,
       "description": "No Draft exists at the requested sprint and developer path."
+    },
+    "TASK_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The task id is not in the Draft."
+    },
+    "TASK_NOT_EDITABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The task state or ownership does not allow this developer change; nothing was written."
+    },
+    "NO_PENDING": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "There is no open intake question to answer, or the open question belongs to another task."
+    },
+    "INVALID_TITLE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The task title is empty or longer than 255 characters."
+    },
+    "INVALID_HOURS": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "hours_needed is not a positive number in steps of 0.5."
+    },
+    "INVALID_CRITERIA": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No non-empty acceptance criterion was supplied."
+    },
+    "INVALID_VALUE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A supplied field value is empty, malformed, or not allowed for this Draft."
+    },
+    "UNKNOWN_ASSIGNEE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The assignee is not in team-mapping.yaml; up to three candidates are listed."
     },
     "UNKNOWN_SPRINT": {
       "ok": false,

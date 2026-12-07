@@ -32,6 +32,40 @@ schema, ids, task/request/audit shapes, template version, derived state, planned
 hours, consent binding, and the body render; a hand-edited body is a warning
 (the next write regenerates it), not canonical data.
 
+## Capture and submit
+
+Intake is a one-question-at-a-time conversation persisted in the Draft, never in
+session memory.
+
+```bash
+python3 .../cli.py task add --sprint Sprint-12 --developer jane.doe --title "Add SSO validation"
+python3 .../cli.py pending show --sprint Sprint-12 --developer jane.doe
+python3 .../cli.py pending answer --sprint Sprint-12 --developer jane.doe --value "replays are rejected" --confirm
+python3 .../cli.py task edit --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T1 --field hours_needed --value 6
+python3 .../cli.py task cancel --sprint Sprint-12 --developer jane.doe --task-id jane.doe-T1 --reason "duplicate"
+python3 .../cli.py task list --sprint Sprint-12 --developer jane.doe
+python3 .../cli.py submit --sprint Sprint-12 --developer jane.doe
+```
+
+`task add` allocates `<assignee>-T<n>`, saves every valid supplied field, and
+sets the one `pending` question to the first missing field in order: title,
+assignee (omitted for self intake), cause, proposed solution, acceptance
+criteria, hours. A rejected value is kept out of the task, the task keeps every
+field already captured, the failed-attempt count rises, and after two failures
+the task is parked (no further question). A confirmed answer writes the field; an
+unconfirmed answer waits in `pending.proposal`. `pending.expires_at` is 24 hours;
+on the next answer the helper re-asks once and records it. `task edit`, `task
+cancel`, and `pending show` cover correction and inspection, and a frozen task
+(the open review batch) returns `DRAFT_FROZEN` and records the request in
+`deferred`.
+
+`submit` validates the whole Draft, clears `pending`, appends
+`intake.submitted`, and returns `ready` plus `outstanding` issues. It never opens
+a review batch, sends a report, or writes to Jira. Task ready, task cancelled,
+declarations confirmed, and submitted are best-effort vault checkpoint commits
+(`Intake: <developer> <sprint> <event>`); a missing repository, no changes, or a
+failed push is a warning, never a blocker.
+
 ## Capacity
 
 `capacity` derives the developer's available hours from the real sprint window:

@@ -21,6 +21,7 @@ SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
 TEMPLATE_RELATIVE = "99_Templates/task-draft-template.md"
 MAX_NAME_LENGTH = 120
+MAX_TITLE_LENGTH = 255
 
 # ── Enumerations (the template is normative) ────────────────────────────────
 
@@ -738,8 +739,19 @@ def _check_task(
         )
 
     requires_content = state in _CONTENT_REQUIRED_STATES
-    if not _is_text(task.get("title")):
-        report.error("MISSING_VALUE", f"{prefix}.title", "title is required")
+    title = task.get("title")
+    if title is not None and not isinstance(title, str):
+        report.error("INVALID_TYPE", f"{prefix}.title", "title must be a string")
+    elif _is_text(title):
+        if len(str(title).strip()) > MAX_TITLE_LENGTH:
+            report.error(
+                "INVALID_TITLE",
+                f"{prefix}.title",
+                f"title is limited to {MAX_TITLE_LENGTH} characters",
+            )
+    elif requires_content:
+        report.error("MISSING_VALUE", f"{prefix}.title", f"title is required once a task is {state}")
+
     if requires_content:
         for key in ("cause", "proposed_solution"):
             if not _is_text(task.get(key)):

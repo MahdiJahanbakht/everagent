@@ -26,8 +26,11 @@ from tasklib.commands import capacity as capacity_commands
 from tasklib.commands import consent as consent_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
+from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
 from tasklib.commands import sample as sample_commands
+from tasklib.commands import submit as submit_commands
+from tasklib.commands import task as task_commands
 from tasklib.errors import TaskError, UsageError
 
 PROG = "tasklib"
@@ -169,6 +172,93 @@ def build_parser() -> Parser:
     plan_check.add_argument("--developer", required=True, help="developer whose Draft to read")
     plan_check.add_argument("--actor", required=True, help="Mattermost username of the reader")
 
+    task = root.add_parser("task", help="capture, list, edit, or cancel one developer task")
+    task_verbs = task.add_subparsers(dest="verb", required=True)
+
+    task_add = task_verbs.add_parser("add", help="add a drafting task and ask the first question")
+    task_add.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_add.add_argument("--sprint", required=True, help="registry sprint name or provisional name")
+    task_add.add_argument("--developer", required=True, help="developer whose Draft to change")
+    task_add.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    task_add.add_argument("--title", default=None, help="task title (1–255 characters)")
+    task_add.add_argument("--cause", default=None, help="why the work matters")
+    task_add.add_argument("--proposed-solution", default=None, help="how the work is done")
+    task_add.add_argument(
+        "--criterion",
+        dest="criteria",
+        action="append",
+        default=None,
+        help="one acceptance criterion (repeatable)",
+    )
+    task_add.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_add.add_argument("--assignee", default=None, help="mapped owner (default: the developer)")
+    task_add.add_argument(
+        "--provisional",
+        action="store_true",
+        help="allow a Draft for a sprint that is not in the registry yet",
+    )
+    task_add.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_add.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    task_list = task_verbs.add_parser("list", help="read tasks, states, and missing fields")
+    task_list.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_list.add_argument("--sprint", required=True, help="sprint name")
+    task_list.add_argument("--developer", required=True, help="developer whose Draft to read")
+    task_list.add_argument("--actor", default=None, help="Mattermost username of the sender")
+
+    task_edit = task_verbs.add_parser("edit", help="change one field of a task before review")
+    task_edit.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_edit.add_argument("--sprint", required=True, help="sprint name")
+    task_edit.add_argument("--developer", required=True, help="developer whose Draft to change")
+    task_edit.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    task_edit.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    task_edit.add_argument("--field", required=True, help="title | assignee | cause | proposed_solution | acceptance_criteria | hours_needed")
+    task_edit.add_argument("--value", required=True, help="the new value")
+    task_edit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_edit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    task_cancel = task_verbs.add_parser("cancel", help="cancel a task before review")
+    task_cancel.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_cancel.add_argument("--sprint", required=True, help="sprint name")
+    task_cancel.add_argument("--developer", required=True, help="developer whose Draft to change")
+    task_cancel.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    task_cancel.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    task_cancel.add_argument("--reason", required=True, help="why the task is cancelled")
+    task_cancel.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_cancel.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    pending = root.add_parser("pending", help="read or answer the one open intake question")
+    pending_verbs = pending.add_subparsers(dest="verb", required=True)
+
+    pending_show = pending_verbs.add_parser("show", help="read the open question without writing")
+    pending_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    pending_show.add_argument("--sprint", required=True, help="sprint name")
+    pending_show.add_argument("--developer", required=True, help="developer whose Draft to read")
+    pending_show.add_argument("--actor", default=None, help="Mattermost username of the sender")
+
+    pending_answer = pending_verbs.add_parser("answer", help="answer, propose, or confirm the open question")
+    pending_answer.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    pending_answer.add_argument("--sprint", required=True, help="sprint name")
+    pending_answer.add_argument("--developer", required=True, help="developer whose Draft to change")
+    pending_answer.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    pending_answer.add_argument("--value", default=None, help="the answer or proposed value")
+    pending_answer.add_argument(
+        "--confirm",
+        action="store_true",
+        help="write the value (or the stored proposal) into the task",
+    )
+    pending_answer.add_argument("--task-id", default=None, help="only answer this task's question")
+    pending_answer.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    pending_answer.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    submit = root.add_parser("submit", help="record readiness; never opens a review batch")
+    submit.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    submit.add_argument("--sprint", required=True, help="sprint name")
+    submit.add_argument("--developer", required=True, help="developer who is submitting")
+    submit.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    submit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    submit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -294,6 +384,87 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             actor=args.actor,
             developer=args.developer,
+        )
+
+    if args.group == "task" and args.verb == "add":
+        return task_commands.add(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+            title=args.title,
+            cause=args.cause,
+            proposed_solution=args.proposed_solution,
+            criteria=args.criteria,
+            hours=args.hours,
+            assignee=args.assignee,
+            provisional=args.provisional,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "task" and args.verb == "list":
+        return task_commands.list_tasks(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+        )
+
+    if args.group == "task" and args.verb == "edit":
+        return task_commands.edit(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            field=args.field,
+            value=args.value,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "task" and args.verb == "cancel":
+        return task_commands.cancel(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            reason=args.reason,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "pending" and args.verb == "show":
+        return pending_commands.show(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+        )
+
+    if args.group == "pending" and args.verb == "answer":
+        return pending_commands.answer(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            value=args.value,
+            confirm=args.confirm,
+            task_id=args.task_id,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "submit":
+        return submit_commands.submit(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
         )
 
     if args.group == "sample":
