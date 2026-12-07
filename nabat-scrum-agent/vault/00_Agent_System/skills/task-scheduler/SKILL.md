@@ -42,10 +42,11 @@ Always pass `--vault /workspace/vault` unless the container provides
 The 00:05 lifecycle tick and its catch-up share the `scheduler` command group and
 are described here so a cron run understands the composition; the
 `sprint-lifecycle` skill owns the tick cron job and the registry commands. The
-tick never decides consent. Carry application, metrics, and faults are later
-tickets. Do not invent their commands, and do not run their work here. The
-writer's failure taxonomy, retry state, and per-deliverable reporting are
-described under Job 1.
+tick never decides consent. Carry-over application and faults are later tickets.
+Do not invent their commands, and do not run their work here. The writer's
+failure taxonomy, retry state, and per-deliverable reporting are described under
+Job 1. The metrics replay command (`metrics sync`) is also this skill; it repairs
+a metrics append the transition already survived.
 
 ## Pick the job
 
@@ -57,6 +58,7 @@ described under Job 1.
 | Write state | `tasks show` | Read-only, either job |
 | Reminder sweep | `scheduler sweep` | 09:00, 12:00, and 17:00, plus the 00:05 admin awaiting-consent nudge |
 | Tick + ledger summary | `scheduler status` | Read-only |
+| Metrics replay | `metrics sync` | Before the daily report and after any metrics append warning |
 
 If the cron prompt names one job, run only that job. Never run the writer from a
 reminder sweep, and never sweep from a write batch. The tick owns the writer;
@@ -344,6 +346,26 @@ The sweep runs under one global lock. If another sweep holds it, the helper
 exits without sending and waits for the next cron run; that is normal, not an
 error to escalate.
 
+## Job 4 — metrics replay
+
+`metrics sync --actor scheduler [--sprint "<Sprint name>"] [--dry-run]` compares
+the Draft audits, the manager-review and carry-over records, and every
+notification ledger with the per-developer logs under
+`02_Daily_Reports/team-metrics/`. It appends every missing event with the same
+deterministic id the transition would have used, so a duplicate is a no-op.
+
+- Run it before the daily report and whenever a transition warns that its
+  metrics append failed. The transition is already committed; never re-run the
+  transition to "fix" the log.
+- `dry_run` reports the plan and writes nothing. Use `--dry-run` when you only
+  need the counts.
+- One user's failure does not stop the others. `METRICS_SYNC_FAILED` means the
+  audit still holds the event; the next run retries it. A recovered failure
+  leaves one `system.metrics_sync_failed` and one `system.metrics_sync_recovered`
+  event in that user's log.
+- Never read a log aloud, post it to a team channel, or compare developers.
+  Metrics are private; team channels receive nothing, ever.
+
 ## Feature switch
 
 Every job is fail-closed behind `01_Sprints/.task-feature.yaml`. `off` refuses
@@ -360,6 +382,7 @@ conversation, so keep the run log short:
 - writer success: "jira writer: N written, M partial, K gated, B blocked, F failed, C cancelled";
   report the split from `deliverables`, never a team-channel post.
 - sweep success: "reminder sweep: N sent, M recovered, K failed, S skipped";
+- metrics sync success: "metrics sync: N appended, M replayed after a failure";
 - locked: "reminder sweep skipped: another sweep holds the lock";
 - dry run: "dry run: planned; nothing sent, written, or created";
 - failure: the manifest code and the one-line message; do not retry manually.
