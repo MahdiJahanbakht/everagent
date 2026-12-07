@@ -640,6 +640,17 @@ class MetricsHarness(CliTestCase):
                 "detail": "done",
             }
         )
+        metadata["audit"].append(
+            {
+                "seq": len(metadata["audit"]) + 1,
+                "at": "2026-12-06T12:05:00+03:30",
+                "by": DEVELOPER,
+                "role": "developer",
+                "action": "task.approved",
+                "task_id": f"{DEVELOPER}-T1",
+                "detail": "assignee confirmation completed the manager's self-consent",
+            }
+        )
         self.write_draft(SPRINT, DEVELOPER, metadata)
 
         self.sync()
@@ -647,6 +658,9 @@ class MetricsHarness(CliTestCase):
         self.assertEqual(len(events), 1, self.read_log(DEVELOPER))
         self.assertEqual(events[0]["task_id"], f"{DEVELOPER}-T1")
         self.assertEqual(events[0]["actor_role"], "scheduler")
+        approved = self.events(DEVELOPER, "task.approved")
+        self.assertEqual(len(approved), 1, self.read_log(DEVELOPER))
+        self.assertEqual(approved[0]["actor"], DEVELOPER)
     def write_frontmatter(self, relative, metadata, body=""):
         text = (
             "---\n"

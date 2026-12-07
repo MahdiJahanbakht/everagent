@@ -111,6 +111,8 @@ REVIEW_EVENTS = (
 )
 TASK_EVENTS = (
     "task.added",
+    "task.approved",
+    "task.declined",
     "task.ready",
     "task.edited",
     "task.cancelled",
@@ -240,6 +242,8 @@ AUDIT_EVENTS: dict[str, str] = {
     "review.expired": "review.expired",
     "review.exempted": "review.exempted",
     "task.added": "task.added",
+    "task.approved": "task.approved",
+    "task.declined": "task.declined",
     "task.ready": "task.ready",
     "task.edited": "task.edited",
     "task.cancelled": "task.cancelled",
