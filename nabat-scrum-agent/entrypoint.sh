@@ -309,6 +309,18 @@ if ! cron_exists "planner-reminder-sweep"; then
     fi
 fi
 
-# ── 5. Start Hermes gateway ──────────────────────────────────────────────────
+# ── 5. Startup catch-up, then Hermes gateway ─────────────────────────────────
+# One deterministic lifecycle tick when the last tick is missing or older than
+# 25 hours. A feature switch that is off, a held scheduler lock, or a handled
+# error exits without writing and must never block the gateway; the next cron
+# run retries.
+TASKLIB_CLI="${VAULT_PATH}/00_Agent_System/skills/tasklib/cli.py"
+if [ -f "${TASKLIB_CLI}" ]; then
+    log "Running startup lifecycle catch-up..."
+    python3 "${TASKLIB_CLI}" scheduler catch-up \
+        --vault "${VAULT_PATH}" --reason startup >/dev/null 2>&1 \
+        || log "Startup catch-up skipped (feature off, lock held, or handled error)"
+fi
+
 log "Starting Hermes gateway..."
 exec hermes gateway run --accept-hooks "$@"

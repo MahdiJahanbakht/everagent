@@ -103,6 +103,7 @@ def write(
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
+    checkpoint_commit: bool = True,
 ) -> envelope.Envelope:
     _state, effective_dry_run = feature.gate(vault, dry_run)
     context = writer.sprint_context(vault, sprint)
@@ -172,6 +173,7 @@ def write(
                         late=late,
                         retries=retries,
                         persist=None if effective_dry_run else persist,
+                        checkpoint_commit=checkpoint_commit,
                     )
                 except Exception as exc:  # one task must never block the rest
                     result = writer.TaskResult(

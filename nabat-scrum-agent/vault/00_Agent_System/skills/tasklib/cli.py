@@ -36,6 +36,7 @@ from tasklib.commands import plan as plan_commands
 from tasklib.commands import review as review_commands
 from tasklib.commands import sample as sample_commands
 from tasklib.commands import scheduler as scheduler_commands
+from tasklib.commands import tick as tick_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
 from tasklib.commands import template as template_commands
@@ -803,10 +804,32 @@ def build_parser() -> Parser:
     scheduler_sweep.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     scheduler_sweep.add_argument("--dry-run", action="store_true", help="plan only; send and write nothing")
 
+    scheduler_tick = scheduler_verbs.add_parser(
+        "tick", help="run the 00:05 lifecycle tick: registry, carry, Jira, writer, import, announcement, commit"
+    )
+    scheduler_tick.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    scheduler_tick.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    scheduler_tick.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    scheduler_tick.add_argument("--registry", default=None, help="path to sprint-registry.yaml")
+    scheduler_tick.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
+    scheduler_catch_up = scheduler_verbs.add_parser(
+        "catch-up", help="run one tick when the last tick is over 25 hours old"
+    )
+    scheduler_catch_up.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    scheduler_catch_up.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    scheduler_catch_up.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    scheduler_catch_up.add_argument("--registry", default=None, help="path to sprint-registry.yaml")
+    scheduler_catch_up.add_argument(
+        "--reason", default=None, help="startup | sweep (sweep only catches up a due planned sprint)"
+    )
+    scheduler_catch_up.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
     scheduler_status = scheduler_verbs.add_parser(
-        "status", help="read the feature mode and every notification ledger"
+        "status", help="read the feature mode, tick state, and every notification ledger"
     )
     scheduler_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    scheduler_status.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
 
     carry = root.add_parser(
         "carry", help="open the carry-over review, collect replies, and record proposals"
@@ -1627,8 +1650,27 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             config_path=args.config_path,
         )
 
+    if args.group == "scheduler" and args.verb == "tick":
+        return tick_commands.run(
+            vault,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+            registry=args.registry,
+        )
+
+    if args.group == "scheduler" and args.verb == "catch-up":
+        return tick_commands.catch_up(
+            vault,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+            registry=args.registry,
+            reason=args.reason,
+        )
+
     if args.group == "scheduler" and args.verb == "status":
-        return scheduler_commands.status(vault)
+        return tick_commands.status(vault, config_path=args.config_path)
 
     if args.group == "carry" and args.verb == "open":
         return carry_commands.open_review(

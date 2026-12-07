@@ -239,6 +239,8 @@ class WriterConfig:
     project_keys: tuple[str, ...] = ()
     service_username: str | None = None
     board_id: str | None = None
+    board_name: str | None = None
+    board_aliases: str | None = None
     cancel_status: str | None = None
     jira_logins: Mapping[str, str] = field(default_factory=dict)
 
@@ -290,6 +292,8 @@ def load_config(vault: Path, config_path: str | Path | None = None) -> WriterCon
         project_keys=keys,
         service_username=_text(jira.get("service_username")),
         board_id=_text(jira.get("board_id") or jira.get("board")),
+        board_name=_text(jira.get("board_name")),
+        board_aliases=_text(jira.get("board_aliases")),
         cancel_status=_text(jira.get("cancel_status")),
         jira_logins=_team_logins(Path(vault)),
     )
@@ -2503,6 +2507,7 @@ def write_task(
     late: bool = False,
     retries: int = 1,
     persist: Callable[[], None] | None = None,
+    checkpoint_commit: bool = True,
 ) -> TaskResult:
     """Write one task exactly once, or explain why not."""
     task_id = str(task.get("id"))
@@ -3089,11 +3094,15 @@ def write_task(
             )
         )
 
-    commit_warnings = checkpoint.checkpoint(
-        vault,
-        developer=developer,
-        sprint=sprint.name,
-        event="task written",
+    commit_warnings = (
+        checkpoint.checkpoint(
+            vault,
+            developer=developer,
+            sprint=sprint.name,
+            event="task written",
+        )
+        if checkpoint_commit
+        else []
     )
     if any(
         marker in warning

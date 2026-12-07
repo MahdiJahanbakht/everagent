@@ -495,7 +495,7 @@ class FeatureGateTest(SchedulerHarness):
         self.assertEqual(self.history(), [])
         self.assertFalse(self.ledger_path().exists())
         self.assertFalse(
-            (self.sprint_root / ".locks" / "scheduler-sweep.lock").exists()
+            (self.sprint_root / ".locks" / "scheduler.lock").exists()
         )
 
     def test_feature_off_refuses_and_sends_nothing(self):
@@ -610,7 +610,7 @@ class ProvisionalTest(SchedulerHarness):
 class GlobalLockTest(SchedulerHarness):
     def test_a_held_sweep_lock_exits_without_sending(self):
         self.seed(OTHER, [self.task(OTHER, state="drafting")])
-        record = self.sprint_root / ".locks" / "scheduler-sweep"
+        record = self.sprint_root / ".locks" / "scheduler"
         held = locking.lock_for(record, timeout=0)
         held.acquire()
         try:
