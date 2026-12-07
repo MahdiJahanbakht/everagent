@@ -188,6 +188,62 @@
       "supports_dry_run": true
     },
     {
+      "name": "request create",
+      "skill": "task-intake",
+      "summary": "Propose work to a mapped peer in the creator's Draft: validate the content, deduplicate against Jira, current-sprint Drafts, and peer requests, record the dedup decision, send one target DM inside preferred_dm_hours with the content, hours, projected capacity, deadline, and commands, and contribute nothing to the creator's planned hours.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request accept",
+      "skill": "task-intake",
+      "summary": "The target accepts a peer request: create a ready peer-assigned task with a new target id, the accepted content, peer acceptance, and the request id; recompute the target's capacity without implying overload consent; reconcile idempotently by peer_request_id.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request counter",
+      "skill": "task-intake",
+      "summary": "The target proposes changed hours and/or a scope note once and records the creator's one-working-day reply deadline.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request accept-counter",
+      "skill": "task-intake",
+      "summary": "The creator accepts the one counter and the target's ready task is created from the countered hours and scope; a creator timeout cancels the request with creator_no_response.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request decline",
+      "skill": "task-intake",
+      "summary": "The target declines a peer request: terminal, with no reason revealed to the creator, and the same content cannot be re-sent to that target in the same sprint.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request withdraw",
+      "skill": "task-intake",
+      "summary": "The creator withdraws a pending, countered, or escalated request that has no task; after acceptance it returns REQUEST_ALREADY_ACCEPTED.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request status",
+      "skill": "task-intake",
+      "summary": "Read one peer request and lazily cancel it when the sprint closed, switched to Kanban, ended, exempted or removed the target, or the creator missed a counter deadline.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "tasks write",
       "skill": "task-scheduler",
       "summary": "Scheduler-owned deterministic writer: preflight consent, dedup, sprint, project, identity, and content; create with the canonical Nabat-Draft-ID description; adopt an existing marker instead of creating a duplicate; attach only to the active Jira sprint; verify by read-back; classify permission, transient, validation, not-found, conflict, partial, and unknown failures; retry a transient failure once; record the key, status, audit, and sprint overview, and return per-deliverable notification payloads.",
@@ -367,6 +423,38 @@
       "name": "scheduler status",
       "skill": "task-scheduler",
       "summary": "Read the feature mode and every per-sprint notification ledger with its sent, failed, skipped, sending, and pending counts.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "carry open",
+      "skill": "task-approval",
+      "summary": "Open the closing sprint's carry-over review on the second-to-last working day: query Jira for not-Done issues in the closing sprint, join them to written Drafts by key, flag unmatched items, render the management report, send one clarification DM per developer, and persist planning/carry-over-review.md. A zero-working-day sprint records zero_workdays and opens nothing.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry collect",
+      "skill": "task-intake",
+      "summary": "Parse one developer's carry-over reply (valid, reduced, extend, blocked, or scope changed), record the proposal verbatim with its sender, time, and version, and require explicit confirmation before recording a reduced or extend change.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry propose",
+      "skill": "task-approval",
+      "summary": "Admin-only proposal for an absent developer, recorded with source: admin and supplied_by, audited, and still requiring a different admin's decision.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry status",
+      "skill": "task-approval",
+      "summary": "Read the carry-over record: candidates, proposals, unclarified tasks, unmatched items, report ids, and the open/reply/decision deadlines.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false
@@ -616,6 +704,91 @@
       "ok": false,
       "exit_code": 2,
       "description": "The per-sprint notification ledger is unreadable, malformed, or cannot be written; the sweep sends nothing for that ledger."
+    },
+    "REQUEST_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The peer request id is malformed or is not in the creator's Draft for that sprint."
+    },
+    "REQUEST_NOT_OPEN": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The peer request state does not allow this action; details.state names the current state."
+    },
+    "REQUEST_NOT_TARGET": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Only the target of a peer request may accept, counter, or decline it."
+    },
+    "REQUEST_NOT_CREATOR": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Only the creator of a peer request may accept a counter or withdraw it."
+    },
+    "REQUEST_SELF_TARGET": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A peer request cannot target the creator; a self-assigned request is a task instead."
+    },
+    "REQUEST_TARGET_EXEMPT": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The target is exempt from the task flow this sprint, so no peer request can target them."
+    },
+    "REQUEST_AFTER_SPRINT_END": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint is completed or past its end date; a peer request cannot be opened."
+    },
+    "REQUEST_SPRINT_MISMATCH": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The creator's Draft belongs to a different sprint; a peer request cannot cross sprints."
+    },
+    "REQUEST_ALREADY_ACCEPTED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The peer request already produced a task, so it cannot be withdrawn or changed as a proposal."
+    },
+    "REQUEST_ALREADY_COUNTERED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A peer request allows exactly one counter-offer."
+    },
+    "REQUEST_DECLINED_BEFORE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The same content was already declined by this target in this sprint and cannot be re-sent."
+    },
+    "REQUEST_EXPIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The creator's one-working-day counter reply deadline passed; the request is cancelled with creator_no_response."
+    },
+    "CARRY_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No carry-over review record exists for the closing sprint yet, or the stored record is unreadable."
+    },
+    "CARRY_CLOSED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The carry-over review is closed; a late change is a separate late carry edit, not a proposal."
+    },
+    "CARRY_AMBIGUOUS": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The reply names a task that is not a carry-over candidate, or the helper cannot tell which task it belongs to without guessing."
+    },
+    "CARRY_REPLY_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The carry-over reply does not match the accepted form, has contradictory hours, or no candidate exists for the developer; nothing was recorded."
+    },
+    "CARRY_JIRA_UNAVAILABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Jira could not be read, so no carry-over candidates were recorded and no report was sent."
     }
   }
 }

@@ -317,6 +317,12 @@ REQUEST_KEYS = (
     "manager_consent_at",
     "cancellation_reason",
     "note",
+    "dedup_status",
+    "dedup_reason",
+    "dedup_candidates",
+    "dedup_resolution",
+    "dedup_resolution_key",
+    "dedup_log_ref",
     "created_at",
     "updated_at",
 )
@@ -899,6 +905,17 @@ def _check_request(report: ValidationReport, request: Any, index: int, creator: 
     _check_enum(report, f"{prefix}.state", request.get("state"), REQUEST_STATES)
     if not _is_text(request.get("target")):
         report.error("MISSING_VALUE", f"{prefix}.target", "a peer request needs a target")
+    _check_enum(report, f"{prefix}.dedup_status", request.get("dedup_status"), DEDUP_STATUSES)
+    _check_enum(
+        report, f"{prefix}.dedup_resolution", request.get("dedup_resolution"), DEDUP_RESOLUTIONS
+    )
+    candidates = request.get("dedup_candidates")
+    if candidates is not None and not isinstance(candidates, list):
+        report.error(
+            "INVALID_TYPE", f"{prefix}.dedup_candidates", "dedup_candidates must be a list"
+        )
+    if not isinstance(request.get("extended"), bool):
+        report.error("INVALID_TYPE", f"{prefix}.extended", "extended must be a boolean")
     for name, keys in (
         ("counter", REQUEST_COUNTER_KEYS),
         ("override", REQUEST_OVERRIDE_KEYS),

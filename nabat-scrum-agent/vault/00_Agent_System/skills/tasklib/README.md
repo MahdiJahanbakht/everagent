@@ -158,6 +158,49 @@ clear tasks, full blocks for candidates/escalations, and a `prev_hash`/
 become `ready` while dedup is `needs_clarification` or `escalated`, or while a
 candidate is unresolved.
 
+## Peer requests
+
+A peer request is a proposal in the creator's Draft, never a Task. It
+contributes nothing to the creator's planned hours and nothing to the target's
+capacity until the target accepts.
+
+```bash
+python3 .../cli.py request create --sprint Sprint-12 --developer jane.doe --target john.smith \
+  --title "Document the retry policy" --cause "..." --proposed-solution "..." \
+  --criterion "..." --hours 4 --actor jane.doe [--dedup new] [--now 2026-12-05T11:00:00+03:30]
+python3 .../cli.py request accept --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
+python3 .../cli.py request counter --sprint Sprint-12 --request-id jane.doe-R1 --hours 6 --actor john.smith
+python3 .../cli.py request accept-counter --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
+python3 .../cli.py request decline --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
+python3 .../cli.py request withdraw --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe --reason "..."
+python3 .../cli.py request status --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
+```
+
+`create` allocates `<creator>-R<n>` (max + 1, never reused), validates the same
+content as a task, and deduplicates against Jira, the current-sprint Drafts,
+and their requests; a pending request is itself a candidate, so a second
+identical request needs an explicit `--dedup new` and a hard collision stays
+`DEDUP_REQUIRED`. It computes the target's window, delivery moment, and
+deadline (close of the next working day's window, skipping non-workdays, team
+holidays, and the target's full days off) and sends one DM inside
+`preferred_dm_hours` with the content, hours, projected capacity, deadline, and
+commands. Outside the window the request records the next window's `sent_at`
+and deadline and no DM is sent now. The creator never sees the target's
+capacity.
+
+`accept` creates `origin: peer-assigned`, `state: ready`, the request id, peer
+acceptance, and a new `<target>-T<n>` in the target's Draft, recomputes the
+target's capacity, and is idempotent by `peer_request_id` (a crash between the
+two Draft writes reconciles to the existing task). Acceptance never implies
+overload consent, and a task accepted while the target has an open review batch
+stays outside that batch and unfrozen. `counter` is allowed once; the creator
+`accept-counter` (the task uses the countered hours/scope) or `withdraw`, and a
+creator timeout cancels the request with `creator_no_response`. `decline` is
+terminal, reveals no reason, and blocks the same content to the same target for
+the sprint. `status` lazily cancels open requests when the sprint closes or
+switches to Kanban, the target is exempted or unmapped, or a counter deadline
+passes.
+
 ## Jira writer
 
 `tasks write` is the single scheduler-owned writer. A task must be `approved`

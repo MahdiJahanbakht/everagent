@@ -206,9 +206,19 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
   admin separating "no submission" from "awaiting consent".
 - **Provisional-sprint nudge** to admins while Drafts target a sprint that is not
   in the registry.
+- **Carry-over open** at 09:00 on the second-to-last working day inside the
+  closing sprint's `[start, end)`: one private DM per developer listing their
+  unfinished written tasks. Opening the review is `carry open` in
+  `task-approval`; this sweep only delivers the reminder.
+- **Carry reply reminder** at 09:00 on the last working day, to each developer
+  who still has an unclarified task.
+- **Carry decision-open** at 09:00 on the last working day, to admins, naming
+  the proposals and the still-unclarified tasks.
 
-Peer, ad-hoc, and carry reminders are later tickets; the catalogue hook stays
-extensible and the sweep must not invent them.
+The carry-over kinds are named in the helper catalogue (`notify.CARRY_KINDS`);
+the lifecycle tick that triggers them, and the carry decision, are later
+tickets. Peer and ad-hoc reminders are later tickets too: the sweep must not
+invent a kind, a decision, or a carry write.
 
 ### Delivery rules the helper enforces
 

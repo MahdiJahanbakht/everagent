@@ -296,13 +296,19 @@ requests:
       reason: null
     decline:
       at: null
-      reason_code: null            # capacity | scope | skills | other
-      note: null                   # manager-visible only
+      reason_code: null            # #31 writes "declined" only; no reason is revealed to the creator
+      note: null                   # never rendered to the creator
     manager_consent: "not_requested"
     manager_consent_by: null
     manager_consent_at: null
-    cancellation_reason: null      # creator_withdrawn | creator_no_response | no_response | sprint_closed | target_unavailable | task_cancelled | manager_cancelled
+    cancellation_reason: null      # creator_withdrew | creator_no_response | sprint_closed | kanban | target_exempt | target_removed | target_declined
     note: null
+    dedup_status: "clear"          # clear | needs_clarification | escalated
+    dedup_reason: null             # null | jira_unavailable | hard_collision
+    dedup_candidates: []           # a pending request is itself a candidate
+    dedup_resolution: null         # null | new | cancel
+    dedup_resolution_key: null
+    dedup_log_ref: null            # e.g. D-0007 in planning/dedup-log.md
     created_at: "2026-11-26T09:00:00+03:30"
     updated_at: "2026-11-26T09:00:00+03:30"
 ```

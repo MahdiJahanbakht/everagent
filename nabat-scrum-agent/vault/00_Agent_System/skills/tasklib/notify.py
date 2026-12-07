@@ -33,6 +33,56 @@ LOCK_RELATIVE = "01_Sprints/{sprint}/planning/.locks/notifications.lock"
 SENDING_STALE_AFTER = timedelta(minutes=10)
 REF_PREFIX = "nabat-reminder/"
 STATES = ("pending", "sending", "sent", "failed", "skipped")
+
+# The reminder catalogue. A sweep may only build a reminder from a kind named
+# here; each entry fixes its flow, the logical moment it becomes due, and the
+# copy contract. Carry-over reminders are scheduled from the closing sprint's
+# working days; their delivery is the same window-first sweep as intake.
+CATALOGUE: dict[str, dict[str, Any]] = {
+    "intake_reminder": {
+        "flow": "intake",
+        "due": "09:00 on T-2, T-1, and day 1",
+        "audience": "developer",
+    },
+    "pending_expiry": {
+        "flow": "intake",
+        "due": "when the Draft's open question expires",
+        "audience": "developer",
+    },
+    "awaiting_consent": {
+        "flow": "review",
+        "due": "00:05 and 09:00 while a review batch is open",
+        "audience": "admin",
+    },
+    "escalation": {
+        "flow": "escalation",
+        "due": "09:00 on the second sprint day",
+        "audience": "admin",
+    },
+    "provisional_sprint": {
+        "flow": "provisional",
+        "due": "09:00 while Drafts target an unregistered sprint",
+        "audience": "admin",
+    },
+    "carry_open": {
+        "flow": "carry",
+        "due": "09:00 on the second-to-last working day",
+        "audience": "developer",
+    },
+    "carry_reply": {
+        "flow": "carry",
+        "due": "09:00 on the last working day",
+        "audience": "developer",
+    },
+    "carry_decision_open": {
+        "flow": "carry",
+        "due": "09:00 on the last working day",
+        "audience": "admin",
+    },
+}
+
+CARRY_KINDS = ("carry_open", "carry_reply", "carry_decision_open")
+
 HEADER = (
     "# Per-sprint notification ledger — written only by the task-scheduler sweep.\n"
     "# Append-only; `sent` means Mattermost returned a post id.\n"
