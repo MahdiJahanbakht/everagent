@@ -524,6 +524,30 @@
       "supports_dry_run": true
     },
     {
+      "name": "my metrics",
+      "skill": "task-intake",
+      "summary": "The caller's own current-sprint counters, last three sprints, and recorded faults with their correction path; never another developer or a comparison.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "metrics sync",
+      "skill": "task-scheduler",
+      "summary": "Replay missing metrics events from Draft audits, review and carry records, and the notification ledger with deterministic ids; idempotent and scheduler-owned.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "metrics show",
+      "skill": "task-approval",
+      "summary": "Admin-only read of one developer's metrics log; the base for manager queries in #39.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -903,6 +927,36 @@
       "ok": false,
       "exit_code": 2,
       "description": "The fourth send-back for one developer in one sprint was applied as the escalation; the batch needs a final admin accept, edit, or cancel and cannot be reopened."
+    },
+    "NOT_AUTHORIZED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The actor may not run this metrics command: my metrics is self-only and metrics show is admin-only."
+    },
+    "METRICS_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No metrics log exists for the requested username, and no alias resolves to one."
+    },
+    "METRICS_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A metrics event would violate the envelope, catalogue, enum-only payload, or deterministic id contract; nothing was appended."
+    },
+    "METRICS_LOG_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The per-user metrics log is unreadable, malformed, or not a mapping; ask an operator to repair it."
+    },
+    "METRICS_WRITE_FAILED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The metrics append could not be written; the transition is already committed and metrics sync replays the event."
+    },
+    "METRICS_SYNC_FAILED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "At least one user's metrics replay failed; the audit remains the source and the next sync retries it."
     }
   }
 }

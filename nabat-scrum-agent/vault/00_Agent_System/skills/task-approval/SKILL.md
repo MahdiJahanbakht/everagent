@@ -77,6 +77,7 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Decide one task's carry-over estimate | `carry decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --decision <approve\|modify\|reject\|cancel> [--hours <n>] [--reason "<why>"] [--base-revision <proposal_version>]` |
 | Apply approved estimates to Jira | `carry apply --sprint "<Sprint name>" --actor <admin> [--task-id <id>] [--now <ISO>] [--dry-run]` |
 | Import carried tasks into the successor | `carry import --sprint "<Sprint name>" [--successor <name-or-number>] [--actor <admin>] [--now <ISO>] [--dry-run]` |
+| Read one developer's metrics (admin) | `metrics show --user <username> --actor <admin> [--sprint "<Sprint name>" \| --last <n>] [--json]` |
 
 ## Manager review
 
@@ -401,6 +402,18 @@ again skips an already-imported key.
 There is no timeout that resolves to `new`. An unresolved task stays escalated,
 is never written, and is not carried over.
 
+## Metrics for one developer
+
+`metrics show` is the admin-only read behind the manager queries and the daily
+report (#39 owns the aggregate surfaces). It returns one developer's counters
+per sprint and their recorded faults. It is DM-only: never paste a log, a
+counter table, or a fault into a team channel. A developer asking for their own
+record uses `my metrics` in `task-intake`; never run `metrics show` for them.
+
+A metrics append failure never invalidates a transition that already committed.
+The scheduler's `metrics sync` replays the missing event from the audit; do not
+ask an admin to retry the transition or edit the log.
+
 ## Envelopes to relay
 
 - `ALREADY_DECIDED` — name the existing decision from `details.winner`; do not
@@ -413,6 +426,8 @@ is never written, and is not carried over.
 - `DEDUP_LOG_CORRUPT` — the dedup log failed its hash-chain check. Nothing was
   written; escalate the file to an operator and never repair it by hand.
 - `UNAUTHORIZED` — the sender is not in `MM_ADMIN_USERS`; give one refusal.
+- `NOT_AUTHORIZED` — `metrics show` or `metrics sync` was attempted by a
+  non-admin/non-scheduler; give one refusal and do not retry.
 - `FEATURE_DISABLED` — the task flow is off; no decision was recorded.
 - `DRY_RUN` — describe the planned decision from `details.planned`; nothing was
   written or sent.

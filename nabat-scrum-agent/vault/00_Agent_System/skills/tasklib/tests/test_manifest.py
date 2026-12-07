@@ -82,6 +82,12 @@ class ManifestTest(CliTestCase):
             "CARRY_NOT_ESTIMATE",
             "CARRY_SELF_DECISION",
             "CARRY_DEADLOCK",
+            "NOT_AUTHORIZED",
+            "METRICS_NOT_FOUND",
+            "METRICS_INVALID",
+            "METRICS_LOG_INVALID",
+            "METRICS_WRITE_FAILED",
+            "METRICS_SYNC_FAILED",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -133,6 +139,7 @@ class ManifestTest(CliTestCase):
                 "dedup resolve",
                 "dedup search",
                 "draft init",
+                "metrics sync",
                 "pending answer",
                 "request accept",
                 "request accept-counter",
