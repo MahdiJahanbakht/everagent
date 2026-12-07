@@ -312,6 +312,7 @@ REQUEST_KEYS = (
     "target_responded_at",
     "counter",
     "override",
+    "question",
     "decline",
     "manager_consent",
     "manager_consent_by",
@@ -330,6 +331,7 @@ REQUEST_KEYS = (
 
 REQUEST_COUNTER_KEYS = ("at", "hours_needed", "scope_note", "accepted_at", "deadline_at")
 REQUEST_OVERRIDE_KEYS = ("by", "at", "reason")
+REQUEST_QUESTION_KEYS = ("at", "by", "text")
 REQUEST_DECLINE_KEYS = ("at", "reason_code", "note")
 
 AUDIT_KEYS = ("seq", "at", "by", "role", "action", "task_id", "detail")
@@ -926,6 +928,7 @@ def _check_request(report: ValidationReport, request: Any, index: int, creator: 
     for name, keys in (
         ("counter", REQUEST_COUNTER_KEYS),
         ("override", REQUEST_OVERRIDE_KEYS),
+        ("question", REQUEST_QUESTION_KEYS),
         ("decline", REQUEST_DECLINE_KEYS),
     ):
         nested = request.get(name)

@@ -413,6 +413,57 @@ def build_parser() -> Parser:
     request_withdraw.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     request_withdraw.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    request_override = request_verbs.add_parser(
+        "override", help="an admin creates the task after a missed target deadline"
+    )
+    request_override.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_override.add_argument("--sprint", required=True, help="sprint name")
+    request_override.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_override.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    request_override.add_argument("--reason", required=True, help="why the manager overrides")
+    request_override.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_override.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_override.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_override.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
+    request_extend = request_verbs.add_parser(
+        "extend", help="an admin moves an escalated deadline one working day, once"
+    )
+    request_extend.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_extend.add_argument("--sprint", required=True, help="sprint name")
+    request_extend.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_extend.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    request_extend.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_extend.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_extend.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_extend.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_cancel = request_verbs.add_parser(
+        "cancel", help="an admin closes an escalated request with a reason"
+    )
+    request_cancel.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_cancel.add_argument("--sprint", required=True, help="sprint name")
+    request_cancel.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_cancel.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    request_cancel.add_argument("--reason", required=True, help="why the request is closed")
+    request_cancel.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_cancel.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_cancel.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_cancel.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_question = request_verbs.add_parser(
+        "question", help="the target asks a question; it is relayed and moves no deadline"
+    )
+    request_question.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_question.add_argument("--sprint", required=True, help="sprint name")
+    request_question.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_question.add_argument("--question", required=True, help="the question text")
+    request_question.add_argument("--actor", default=None, help="Mattermost username of the target")
+    request_question.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_question.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_question.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_question.add_argument("--dry-run", action="store_true", help="plan only; send nothing")
+
     request_status = request_verbs.add_parser(
         "status", help="read one request; cancels the ones the sprint or target invalidated"
     )
@@ -1130,6 +1181,57 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             request_id=args.request_id,
             actor=args.actor,
             reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "override":
+        return peer_commands.override(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            request_id=args.request_id,
+            reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "extend":
+        return peer_commands.extend(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            request_id=args.request_id,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "cancel":
+        return peer_commands.cancel(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            request_id=args.request_id,
+            reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "question":
+        return peer_commands.question(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            text=args.question,
+            actor=args.actor,
             now_value=args.now,
             config_path=args.config_path,
             base_revision=args.base_revision,

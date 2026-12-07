@@ -244,6 +244,38 @@
       "supports_dry_run": true
     },
     {
+      "name": "request question",
+      "skill": "task-intake",
+      "summary": "The target asks a question on a pending or countered request: it is recorded on the request and relayed privately to the creator, and the deadline does not move.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request override",
+      "skill": "task-approval",
+      "summary": "An admin decides a missed peer deadline: create the task in the target's Draft without acceptance, with origin peer-assigned, peer_override, the manager's reason, manager_consent approved, and consent_source peer_override; recompute capacity and gate on overload_consent_required when the target has not consented to the gap.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request extend",
+      "skill": "task-approval",
+      "summary": "An admin moves an escalated peer deadline one working day, once: the request returns to pending_target and the sweep schedules a fresh target reminder.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request cancel",
+      "skill": "task-approval",
+      "summary": "An admin closes an escalated peer request with a reason; no task is created.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "tasks write",
       "skill": "task-scheduler",
       "summary": "Scheduler-owned deterministic writer: preflight consent, dedup, sprint, project, identity, and content; create with the canonical Nabat-Draft-ID description; adopt an existing marker instead of creating a duplicate; attach only to the active Jira sprint; verify by read-back; classify permission, transient, validation, not-found, conflict, partial, and unknown failures; retry a transient failure once; record the key, status, audit, and sprint overview, and return per-deliverable notification payloads.",
@@ -788,6 +820,26 @@
       "ok": false,
       "exit_code": 2,
       "description": "The creator's one-working-day counter reply deadline passed; the request is cancelled with creator_no_response."
+    },
+    "REQUEST_NOT_ESCALATED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Only an escalated peer request can be overridden, extended, or cancelled by a manager; details.state names the current state."
+    },
+    "REQUEST_ALREADY_EXTENDED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A peer deadline can be extended exactly once; the second extend is refused."
+    },
+    "SELF_DECISION_EXCLUDED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The admin is the creator or target of the peer request, so another admin must decide it."
+    },
+    "ADMIN_DEADLOCK": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The only admin is the creator or target of the peer request; the request stays escalated and is never approved automatically."
     },
     "CARRY_NOT_FOUND": {
       "ok": false,
