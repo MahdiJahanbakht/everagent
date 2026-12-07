@@ -22,10 +22,11 @@ capacity, peer-request, review, carry-over, and write interactions. The file mus
 survive a container restart with no session memory: `pending` plus the task
 states are the state.
 
-This ticket installs the Draft shape and the `draft init`, `draft show`, and
-`draft validate` commands. Capacity math, task capture, deduplication, review,
-peer requests, carry-over, and Jira writes are later commands. Their fields are
-present below so those commands add behaviour without changing the contract.
+This contract installs the Draft shape and the `draft init`, `draft show`,
+`draft validate`, `capacity compute`, `capacity declare`, and `capacity remove`
+commands. Task capture, deduplication, review, peer requests, carry-over, and
+Jira writes are later commands. Their fields are present below so those commands
+add behaviour without changing the contract.
 
 ## Relationship to the live file
 
@@ -101,6 +102,7 @@ capacity_basis:
   declared_off_hours: null
   holiday_hours: null
   formula: "hours_per_day * (workdays - ceremony_days) - declared_off_hours - holiday_hours"
+  snapshot: null                    # full capacity snapshot written by `capacity compute`
 planned_hours: 0
 utilization_pct: null               # null when capacity_hours is 0 or null
 
@@ -377,6 +379,7 @@ with no rows renders a single `_None._` line so the shape is stable.
 | Registered | {{sprint_registered}} |
 | Tasks | {{task_count}} ({{written_count}} written, {{cancelled_count}} cancelled) |
 | Planned / capacity | {{planned_hours}}h / {{capacity_hours}}h |
+| Capacity status | {{capacity_status}} |
 | Utilization | {{utilization_pct}}% |
 | Review | round {{review.round}} · {{review.last_decision}} · plan {{review.plan_version}} |
 

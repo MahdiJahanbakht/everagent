@@ -21,6 +21,7 @@ import frontmatter
 import yaml
 
 from .. import atomic, diagnostics, envelope, feature, locking, model, paths, rbac
+from .. import capacity as capacity_engine
 from ..errors import TaskError, Unauthorized, UsageError
 
 SKILL = "task-intake"
@@ -356,6 +357,17 @@ def _document_text(metadata: Mapping[str, Any], body: str) -> str:
     return f"---\n{front}---\n\n{body}"
 
 
+def save_draft(path: Path, metadata: Mapping[str, Any]) -> str:
+    """Render the body from frontmatter and replace the Draft atomically.
+
+    Every mutation command goes through this one writer, so the generated body
+    can never drift from the canonical frontmatter.
+    """
+    body = model.render_body(metadata)
+    atomic.atomic_write_text(path, _document_text(metadata, body))
+    return body
+
+
 def build_draft(
     identity: Identity,
     sprint: SprintRef,
@@ -469,6 +481,7 @@ def _draft_data(
         "state": stored_state,
         "derived_state": derived_state,
         "derived_reason": derived_reason,
+        "capacity": capacity_engine.draft_view(metadata),
         "draft": dict(metadata),
     }
     if created is not None:

@@ -168,6 +168,7 @@ CAPACITY_BASIS_KEYS = (
     "declared_off_hours",
     "holiday_hours",
     "formula",
+    "snapshot",
 )
 
 OVERLOAD_CONSENT_KEYS = (
@@ -640,9 +641,10 @@ def _check_keys(
     prefix: str,
     *,
     unknown_is_error: bool = False,
+    optional: Sequence[str] = (),
 ) -> None:
     for key in keys:
-        if key not in value:
+        if key not in value and key not in optional:
             report.error("MISSING_FIELD", f"{prefix}.{key}", f"required field {key!r} is missing")
     for key in value:
         if key not in keys:
@@ -894,7 +896,7 @@ def validate_draft(draft: Any) -> ValidationReport:
 
     basis = draft.get("capacity_basis")
     if isinstance(basis, Mapping):
-        _check_keys(report, basis, CAPACITY_BASIS_KEYS, "capacity_basis")
+        _check_keys(report, basis, CAPACITY_BASIS_KEYS, "capacity_basis", optional=("snapshot",))
     elif basis is not None:
         report.error("INVALID_TYPE", "capacity_basis", "capacity_basis must be a mapping or null")
 
@@ -1143,6 +1145,7 @@ def render_body(draft: Mapping[str, Any]) -> str:
         f"| Registered | {_boolean(draft.get('sprint_registered'))} |",
         f"| Tasks | {len(tasks)} ({written} written, {cancelled} cancelled) |",
         f"| Planned / capacity | {_hours(planned)} / {_hours(capacity)} |",
+        f"| Capacity status | {_text(draft.get('capacity_status'))} |",
         f"| Utilization | {_text(draft.get('utilization_pct'))}{'%' if _is_number(draft.get('utilization_pct')) else ''} |",
         f"| Review | round {_text(review.get('round'))} · {_text(review.get('last_decision'))} · plan {_text(review.get('plan_version'))} |",
         "",
