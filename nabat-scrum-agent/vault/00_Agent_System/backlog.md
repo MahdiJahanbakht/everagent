@@ -42,6 +42,24 @@
 
 ---
 
+### BL-005: Retire the Legacy Kanban Task Path
+- **Status:** proposed
+- **Priority:** low
+- **Description:** Retire the pre-cutover Kanban branch in `sprint-kickoff`. The branch stays behind a hard method guard for now; once the task flow covers the last Kanban need, remove the legacy parser and its Jira task writes so one write path remains for every method.
+- **Requester:** Cutover decision (#41, following the #17 spec)
+- **Created:** 2026-12-08
+
+---
+
+### BL-006: DM Copy and Tone Pass
+- **Status:** proposed
+- **Priority:** medium
+- **Description:** Replace the fixed scheduled-message skeletons with a reviewed DM copy and tone pass. User-facing intake, reminder, review, carry, and fault wording should sound like one colleague, not five templates; exact copy was explicitly out of scope for the first task-flow rollout.
+- **Requester:** Cutover decision (#41, following the #17 spec)
+- **Created:** 2026-12-08
+
+---
+
 <!-- Template for new items:
 ### BL-NNN: Title
 - **Status:** proposed | refining | approved | in-progress | done

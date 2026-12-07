@@ -23,6 +23,7 @@ from .paths import feature_switch_path
 MODES = ("off", "dry_run", "live")
 HEADER = "# Task feature switch — written only by the admin command `tasklib feature mode`.\n"
 HISTORY_LIMIT = 10
+REGISTRY_RELATIVE = "01_Sprints/sprint-registry.yaml"
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,109 @@ def gate(
     """The one call a mutating command makes: enforce the switch, honour dry run."""
     state = ensure_enabled(vault, relative)
     return state, effective_dry_run(requested_dry_run, state)
+
+
+def guard(vault: Path, sprint: str, relative: str | None = None) -> dict[str, Any]:
+    """Name the path that owns one sprint: ``task-flow``, ``sprint-kickoff``, or none.
+
+    Read-only and deterministic. The new flow owns a sprint only in ``dry_run``
+    or ``live`` and only at or above ``cutover_sprint_number``; a missing
+    cutover means the new flow owns every sprint. ``off`` (and every missing,
+    unreadable, or unknown switch) leaves the legacy path in charge. A name
+    that is not registered yet resolves to the registry's next number, which is
+    the number its registration will receive, so a kickoff can ask the guard
+    before it creates the sprint. An empty sprint is owned by nobody. In
+    ``dry_run`` both paths are write-disabled; the switch is the rehearsal, not
+    a second live writer.
+    """
+    state = read(vault, relative)
+    requested = str(sprint or "").strip()
+    name, number, registered = resolve_sprint(vault, requested)
+
+    if not requested:
+        owner = "none"
+        reason = "no sprint was named, so neither path can own it"
+    elif state.mode == "off":
+        owner = "sprint-kickoff"
+        reason = (
+            f"feature is off ({state.source}); the legacy sprint-kickoff path "
+            "keeps this sprint"
+        )
+    elif number is None:
+        owner = "none"
+        reason = "the sprint has no usable registry number, so no path can own it"
+    elif state.cutover_sprint_number is None or number >= state.cutover_sprint_number:
+        owner = "task-flow"
+        reason = (
+            "the feature is live and this sprint is at or above the cutover"
+            if state.mode == "live"
+            else "the feature is in dry_run and this sprint rehearses the new flow"
+        )
+    else:
+        owner = "sprint-kickoff"
+        reason = (
+            f"the feature is live but the sprint is below the cutover at "
+            f"sprint {state.cutover_sprint_number}"
+        )
+
+    dry_run = state.mode == "dry_run"
+    new_flow_owns = owner == "task-flow"
+    legacy_owns = owner == "sprint-kickoff"
+    return {
+        "sprint": requested,
+        "sprint_name": name,
+        "sprint_number": number,
+        "registered": registered,
+        "mode": state.mode,
+        "source": state.source,
+        "cutover_sprint_number": state.cutover_sprint_number,
+        "owner": owner,
+        "new_flow_owns": new_flow_owns,
+        "legacy_owns": legacy_owns,
+        "dry_run": dry_run,
+        "new_flow_writes": new_flow_owns and state.mode == "live",
+        "legacy_writes": legacy_owns and not dry_run,
+        "reason": reason,
+        "warnings": list(state.warnings),
+    }
+
+
+def resolve_sprint(vault: Path, value: str) -> tuple[str, int | None, bool]:
+    """Resolve a sprint name or number to ``(canonical name, number, registered)``.
+
+    A registered name or number returns its record. An unregistered name
+    predicts the next number the registry will assign. A literal number stays
+    literal, so a future sprint can be asked about before it exists.
+    """
+    candidate = str(value or "").strip()
+    if not candidate:
+        return candidate, None, False
+    sprints = _registry_sprints(vault)
+    for item in sprints:
+        name = str(item.get("name") or "")
+        number = item.get("number")
+        if name == candidate:
+            return name or candidate, _integer(number), True
+        if number is not None and str(number) == candidate:
+            return name or candidate, _integer(number), True
+    if candidate.isdigit():
+        return candidate, int(candidate), False
+    predicted = max(
+        (_integer(item.get("number")) or 0 for item in sprints), default=0
+    ) + 1
+    return candidate, predicted, False
+
+
+def _registry_sprints(vault: Path) -> list[dict[str, Any]]:
+    path = Path(vault) / REGISTRY_RELATIVE
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return []
+    sprints = raw.get("sprints") if isinstance(raw, dict) else None
+    if not isinstance(sprints, list):
+        return []
+    return [dict(item) for item in sprints if isinstance(item, dict)]
 
 
 def set_mode(

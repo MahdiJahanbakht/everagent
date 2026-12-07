@@ -63,6 +63,12 @@ def build_parser() -> Parser:
     show = feature_verbs.add_parser("show", help="report the effective feature mode")
     show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
 
+    guard = feature_verbs.add_parser(
+        "guard", help="name the path that owns one sprint (task flow, legacy, or none)"
+    )
+    guard.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    guard.add_argument("--sprint", required=True, help="registry sprint name or number")
+
     mode = feature_verbs.add_parser("mode", help="admin-only change of the feature mode")
     mode.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     mode.add_argument("--mode", required=True, help="off | dry_run | live")
@@ -1009,6 +1015,9 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
 
     if args.group == "feature" and args.verb == "show":
         return feature_commands.show(vault)
+
+    if args.group == "feature" and args.verb == "guard":
+        return feature_commands.guard(vault, sprint=args.sprint)
 
     if args.group == "feature" and args.verb == "mode":
         return feature_commands.mode(

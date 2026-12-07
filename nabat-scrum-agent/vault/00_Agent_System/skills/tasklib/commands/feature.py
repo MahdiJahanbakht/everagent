@@ -18,6 +18,22 @@ def show(vault: Path) -> envelope.Envelope:
     )
 
 
+def guard(vault: Path, *, sprint: str) -> envelope.Envelope:
+    data = feature.guard(vault, sprint)
+    owner = data["owner"]
+    if owner == "task-flow":
+        message = f"{data['sprint_name']} is owned by the new task flow"
+    elif owner == "sprint-kickoff":
+        message = f"{data['sprint_name']} is owned by the legacy sprint-kickoff path"
+    else:
+        message = f"{data['sprint_name']} is not owned by either path"
+    return envelope.ok(
+        message,
+        data=data,
+        warnings=list(data.get("warnings") or []),
+    )
+
+
 def mode(
     vault: Path,
     *,

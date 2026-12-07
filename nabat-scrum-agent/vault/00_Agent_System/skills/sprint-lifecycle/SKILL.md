@@ -54,7 +54,7 @@ On success, reply in the same DM or thread with:
 - `start_date → end_date`
 - the goal, if non-empty
 - what changed (for update), including any `transitioned_to` from the helper
-- for create: "Plan/tasks: run `sprint-kickoff` when ready."
+- for create: "Plan/tasks: task plans go to `task-intake`; `sprint-kickoff` only registers and scaffolds."
 - for end with `ended_early: true`: say the sprint ended early; the planned end date stays as planned.
 
 On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged. Helper validation errors are not permission failures; Jira and post failures use the section below.
