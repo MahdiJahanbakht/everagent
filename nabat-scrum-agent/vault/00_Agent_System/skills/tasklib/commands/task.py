@@ -8,13 +8,30 @@ every captured field: an invalid supplied value is asked again, never dropped.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping
+from zoneinfo import ZoneInfo
 
-from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
+from .. import (
+    capacity as capacity_engine,
+    checkpoint,
+    dedup,
+    envelope,
+    feature,
+    intake,
+    locking,
+    model,
+    peer as peer_engine,
+    plan as plan_engine,
+    rbac,
+    writer,
+)
 from .. import adhoc as adhoc_engine
 from ..errors import TaskError, Unauthorized, UsageError
+from ..transports import mattermost
 from . import capture
+from . import capacity as capacity_commands
 from . import draft as draft_commands
 
 
@@ -470,6 +487,35 @@ def edit(
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
+        if task.get("origin") == "manager-assigned" and intake.awaiting_assignee_confirmation(task):
+            if role == "developer":
+                raise TaskError(
+                    f"task {task_id} is waiting for your confirmation; ask for a change "
+                    "instead of editing it",
+                    code="TASK_NOT_EDITABLE",
+                    details={
+                        "task_id": task_id,
+                        "state": task.get("state"),
+                        "reason": "assignee_confirmation_pending",
+                        "next_action": (
+                            "task request-change --sprint "
+                            f"{sprint_name} --developer {developer_name} --task-id {task_id} "
+                            '--note "<what should change>"'
+                        ),
+                    },
+                )
+            if role == "manager" and actor_name != str(task.get("creator") or ""):
+                raise Unauthorized(
+                    f"only {task.get('creator')} created this task; another admin cannot edit "
+                    "its content before the assignee confirms it",
+                    code="UNAUTHORIZED",
+                    details={
+                        "task_id": task_id,
+                        "actor": actor_name,
+                        "creator": task.get("creator"),
+                        "reason": "not_assigning_admin",
+                    },
+                )
         decision = model.check_task_editable(
             metadata,
             task_id,
@@ -720,7 +766,696 @@ def cancel(
     )
 
 
-# ── assignee confirmation (manager-seeded tasks) ────────────────────────────
+# ── manager-assigned tasks ──────────────────────────────────────────────────
+
+ASSIGNMENT_FIELDS = (
+    "title",
+    "cause",
+    "proposed_solution",
+    "acceptance_criteria",
+    "hours_needed",
+)
+
+
+def _resolve_assignee_name(
+    mapping: Mapping[str, Mapping[str, Any]], raw: str | None
+) -> str:
+    value = rbac.normalize(raw)
+    if not value:
+        raise UsageError(
+            "--assignee is required",
+            details={"accepted": "a mapped developer username"},
+        )
+    if value in mapping:
+        return value
+    lowered = str(raw or "").strip().lower()
+    for username, entry in mapping.items():
+        if lowered in (
+            str(entry.get("display_name") or "").lower(),
+            str(entry.get("jira_username") or "").lower(),
+        ):
+            return username
+    candidates = draft_commands._candidate_names(mapping, str(raw))
+    raise TaskError(
+        f"I can't find {raw!r} in the team mapping"
+        + (f"; did you mean {', '.join(candidates)}?" if candidates else ""),
+        code="UNKNOWN_ASSIGNEE",
+        details={
+            "assignee": str(raw),
+            "candidates": candidates,
+            "authority": "team-mapping.yaml",
+        },
+    )
+
+
+def _content_key(task: Mapping[str, Any]) -> tuple[str, str, str, tuple[str, ...], float]:
+    """The material content that defines "the same work" for a declined task."""
+    criteria = task.get("acceptance_criteria")
+    hours = task.get("hours_needed")
+    return (
+        dedup.normalize_text(task.get("title")),
+        dedup.normalize_text(task.get("cause")),
+        dedup.normalize_text(task.get("proposed_solution")),
+        tuple(dedup.normalize_text(item) for item in criteria or []),
+        float(hours) if isinstance(hours, (int, float)) and not isinstance(hours, bool) else 0.0,
+    )
+
+
+def _declined_duplicate(
+    metadata: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> Mapping[str, Any] | None:
+    wanted = _content_key(candidate)
+    for task in metadata.get("tasks") or []:
+        if not isinstance(task, Mapping):
+            continue
+        if task.get("origin") != "manager-assigned" or task.get("state") != "cancelled":
+            continue
+        confirmation = task.get("assignee_confirmation")
+        if not isinstance(confirmation, Mapping) or confirmation.get("state") != "declined":
+            continue
+        if _content_key(task) == wanted:
+            return task
+    return None
+
+
+def _moment(now_value: str | None, timezone_name: str) -> datetime:
+    if now_value:
+        try:
+            value = datetime.fromisoformat(str(now_value))
+        except ValueError as exc:
+            raise UsageError(
+                "--now must be an ISO 8601 timestamp",
+                details={"accepted": "2026-12-02T10:00:00+03:30", "value": now_value},
+            ) from exc
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=ZoneInfo(timezone_name))
+        return value
+    return datetime.now(ZoneInfo(timezone_name))
+
+
+def _holiday_dates(calendar: Any) -> list[date]:
+    days: list[date] = []
+    for entry in getattr(calendar, "team_holidays", None) or []:
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            days.append(date.fromisoformat(str(entry.get("date"))))
+        except (TypeError, ValueError):
+            continue
+    return days
+
+
+def _delivery(
+    vault: Path,
+    sprint_name: str,
+    metadata: Mapping[str, Any] | None,
+    entry: Mapping[str, Any] | None,
+    *,
+    now: datetime,
+    timezone_name: str,
+    config_path: str | Path | None,
+) -> tuple[str, datetime]:
+    """The preferred window and the first moment a DM may be sent."""
+    window = peer_engine.preferred_window(entry)
+    config = capacity_engine.load_config(
+        capacity_engine.resolve_config_path(vault, config_path)
+    )
+    calendar = capacity_engine.load_calendar(vault, sprint_name)
+    return window, peer_engine.delivery_moment(
+        now,
+        window=window,
+        workdays=tuple(calendar.workdays or config.workdays),
+        holidays=_holiday_dates(calendar),
+        full_offs=peer_engine.declarations_off(metadata),
+    )
+
+
+def _hours_text(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "—"
+    number = float(value)
+    return f"{int(number)}h" if number.is_integer() else f"{number:g}h"
+
+
+def _render_assignment_dm(
+    task: Mapping[str, Any],
+    *,
+    sprint: str,
+    admin_display: str,
+    preview: Mapping[str, Any] | None,
+) -> str:
+    criteria = [
+        str(item) for item in task.get("acceptance_criteria") or [] if str(item).strip()
+    ]
+    task_id = str(task.get("id"))
+    developer = str(task.get("assignee"))
+    lines = [
+        f"Task {task_id} assigned by {admin_display}",
+        f"You are asked to own: {task.get('title')}",
+        "",
+        f"Hours: {_hours_text(task.get('hours_needed'))}",
+        "",
+        "Cause",
+        str(task.get("cause") or "—"),
+        "",
+        "Proposed solution",
+        str(task.get("proposed_solution") or "—"),
+        "",
+        "Acceptance criteria",
+    ]
+    lines.extend(f"- {criterion}" for criterion in criteria)
+    lines.extend(
+        [
+            "",
+            peer_engine.render_capacity_preview(preview),
+            "",
+            "This task stays out of Jira until you confirm it. Confirming is your content "
+            "check; the manager's creation is the consent. It does not consent to an overload.",
+            "",
+            f"Confirm: task confirm --sprint {sprint} --developer {developer} --task-id {task_id}",
+            f'Request change: task request-change --sprint {sprint} --developer {developer} '
+            f'--task-id {task_id} --note "<what should change>"',
+            f'Decline: task decline --sprint {sprint} --developer {developer} '
+            f'--task-id {task_id} --reason "<why>"',
+            f"ref: nabat-assign/{task_id}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _send_dm(recipient: str, text: str, *, warnings: list[str], what: str) -> bool:
+    try:
+        mattermost.transport_for().send_dm(recipient, text)
+        return True
+    except mattermost.MattermostUnavailable as exc:
+        warnings.append(f"the {what} DM to {recipient} failed ({exc}); the task is unchanged")
+        return False
+
+
+def _assign_capacity(
+    vault: Path,
+    sprint_ref: Mapping[str, Any],
+    metadata: dict[str, Any],
+    *,
+    actor: str,
+    timezone_name: str,
+    config_path: str | Path | None,
+    warnings: list[str],
+) -> None:
+    sprint = {
+        "name": sprint_ref["name"],
+        "number": sprint_ref.get("number"),
+        "start_date": sprint_ref["start_date"],
+        "end_date": sprint_ref["end_date"],
+        "method": sprint_ref.get("method") or "scrum",
+    }
+    config, result = capacity_commands._inputs(
+        vault,
+        sprint,
+        metadata,
+        config_path=config_path,
+        timezone_name=timezone_name,
+        actor=actor,
+    )
+    counts = result.snapshot["counts"]
+    planned = result.snapshot["planned"]
+    metadata["capacity_hours"] = counts["capacity_hours"]
+    metadata["capacity_status"] = "computed"
+    metadata["capacity_basis"] = capacity_commands._basis(result, config)
+    metadata["planned_hours"] = planned["hours"]
+    metadata["utilization_pct"] = planned["utilization_pct"]
+    warnings.extend(capacity_commands._warning_messages(result))
+
+
+def _target_metadata(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    metadata, _body = draft_commands.load_draft(path)
+    return metadata
+
+
+def assign(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str,
+    assignee: str,
+    title: str | None = None,
+    cause: str | None = None,
+    proposed_solution: str | None = None,
+    criteria: list[str] | None = None,
+    hours: str | None = None,
+    now_value: str | None = None,
+    send: bool = True,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """A manager creates a task directly for one mapped developer.
+
+    The task starts ``drafting`` with the manager's self-consent pending the
+    assignee's confirmation. Only the assignee can confirm, request a change, or
+    decline it; the creating admin is the only person who can edit its content
+    before confirmation.
+    """
+    admin_name = rbac.require_admin(admin, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    mapping = draft_commands.load_team_mapping(vault)
+    assignee_name = _resolve_assignee_name(mapping, assignee)
+    sprint_ref = capacity_commands._resolve_sprint(vault, sprint)
+    sprint_name = str(sprint_ref["name"])
+    config_file = capacity_engine.resolve_config_path(vault, config_path)
+    timezone_name = capacity_commands._timezone(vault, None, config_file)
+    now = _moment(now_value, timezone_name)
+
+    if str(sprint_ref.get("status") or "").lower() == "completed" or now.date() >= sprint_ref["end_date"]:
+        raise TaskError(
+            f"sprint {sprint_name} is closed; a task cannot be assigned after its end date",
+            code="REQUEST_AFTER_SPRINT_END",
+            details={
+                "sprint": sprint_name,
+                "end_date": sprint_ref["end_date"].isoformat(),
+                "now": now.date().isoformat(),
+            },
+        )
+
+    values, invalid = _parse_supplied(
+        {
+            "title": title,
+            "cause": cause,
+            "proposed_solution": proposed_solution,
+            "acceptance_criteria": criteria,
+            "hours_needed": hours,
+        }
+    )
+    if invalid:
+        field = next(
+            (name for name in intake.FIELD_ORDER if name in invalid),
+            next(iter(invalid)),
+        )
+        error = invalid[field]
+        raise TaskError(
+            intake.failure_message(error, task_id="the assignment"),
+            code=error.code,
+            details={
+                "field": field,
+                "accepted": error.accepted,
+                "value": error.value,
+                "invalid_fields": [
+                    {
+                        "field": name,
+                        "code": invalid[name].code,
+                        "message": invalid[name].what_failed,
+                        "accepted": invalid[name].accepted,
+                        "value": invalid[name].value,
+                    }
+                    for name in intake.FIELD_ORDER
+                    if name in invalid
+                ],
+            },
+        )
+    missing = [field for field in ASSIGNMENT_FIELDS if values.get(field) in (None, "", [])]
+    if missing:
+        raise TaskError(
+            "a manager-assigned task needs complete content before it is sent: "
+            + ", ".join(missing),
+            code="TASK_INCOMPLETE",
+            details={"missing_fields": missing, "accepted": list(ASSIGNMENT_FIELDS)},
+        )
+
+    self_assigned = assignee_name == admin_name
+    phase = peer_engine.phase_for(now, start_date=sprint_ref["start_date"])
+    path = draft_commands.draft_path(vault, sprint_name, assignee_name)
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    sprint_target = draft_commands.SprintRef(
+        name=sprint_name,
+        number=sprint_ref.get("number") if isinstance(sprint_ref.get("number"), int) else None,
+        registered=True,
+    )
+
+    def build(metadata: dict[str, Any]) -> str:
+        tasks = metadata.get("tasks")
+        if not isinstance(tasks, list):
+            tasks = []
+            metadata["tasks"] = tasks
+        task_id = model.next_task_id(assignee_name, tasks)
+        task = capture.new_task(
+            task_id=task_id,
+            creator=admin_name,
+            assignee=assignee_name,
+            developer=assignee_name,
+            at=at,
+            title=values.get("title"),
+            cause=values.get("cause"),
+            proposed_solution=values.get("proposed_solution"),
+            acceptance_criteria=values.get("acceptance_criteria"),
+            hours_needed=values.get("hours_needed"),
+            origin="manager-assigned",
+            phase=phase,
+        )
+        duplicate = _declined_duplicate(metadata, task)
+        if duplicate is not None:
+            raise TaskError(
+                f"{assignee_name} already declined this work in {sprint_name}; it cannot be "
+                "re-created for them this sprint",
+                code="ASSIGNMENT_DECLINED",
+                details={
+                    "assignee": assignee_name,
+                    "sprint": sprint_name,
+                    "declined_task_id": duplicate.get("id"),
+                    "reason": "assignee_declined",
+                    "accepted": "different content or another assignee",
+                },
+            )
+        task["dedup_status"] = "clear"
+        task["dedup_resolution"] = "new"
+        task["dedup_resolved_by"] = admin_name
+        task["dedup_resolved_at"] = at
+        task["self_consented"] = True
+        task["consent_source"] = "self_consent"
+        task["manager_consent_by"] = admin_name
+        if self_assigned:
+            task["manager_consent"] = "approved"
+            task["manager_consent_at"] = at
+            task["assignee_confirmation"] = {"state": "confirmed", "at": at, "note": None}
+            task["state"] = "approved"
+            task["consent_hash"] = plan_engine.task_hash(task)
+            action = "task.assigned_self"
+            detail = "the manager assigned the task to themselves; creation is the confirmation"
+        else:
+            task["manager_consent"] = "pending"
+            task["manager_consent_at"] = None
+            task["assignee_confirmation"] = {"state": "pending", "at": None, "note": None}
+            action = "task.assigned"
+            detail = f"assigned by {admin_name}; waiting for the assignee's confirmation"
+        tasks.append(task)
+        capture.audit(
+            metadata,
+            actor=admin_name,
+            role="manager",
+            action=action,
+            task_id=task_id,
+            detail=detail,
+        )
+        intake.refresh_pending(metadata, at=at)
+        capture.finish(metadata, actor=admin_name, material_change=True)
+        _assign_capacity(
+            vault,
+            sprint_ref,
+            metadata,
+            actor=admin_name,
+            timezone_name=timezone_name,
+            config_path=config_path,
+            warnings=warnings,
+        )
+        return task_id
+
+    if effective_dry_run:
+        metadata = _target_metadata(path)
+        if metadata is None:
+            metadata, _created, build_warnings = capture.load_or_build(
+                vault,
+                draft_commands.resolve_identity(vault, admin_name, assignee_name, env=env),
+                sprint_target,
+                at=at,
+            )
+            warnings.extend(build_warnings)
+        else:
+            metadata = dict(metadata)
+        task_id = build(metadata)
+        task = intake.find_task(metadata, task_id) or {}
+        preview = peer_engine.projected_capacity(metadata, 0)
+        return envelope.ok(
+            f"dry run: would assign {task_id} to {assignee_name} · {sprint_name}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "assign_task",
+                        "path": str(path),
+                        "task_id": task_id,
+                        "assignee": assignee_name,
+                        "state": task.get("state"),
+                        "confirmation": (task.get("assignee_confirmation") or {}).get("state"),
+                        "capacity": preview,
+                        "dm_recipient": None if self_assigned else assignee_name,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data={
+                "path": str(path),
+                "sprint": sprint_name,
+                "task_id": task_id,
+                "task": capture.task_data(path, metadata, task_id=task_id)["task"],
+                "self_assigned": self_assigned,
+            },
+            warnings=warnings,
+        )
+
+    with locking.lock_for(path):
+        identity = draft_commands.resolve_identity(vault, admin_name, assignee_name, env=env)
+        metadata, created, build_warnings = capture.load_or_build(
+            vault, identity, sprint_target, at=at
+        )
+        warnings.extend(build_warnings)
+        expected = 0 if created else metadata.get("revision")
+        if base_revision is not None and base_revision != expected:
+            raise TaskError(
+                "the Draft changed since you read it; re-read it and retry",
+                code="STALE_REVISION",
+                details={
+                    "path": str(path),
+                    "base_revision": base_revision,
+                    "current_revision": metadata.get("revision"),
+                },
+            )
+        task_id = build(metadata)
+        capture.validate_and_save(path, metadata)
+
+    stored = intake.find_task(metadata, task_id) or {}
+    preview = peer_engine.projected_capacity(metadata, 0)
+    notification: dict[str, Any] = {"sent": False, "recipient": None, "delivery_at": None}
+    if not self_assigned:
+        entry = mapping.get(assignee_name)
+        window, delivery = _delivery(
+            vault,
+            sprint_name,
+            metadata,
+            entry,
+            now=now,
+            timezone_name=timezone_name,
+            config_path=config_path,
+        )
+        if send and delivery <= now:
+            text = _render_assignment_dm(
+                stored,
+                sprint=sprint_name,
+                admin_display=str((mapping.get(admin_name) or {}).get("display_name") or admin_name),
+                preview=preview,
+            )
+            notification = {
+                "sent": _send_dm(
+                    assignee_name, text, warnings=warnings, what="assignment"
+                ),
+                "recipient": assignee_name,
+                "window": window,
+                "delivery_at": delivery.replace(microsecond=0).isoformat(),
+            }
+        else:
+            notification = {
+                "sent": False,
+                "recipient": assignee_name,
+                "window": window,
+                "delivery_at": delivery.replace(microsecond=0).isoformat(),
+            }
+            if send:
+                warnings.append(
+                    f"{assignee_name!r} is outside their DM window; the assignment DM is "
+                    f"due at {delivery.replace(microsecond=0).isoformat()}"
+                )
+        if send:
+            manager_text = (
+                f"Assigned {task_id} to {assignee_name}: {stored.get('title')} "
+                f"({_hours_text(stored.get('hours_needed'))}).\n"
+                "The assignee was asked to confirm, request a change, or decline. "
+                "No Jira issue exists until the assignee confirms."
+            )
+            _send_dm(admin_name, manager_text, warnings=warnings, what="manager notification")
+
+    data = capture.task_data(
+        path,
+        metadata,
+        task_id=task_id,
+        question=capture.question_for(metadata, task_id),
+        extra={
+            "task_id": task_id,
+            "self_assigned": self_assigned,
+            "confirmation": stored.get("assignee_confirmation"),
+            "capacity": preview,
+            "notification": notification,
+            "immediate_write": None,
+        },
+    )
+    if isinstance(data.get("task"), dict):
+        data["task"].update(
+            {
+                "origin": stored.get("origin"),
+                "phase": stored.get("phase"),
+                "manager_consent": stored.get("manager_consent"),
+                "consent_source": stored.get("consent_source"),
+                "confirmation": stored.get("assignee_confirmation"),
+            }
+        )
+    return envelope.ok(
+        f"Assigned {task_id} to {assignee_name} · {sprint_name}; "
+        + ("creation is the confirmation" if self_assigned else "waiting for the assignee"),
+        data=data,
+        warnings=warnings,
+    )
+
+
+def decline(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str,
+    task_id: str,
+    reason: str,
+    actor: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """The assignee declines a manager-assigned task; it is cancelled for good."""
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to decline a task")
+    developer_name = rbac.normalize(developer)
+    actor_name = rbac.normalize(actor) or developer_name
+    _assignee_identity(vault, actor_name, developer_name, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    sprint_name = draft_commands._safe_sprint_name(sprint)
+    capture.assert_scrum(vault, sprint_name)
+    path = draft_commands.draft_path(vault, sprint_name, developer_name)
+    warnings = list(state.warnings)
+    now = model.now_iso()
+
+    def apply(metadata: dict[str, Any]) -> dict[str, Any]:
+        task = intake.find_task(metadata, task_id)
+        if task is None:
+            raise TaskError(
+                f"task {task_id!r} is not in this Draft",
+                code="TASK_NOT_FOUND",
+                details={"task_id": task_id, "path": str(path)},
+            )
+        _seeded_guard(task, task_id=task_id, developer=developer_name)
+        confirmation = task.get("assignee_confirmation") or {}
+        if confirmation.get("state") == "declined" and task.get("state") == "cancelled":
+            return {"task": task, "already": True}
+        allowed, why = model.transition_allowed(str(task.get("state")), "cancelled", "developer")
+        if not allowed:
+            raise TaskError(
+                f"task {task_id} cannot be declined: {why}",
+                code="TASK_NOT_EDITABLE",
+                details={"task_id": task_id, "state": task.get("state")},
+            )
+        task["assignee_confirmation"] = {"state": "declined", "at": now, "note": text}
+        task["state"] = "cancelled"
+        task["updated_at"] = now
+        task["updated_by"] = actor_name
+        capture.audit(
+            metadata,
+            actor=actor_name,
+            role="developer",
+            action="task.declined",
+            task_id=task_id,
+            detail=f"assignee_declined: {text}",
+        )
+        intake.refresh_pending(metadata, at=now)
+        capture.finish(metadata, actor=actor_name, material_change=True)
+        if metadata.get("capacity_status") == "stale":
+            _recompute_declined_capacity(vault, sprint_name, metadata, actor=actor_name, warnings=warnings)
+        return {"task": task, "already": False}
+
+    if effective_dry_run:
+        metadata, _body = draft_commands.load_draft(path)
+        outcome = apply(metadata)
+        return envelope.ok(
+            f"dry run: would decline {task_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "decline_task",
+                        "path": str(path),
+                        "task_id": task_id,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data=capture.task_data(path, metadata, task_id=task_id),
+            warnings=warnings,
+        )
+
+    with locking.lock_for(path):
+        _assignee_identity(vault, actor_name, developer_name, env)
+        metadata, _body = draft_commands.load_draft(path)
+        capture.check_base_revision(metadata, path, base_revision)
+        outcome = apply(metadata)
+        if not outcome["already"]:
+            capture.validate_and_save(path, metadata)
+
+    if outcome["already"]:
+        warnings.append(f"task {task_id} was already declined; nothing changed")
+    else:
+        creator = str(outcome["task"].get("creator") or "")
+        if creator and creator != developer_name:
+            _send_dm(
+                creator,
+                f"{developer_name} declined {task_id} in {sprint_name}: {text}\n"
+                "The task is cancelled and cannot be re-created for this assignee this sprint.",
+                warnings=warnings,
+                what="decline notification",
+            )
+    return envelope.ok(
+        f"{developer_name} declined {task_id}; it is cancelled with assignee_declined",
+        data=capture.task_data(path, metadata, task_id=task_id),
+        warnings=warnings,
+    )
+
+
+def _recompute_declined_capacity(
+    vault: Path,
+    sprint_name: str,
+    metadata: dict[str, Any],
+    *,
+    actor: str,
+    warnings: list[str],
+) -> None:
+    try:
+        sprint_ref = capacity_commands._resolve_sprint(vault, sprint_name)
+        config_file = capacity_engine.resolve_config_path(vault, None)
+        timezone_name = capacity_commands._timezone(vault, None, config_file)
+        _assign_capacity(
+            vault,
+            sprint_ref,
+            metadata,
+            actor=actor,
+            timezone_name=timezone_name,
+            config_path=None,
+            warnings=warnings,
+        )
+    except TaskError as exc:  # the decline stands even if capacity cannot refresh
+        warnings.append(f"capacity was left stale after the decline: {exc.message}")
+
+
+# ── assignee confirmation (manager-assigned tasks) ──────────────────────────
+
 
 _CONFIRMABLE_STATES = ("drafting", "ready")
 
@@ -776,6 +1511,87 @@ def _seeded_guard(task: Mapping[str, Any], *, task_id: str, developer: str) -> N
         )
 
 
+def _confirm_write(
+    vault: Path,
+    sprint_name: str,
+    developer: str,
+    task_id: str,
+    *,
+    warnings: list[str],
+    config_path: str | None = None,
+) -> dict[str, Any] | None:
+    """Approve-then-write: the same writer the scheduler uses, in-process.
+
+    It runs only when the vault sprint is active and already has a Jira sprint;
+    otherwise the consent stands and the next scheduler write picks the task up.
+    """
+    context = writer.sprint_context(vault, sprint_name)
+    if (
+        context.status != "active"
+        or not context.jira_sprint_id
+        or context.migration_status in ("pending", "failed")
+    ):
+        return None
+    path = draft_commands.draft_path(vault, sprint_name, developer)
+
+    with locking.lock_for(path):
+        metadata, _body = draft_commands.load_draft(path)
+        task = intake.find_task(metadata, task_id)
+        if task is None or task.get("state") != "approved":
+            return None
+        gate = plan_engine.review_gate(metadata)
+        blocked = {
+            plan_engine.GATE_OVERLOAD_UNCONSENTED,
+            plan_engine.GATE_CONSENT_STALE,
+            plan_engine.GATE_ZERO_CAPACITY,
+        }
+        if blocked & set(gate.reasons):
+            jira = task.get("jira") if isinstance(task.get("jira"), dict) else {}
+            jira["write_status"] = "gated"
+            jira["gate_reason"] = "overload_consent_required"
+            jira["last_error"] = "overload_consent_required"
+            task["jira"] = jira
+            capture.finish(metadata, actor=task.get("assignee") or developer, material_change=False)
+            capture.validate_and_save(path, metadata)
+            warnings.append(
+                f"{task_id} is approved but gated: the plan is over capacity without consent "
+                "for the current plan version"
+            )
+            return {"status": "gated", "gate_reason": "overload_consent_required"}
+        config = writer.load_config(vault, config_path)
+        transport = writer.transport_for()
+        from . import review as review_commands
+
+        record = review_commands.load_review(
+            review_commands.review_path(vault, sprint_name)
+        )
+
+        def persist() -> None:
+            capture.finish(metadata, actor=writer.ACTOR, material_change=False)
+            draft_commands.save_draft(path, metadata)
+
+        try:
+            result = writer.write_task(
+                vault=vault,
+                sprint=context,
+                config=config,
+                metadata=metadata,
+                task=task,
+                record=record,
+                transport=transport,
+                dry_run=False,
+                retries=1,
+                persist=persist,
+            )
+        except Exception as exc:  # the approval must survive a writer fault
+            warnings.append(
+                f"{task_id} is approved but the immediate write failed "
+                f"({type(exc).__name__}); the scheduler retries it"
+            )
+            return {"status": "failed", "error_class": type(exc).__name__}
+    return result.to_data()
+
+
 def confirm(
     vault: Path,
     *,
@@ -808,12 +1624,30 @@ def confirm(
             )
         _seeded_guard(task, task_id=task_id, developer=developer_name)
         confirmation = task.get("assignee_confirmation") or {}
-        if confirmation.get("state") == "confirmed" and task.get("state") == "ready":
-            return {"task": task, "already": True, "missing": [], "became_ready": False}
+        self_consent = (
+            task.get("manager_consent") == "pending"
+            and task.get("consent_source") == "self_consent"
+            and task.get("self_consented") is True
+        )
+        done_states = ("approved", "written") if self_consent else ("ready",)
+        if confirmation.get("state") == "confirmed" and task.get("state") in done_states:
+            return {
+                "task": task,
+                "already": True,
+                "missing": [],
+                "became_ready": False,
+                "approved": self_consent,
+            }
         missing = intake.missing_fields(task, developer_name)
         if missing:
             intake.refresh_pending(metadata, at=now)
-            return {"task": task, "already": False, "missing": missing, "became_ready": False}
+            return {
+                "task": task,
+                "already": False,
+                "missing": missing,
+                "became_ready": False,
+                "approved": False,
+            }
         task["assignee_confirmation"] = {"state": "confirmed", "at": now, "note": None}
         capture.audit(
             metadata,
@@ -832,7 +1666,24 @@ def confirm(
                 code="DEDUP_REQUIRED",
                 details={"task_id": task_id, "reasons": blocking},
             )
-        if task.get("state") == "drafting":
+        if self_consent:
+            # The manager's creation is the consent; confirming it completes the
+            # self-consent and approves the task without opening a review batch.
+            task["manager_consent"] = "approved"
+            task["manager_consent_by"] = str(task.get("creator") or "")
+            task["manager_consent_at"] = now
+            task["consent_source"] = "self_consent"
+            task["state"] = "approved"
+            task["consent_hash"] = plan_engine.task_hash(task)
+            capture.audit(
+                metadata,
+                actor=actor_name,
+                role="developer",
+                action="task.approved",
+                task_id=task_id,
+                detail="assignee confirmation completed the manager's self-consent",
+            )
+        elif task.get("state") == "drafting":
             allowed, why = model.transition_allowed("drafting", "ready", "developer")
             if not allowed:
                 raise TaskError(
@@ -859,6 +1710,7 @@ def confirm(
             "already": False,
             "missing": [],
             "became_ready": became_ready,
+            "approved": self_consent,
         }
 
     if effective_dry_run:
@@ -880,6 +1732,7 @@ def confirm(
                         "path": str(path),
                         "task_id": task_id,
                         "missing_fields": outcome["missing"],
+                        "approve": outcome.get("approved", False),
                         "next_revision": metadata.get("revision"),
                     }
                 ]
@@ -916,10 +1769,31 @@ def confirm(
     if outcome["already"]:
         warnings.append(f"task {task_id} was already confirmed; nothing changed")
         return envelope.ok(
-            f"{task_id} is already confirmed and ready",
+            f"{task_id} is already confirmed and {outcome['task'].get('state')}",
             data=capture.task_data(path, metadata, task_id=task_id),
             warnings=warnings,
         )
+
+    write: dict[str, Any] | None = None
+    if outcome.get("approved"):
+        write = _confirm_write(vault, sprint_name, developer_name, task_id, warnings=warnings)
+        metadata, _body = draft_commands.load_draft(path)
+        stored = intake.find_task(metadata, task_id) or outcome["task"]
+        data = capture.task_data(
+            path,
+            metadata,
+            task_id=task_id,
+            question=capture.question_for(metadata, task_id),
+            extra={"write": write, "state": stored.get("state")},
+        )
+        gate = (stored.get("jira") or {}).get("gate_reason")
+        message = (
+            f"{developer_name} confirmed {task_id}; it is approved"
+            + (f" and gated on {gate}" if gate else "")
+        )
+        if write is not None:
+            message += f"; immediate write {write.get('status')}"
+        return envelope.ok(message, data=data, warnings=warnings)
 
     if outcome["became_ready"]:
         warnings.extend(
@@ -969,8 +1843,11 @@ def request_change(
             )
         _seeded_guard(task, task_id=task_id, developer=developer_name)
         confirmation = task.get("assignee_confirmation") or {}
-        if confirmation.get("state") == "change_requested" and task.get("state") == "drafting":
-            return {"task": task, "already": True, "reopened": False}
+        already = (
+            confirmation.get("state") == "change_requested"
+            and str(confirmation.get("note") or "") == str(note).strip()
+            and task.get("state") == "drafting"
+        )
         task["assignee_confirmation"] = {
             "state": "change_requested",
             "at": now,
@@ -999,7 +1876,7 @@ def request_change(
         )
         intake.refresh_pending(metadata, at=now)
         capture.finish(metadata, actor=actor_name, material_change=False)
-        return {"task": task, "already": False, "reopened": reopened}
+        return {"task": task, "already": already, "reopened": reopened}
 
     if effective_dry_run:
         metadata, _body = draft_commands.load_draft(path)
@@ -1031,7 +1908,18 @@ def request_change(
             capture.validate_and_save(path, metadata)
 
     if outcome["already"]:
-        warnings.append(f"task {task_id} already has a change request; nothing changed")
+        warnings.append(f"task {task_id} already has this change request; nothing changed")
+    else:
+        creator = str(outcome["task"].get("creator") or "")
+        if creator and creator != developer_name:
+            _send_dm(
+                creator,
+                f"{developer_name} requested a change to {task_id} in {sprint_name}: "
+                f"{str(note).strip()}\n"
+                "The task stayed drafting; correct its content and the assignee confirms it.",
+                warnings=warnings,
+                what="change-request notification",
+            )
     return envelope.ok(
         f"recorded the change request on {task_id}; it stays drafting until you confirm",
         data=capture.task_data(
