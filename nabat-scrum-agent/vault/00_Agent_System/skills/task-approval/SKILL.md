@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -17,8 +17,9 @@ review (`review open`, `review accept`, `review accept-all`, `review edit`,
 `review send-back`, `review cancel-task`, `review show`, `review status`,
 `review exempt`, and the scheduler's `review expire`). It also installs the
 opening of the carry-over review (`carry open`, `carry propose`, `carry
-status`). Peer escalation, carry-over **decisions**, and metrics/faults are
-later tickets; do not invent their commands.
+status`). It also owns the peer escalation decision (`request override`,
+`request extend`, `request cancel`). Carry-over **decisions** and
+metrics/faults are later tickets; do not invent their commands.
 
 The review flow owns the batched manager report. It computes the active set and
 what "ready" means, sends the report at the right moment, opens primary and
@@ -40,7 +41,8 @@ grants nothing.
 
 The helper re-checks `MM_ADMIN_USERS` under the lock. Your guard is the user
 experience, not the enforcement. Self-decision exclusion and the two-admin
-deadlock belong to the later review ticket.
+deadlock are enforced for peer decisions now; the review and carry flows add
+their own checks in later tickets.
 
 ## Commands
 
@@ -65,6 +67,9 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Read batch/exception counts | `review status --sprint "<Sprint name>"` |
 | Exempt a developer with a reason | `review exempt --sprint "<Sprint name>" --admin <admin> --developer <dev> --reason "<why>"` |
 | Expire undecided batches at close (scheduler) | `review expire --sprint "<Sprint name>" [--now <ISO>] [--dry-run]` |
+| Override a missed peer deadline | `request override --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>" [--base-revision <n>] [--dry-run]` |
+| Extend a missed peer deadline once | `request extend --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> [--dry-run]` |
+| Cancel an escalated peer request | `request cancel --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>" [--dry-run]` |
 | Open the closing sprint's carry-over review | `carry open --sprint "<Sprint name>" [--now <ISO>] [--send\|--no-send]` |
 | Supply a proposal for an absent developer | `carry propose --sprint "<Sprint name>" --admin <admin> --developer <dev> --task-id <id> --kind <valid\|reduced\|extend\|blocked\|scope_changed> [--hours <n>] [--note "<reason>"]` |
 | Read the carry-over review | `carry status --sprint "<Sprint name>" [--now <ISO>]` |
@@ -194,6 +199,64 @@ ledger and DM recovery arrive in #30.
 **Dry run.** `--dry-run` computes the gate, batches, and report and sends
 nothing; relay `details.planned`. `--no-send` stores the report without posting.
 
+## Peer escalation decisions
+
+**When.** At the first reminder sweep at/after a peer request's deadline with no
+target response, the scheduler records `state: escalated` and `escalated_at`,
+and DMs every admin the request summary and the target's current capacity
+snapshot. That DM is private; never post it to the team channel. A
+question-only reply from the target is relayed to the creator and does not move
+the deadline, so the request still escalates.
+
+**Only an escalated request is decidable.** `request override`, `request
+extend`, and `request cancel` all refuse any other state with
+`REQUEST_NOT_ESCALATED` before the deadline and `ALREADY_DECIDED` after a
+terminal outcome (accepted, overridden, declined, cancelled, or expired).
+**First valid action wins.** A later action returns `ALREADY_DECIDED` with the
+current state; never retry a different decision.
+
+**Override.** `request override` creates a new `<target>-T<n>` in the target's
+Draft **without acceptance**: `origin: peer-assigned`, `peer_override: true`,
+`override_by/at/reason`, `manager_consent: approved`,
+`consent_source: peer_override`, and `state: approved`. The request becomes
+`overridden` with the task id and the reason. The target gets one private DM
+with the content, the capacity impact, and the reason. **Overload consent is
+still required:** if the task pushes the target over capacity without a consent
+bound to the current plan version, the task stays approved but is gated on
+`overload_consent_required` (`jira.write_status: gated`), and the DM says so.
+The target's refusal is silence; a manager reduces the hours
+(`task edit --field hours_needed`) or cancels (`task cancel`) the task. An
+override never records overload consent for the target.
+
+**Extend.** `request extend` moves the deadline to the close of the next working
+day (skipping non-workdays, team holidays, and the target's declared full days
+off), sets `extended: true`, and returns the request to `pending_target`. It is
+allowed exactly once: a second attempt returns `REQUEST_ALREADY_EXTENDED`. The
+sweep schedules a fresh 09:00 reminder on the new deadline day. If the new
+deadline is missed too, the request escalates again and may be overridden or
+cancelled, but not extended again.
+
+**Cancel.** `request cancel` closes the request with
+`cancellation_reason: manager_cancelled` and the manager's reason in `note`. No
+task is created.
+
+**Declines and other terminal states.** A declined request cannot be
+overridden; `request override` returns `ALREADY_DECIDED` and the manager creates
+a manager-assigned task through `task add` instead. An accepted, written,
+expired, or cancelled request is likewise refused; a manager cannot revive it.
+
+**Self-decision exclusion.** The decider is re-checked against the creator and
+the target. An admin who is the creator or target is excluded when another admin
+exists (`SELF_DECISION_EXCLUDED`); if they are the only admin, the helper
+returns `ADMIN_DEADLOCK`, leaves the request escalated, and approves nothing
+automatically. Never work around the deadlock by editing a Draft or
+`MM_ADMIN_USERS`.
+
+**Relay.** Report the winning action, the target task id and state, the gate (if
+any), and the next reminder. Never post the capacity, the reason, or the
+decision to a team channel; the target and admins are private audiences.
+
+
 ## Carry-over review
 
 **Opening.** `carry open` opens the **closing** sprint's review at 09:00 sprint
@@ -303,6 +366,15 @@ is never written, and is not carried over.
   accept, edit, or cancel the escalated batch.
 - `ALREADY_DECIDED` — name the winner from `details.winner`; never apply a second
   decision to the same batch.
+- `REQUEST_NOT_ESCALATED` — the peer request has not missed its deadline yet, or
+  it is still waiting on the target/counter. Do not override, extend, or cancel
+  it before the sweep escalates it.
+- `REQUEST_ALREADY_EXTENDED` — a peer deadline is extended exactly once. Decide
+  override or cancel instead; never edit `deadline_at` by hand.
+- `SELF_DECISION_EXCLUDED` — the admin is the creator or target of the peer
+  request. Another admin must decide it; do not retry as the same person.
+- `ADMIN_DEADLOCK` — the only admin is the creator or target. Leave the request
+  escalated and tell management; never auto-approve or edit `MM_ADMIN_USERS`.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
 - `CARRY_NOT_FOUND` — no carry-over review exists for the closing sprint yet.
   Run `carry open` on the scheduled working day; do not create the file by hand.

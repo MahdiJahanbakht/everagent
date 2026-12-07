@@ -19,11 +19,13 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .. import capacity as capacity_engine
-from .. import envelope, feature, locking, notify, rbac, review as review_engine
+from .. import envelope, feature, locking, model, notify, peer as peer_engine, rbac
+from .. import review as review_engine
 from .. import scheduler as calendar
 from ..errors import LockTimeout, TaskError
 from ..transports import mattermost
 from . import capacity as capacity_commands
+from . import capture as capture_commands
 from . import draft as draft_commands
 from . import review as review_commands
 
@@ -367,6 +369,184 @@ def _provisional_reminders(
     return reminders
 
 
+def _escalate_overdue(
+    vault: Path,
+    context: Mapping[str, Any],
+    drafts: dict[str, dict[str, Any]],
+    *,
+    now: datetime,
+    dry_run: bool,
+    warnings: list[str],
+) -> list[dict[str, Any]]:
+    """Mark every missed target deadline escalated; return what changed.
+
+    The state change is the sweep's one write outside the ledger: a request
+    that nobody answered must stop looking like it is still waiting. A closed
+    sprint is handled by ``request status`` (sprint_closed), so it is skipped.
+    """
+    if now.date() >= context["end_date"]:
+        return []
+    escalated: list[dict[str, Any]] = []
+    for creator in sorted(drafts):
+        metadata = drafts[creator]
+        for request in peer_engine.ordered_requests(metadata):
+            if not peer_engine.is_target_overdue(request, now):
+                continue
+            record = {
+                "action": "escalate_request",
+                "request_id": request.get("id"),
+                "creator": creator,
+                "target": request.get("target"),
+                "deadline_at": request.get("deadline_at"),
+                "already_escalated": False,
+            }
+            if dry_run:
+                escalated.append(record)
+                continue
+            path = draft_commands.draft_path(vault, str(context["name"]), creator)
+            try:
+                with locking.lock_for(path):
+                    stored_metadata, _body = draft_commands.load_draft(path)
+                    stored = peer_engine.find_request(stored_metadata, str(request.get("id")))
+                    if stored is None or not peer_engine.is_target_overdue(stored, now):
+                        continue
+                    at = model.now_iso()
+                    peer_engine.mark_escalated(stored, at=at)
+                    capture_commands.audit(
+                        stored_metadata,
+                        actor="scheduler",
+                        role="scheduler",
+                        action="request.escalated",
+                        task_id=str(stored.get("id")),
+                        detail=f"no target response by {stored.get('deadline_at')}",
+                    )
+                    capture_commands.finish(
+                        stored_metadata, actor="scheduler", material_change=False
+                    )
+                    capture_commands.validate_and_save(path, stored_metadata)
+                    drafts[creator] = stored_metadata
+                    record["escalated_at"] = at
+                    record["revision"] = stored_metadata.get("revision")
+            except TaskError as exc:
+                warnings.append(
+                    f"{request.get('id')}: could not record escalation ({exc.message})"
+                )
+                continue
+            escalated.append(record)
+    return escalated
+
+
+def _peer_reminders(
+    context: Mapping[str, Any],
+    drafts: Mapping[str, Mapping[str, Any]],
+    mapping: Mapping[str, Mapping[str, Any]],
+    admins: Sequence[str],
+    *,
+    now: datetime,
+) -> list[notify.Reminder]:
+    """Target deadline, creator counter deadline, and admin escalation DMs."""
+    reminders: list[notify.Reminder] = []
+    sprint = str(context["name"])
+    escalation_deadline = calendar.deadline_end(context["end_date"], context["timezone"])
+    for creator in sorted(drafts):
+        metadata = drafts[creator]
+        for request in peer_engine.ordered_requests(metadata):
+            request_id = str(request.get("id"))
+            state = request.get("state")
+            target = rbac.normalize(request.get("target"))
+            target_metadata = drafts.get(target)
+            capacity = peer_engine.capacity_snapshot(target_metadata)
+
+            if state == "pending_target":
+                deadline = peer_engine.target_deadline(request, now)
+                due_at = peer_engine.target_reminder_moment(request, now)
+                if deadline is not None and due_at is not None and now < deadline:
+                    reminders.append(
+                        notify.Reminder(
+                            sprint=sprint,
+                            flow="peer",
+                            kind="peer_deadline",
+                            recipient=target,
+                            due_at=due_at,
+                            deadline=deadline,
+                            window=_preferred_window(mapping, target),
+                            sequence=request_id,
+                            payload={
+                                "action": "peer_deadline",
+                                "request_id": request_id,
+                                "creator": creator,
+                                "target": target,
+                                "title": request.get("title"),
+                                "hours_needed": request.get("hours_needed"),
+                                "deadline_at": request.get("deadline_at"),
+                            },
+                        )
+                    )
+            elif state == "target_countered":
+                deadline = peer_engine.creator_deadline(request, now)
+                due_at = peer_engine.creator_reminder_moment(request, now)
+                if deadline is not None and due_at is not None and now < deadline:
+                    counter = request.get("counter")
+                    reminders.append(
+                        notify.Reminder(
+                            sprint=sprint,
+                            flow="peer",
+                            kind="peer_counter_deadline",
+                            recipient=creator,
+                            due_at=due_at,
+                            deadline=deadline,
+                            window=_preferred_window(mapping, creator),
+                            sequence=request_id,
+                            payload={
+                                "action": "peer_counter_deadline",
+                                "request_id": request_id,
+                                "creator": creator,
+                                "target": target,
+                                "title": request.get("title"),
+                                "counter_hours": counter.get("hours_needed")
+                                if isinstance(counter, Mapping)
+                                else None,
+                                "deadline_at": deadline.isoformat(),
+                            },
+                        )
+                    )
+
+            overdue = state == "escalated" or (
+                state == "pending_target" and peer_engine.is_target_overdue(request, now)
+            )
+            if not overdue:
+                continue
+            deadline = peer_engine.target_deadline(request, now)
+            if deadline is None:
+                continue
+            payload = {
+                "action": "peer_escalation",
+                "request_id": request_id,
+                "creator": creator,
+                "target": target,
+                "title": request.get("title"),
+                "hours_needed": request.get("hours_needed"),
+                "deadline_at": request.get("deadline_at"),
+                "escalated_at": request.get("escalated_at"),
+                "capacity": capacity,
+            }
+            for admin in admins:
+                reminders.append(
+                    notify.Reminder(
+                        sprint=sprint,
+                        flow="peer",
+                        kind="peer_escalation",
+                        recipient=admin,
+                        due_at=deadline,
+                        deadline=escalation_deadline,
+                        window=_preferred_window(mapping, admin),
+                        sequence=request_id,
+                        payload=payload,
+                    )
+                )
+    return reminders
+
+
 def _parse_moment(value: Any, timezone: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -380,6 +560,28 @@ def _parse_moment(value: Any, timezone: Any) -> datetime | None:
 
 
 # ── Message copy (fixed skeletons, never posted to the team channel) ────────
+
+
+def _hours_text(value: Any) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "—"
+    number = float(value)
+    return f"{int(number)}h" if number.is_integer() else f"{number}h"
+
+
+def _capacity_line(capacity: Any) -> str:
+    if not isinstance(capacity, Mapping) or capacity.get("capacity_hours") is None:
+        return "Target capacity: not computed yet"
+    utilization = capacity.get("utilization_pct")
+    utilization_text = "—" if utilization is None else f"{utilization}%"
+    line = (
+        f"Target capacity: planned {_hours_text(capacity.get('planned_hours'))} / "
+        f"{_hours_text(capacity.get('capacity_hours'))} · utilization {utilization_text} "
+        f"· gap {_hours_text(capacity.get('gap_hours'))}"
+    )
+    if capacity.get("overload"):
+        line += " (over capacity; overload consent is still required)"
+    return line
 
 
 def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any]) -> str:
@@ -401,6 +603,12 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
         lines.append(f"Nabat · {sprint} review waiting")
     elif "day2_escalation" in actions:
         lines.append(f"Nabat · {sprint} day-2 escalation")
+    elif "peer_deadline" in actions:
+        lines.append(f"Nabat · {sprint} peer request deadline")
+    elif "peer_counter_deadline" in actions:
+        lines.append(f"Nabat · {sprint} counter reply due")
+    elif "peer_escalation" in actions:
+        lines.append(f"Nabat · {sprint} peer escalation")
     elif "provisional_sprint" in actions:
         lines.append(f"Nabat · provisional sprint {sprint}")
     else:  # pragma: no cover - catalogue guard
@@ -469,6 +677,58 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
                 f"Sprint {head.payload.get('provisional_sprint')} is not registered yet, "
                 f"but these Drafts exist: {developers}. Register it or move the Drafts."
             )
+        elif action == "peer_deadline":
+            lines.append("Peer requests that still wait on you:")
+            for item in entries:
+                payload = item.payload
+                lines.append(
+                    f"- {payload.get('request_id')} from {payload.get('creator')} · "
+                    f"{payload.get('title')} · "
+                    f"{_hours_text(payload.get('hours_needed'))} · "
+                    f"deadline {payload.get('deadline_at')}"
+                )
+            lines.append(
+                "Accept, counter once, or decline before the deadline. A question does "
+                "not move the deadline: ask it with request question."
+            )
+        elif action == "peer_counter_deadline":
+            lines.append("Your counter replies are due:")
+            for item in entries:
+                payload = item.payload
+                lines.append(
+                    f"- {payload.get('request_id')} · {payload.get('title')} · "
+                    f"counter {_hours_text(payload.get('counter_hours'))} · "
+                    f"deadline {payload.get('deadline_at')}"
+                )
+            lines.append(
+                "Accept a counter with request accept-counter or withdraw the request."
+            )
+        elif action == "peer_escalation":
+            lines.append(
+                "A peer request missed its deadline and needs a manager decision. "
+                "This is private to admins; it was not posted to the team channel."
+            )
+            for item in entries:
+                payload = item.payload
+                lines.append("")
+                lines.append(
+                    f"- {payload.get('request_id')} · {payload.get('creator')} → "
+                    f"{payload.get('target')} · {_hours_text(payload.get('hours_needed'))} "
+                    f"· deadline {payload.get('deadline_at')}"
+                )
+                lines.append(f"  Work: {payload.get('title')}")
+                lines.append(f"  {_capacity_line(payload.get('capacity'))}")
+                lines.append(
+                    f"  Override: request override --request-id {payload.get('request_id')} "
+                    "--reason \"<why>\""
+                )
+                lines.append(
+                    f"  Extend once: request extend --request-id {payload.get('request_id')}"
+                )
+                lines.append(
+                    f"  Cancel: request cancel --request-id {payload.get('request_id')} "
+                    "--reason \"<why>\""
+                )
 
     references = [f"ref: {item.ref}" for item in items]
     return "\n".join(lines + ([""] if references else []) + references)
@@ -639,8 +899,13 @@ def _build_reminders(
     now: datetime,
     admins: Sequence[str],
     mapping: Mapping[str, Mapping[str, Any]],
-) -> list[notify.Reminder]:
+    dry_run: bool,
+) -> tuple[list[notify.Reminder], list[dict[str, Any]], list[str]]:
     drafts = review_commands.load_drafts(vault, str(context["name"]))
+    warnings: list[str] = []
+    escalated = _escalate_overdue(
+        vault, context, drafts, now=now, dry_run=dry_run, warnings=warnings
+    )
     exemptions = review_commands.load_exemptions(vault, str(context["name"]))
     exempt = review_commands._exempt_developers(exemptions)
     readiness = {
@@ -657,7 +922,8 @@ def _build_reminders(
         context, record, admins, mapping, now=now
     )
     reminders += _escalation_reminders(context, readiness, record, admins, mapping)
-    return reminders
+    reminders += _peer_reminders(context, drafts, mapping, admins, now=now)
+    return reminders, escalated, warnings
 
 
 def sweep(
@@ -709,13 +975,15 @@ def sweep(
     try:
         for context in contexts:
             local_now = now.astimezone(context["timezone"])
-            reminders = _build_reminders(
+            reminders, escalated, build_warnings = _build_reminders(
                 vault,
                 context,
                 now=local_now,
                 admins=admins,
                 mapping=team,
+                dry_run=effective_dry_run,
             )
+            warnings.extend(build_warnings)
             processed, sprint_warnings = _process(
                 vault,
                 context,
@@ -730,6 +998,7 @@ def sweep(
                 {
                     "sprint": str(context["name"]),
                     "reminders": len(reminders),
+                    "escalated": escalated,
                     "counts": _summarise(processed),
                 }
             )

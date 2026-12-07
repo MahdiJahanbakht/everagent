@@ -59,6 +59,21 @@ CATALOGUE: dict[str, dict[str, Any]] = {
         "due": "09:00 on the second sprint day",
         "audience": "admin",
     },
+    "peer_deadline": {
+        "flow": "peer",
+        "due": "09:00 on the peer request's deadline day",
+        "audience": "target",
+    },
+    "peer_counter_deadline": {
+        "flow": "peer",
+        "due": "09:00 on the creator's counter reply deadline day",
+        "audience": "developer",
+    },
+    "peer_escalation": {
+        "flow": "peer",
+        "due": "the first sweep at/after a missed peer deadline",
+        "audience": "admin",
+    },
     "provisional_sprint": {
         "flow": "provisional",
         "due": "09:00 while Drafts target an unregistered sprint",

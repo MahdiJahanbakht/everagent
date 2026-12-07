@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, relay a target's question without moving the deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -21,7 +21,8 @@ commands `task add`, `task list`, `task edit`, `task cancel`, `task confirm`,
 capacity commands `capacity compute`, `capacity declare`, and `capacity
 remove`, the read-only `plan show` and `plan check`, `consent overload`, the
 peer commands `request create`, `request accept`, `request counter`, `request
-accept-counter`, `request decline`, `request withdraw`, and `request status`,
+accept-counter`, `request decline`, `request question`, `request withdraw`, and
+`request status`,
 the admin template commands `template ingest`, `template status`, and `template
 reset`, and the dedup commands `dedup search`, `dedup resolve`, `dedup
 escalate`, and `dedup show`, plus the developer side of carry-over
@@ -104,6 +105,7 @@ logs are on stderr.
 | Counter a peer request once | `request counter --sprint "<Sprint name>" --request-id <id> [--hours <n>] [--scope-note "<note>"] --actor <sender>` |
 | Accept the counter | `request accept-counter --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
 | Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
+| Ask the creator a question | `request question --sprint "<Sprint name>" --request-id <id> --question "<text>" --actor <sender>` |
 | Withdraw my request | `request withdraw --sprint "<Sprint name>" --request-id <id> [--reason "<why>"] --actor <sender>` |
 | Read one request | `request status --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
 | Answer a carry-over DM | `carry collect --sprint "<Sprint name>" --developer <sender> --reply "<text>" [--confirm] --actor <sender>` |
@@ -401,6 +403,20 @@ The creator never sees the target's capacity data, only the outcome.
 - `request decline` is terminal. It reveals no reason to anyone but the target,
   cannot be overridden, and the same content cannot be sent to that target
   again in the same sprint (`REQUEST_DECLINED_BEFORE`).
+- `request question` relays a question-only reply to the creator, privately and
+  with the deadline unchanged. It is not an answer: the request stays
+  `pending_target` (or `target_countered`) and still escalates if the deadline
+  passes. Never treat a question as accept, counter, or decline, and never move
+  the deadline yourself.
+
+**Deadline and escalation.** The deadline is the close of the next working
+day's window after delivery. The scheduler sends one target reminder at 09:00 on
+the deadline day; at the first sweep at/after a missed deadline the request
+becomes `escalated` and every admin is DMed privately with the request and the
+target's capacity snapshot. Managers then override, extend once, or cancel in
+`task-approval`; the target does not act on an escalated request. On an
+override the task appears approved in the target's Draft with manager consent,
+but overload consent is still the target's own decision.
 
 **Withdraw and cancellation.** The creator may `request withdraw` while the
 request is pending, countered, or escalated and no task exists. After
@@ -409,10 +425,9 @@ request and lazily cancels open ones when the sprint closed or switched to
 Kanban, the target was exempted or removed, or a counter deadline passed; it
 also refuses a Kanban sprint for every other peer command.
 
-**Not in scope here.** Deadline reminders, a question-only reply relay,
-escalation to managers, and manager override/extend belong to the scheduler and
-approval tickets. Never invent those commands, and never send a reminder
-yourself.
+**Not in scope here.** Reminder delivery, escalation state changes, and the
+manager override/extend/cancel decisions belong to the scheduler and approval
+skills. Never invent those commands, and never send a reminder yourself.
 
 ## Procedure
 
