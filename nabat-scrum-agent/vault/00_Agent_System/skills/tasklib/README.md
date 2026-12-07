@@ -32,6 +32,33 @@ schema, ids, task/request/audit shapes, template version, derived state, planned
 hours, consent binding, and the body render; a hand-edited body is a warning
 (the next write regenerates it), not canonical data.
 
+## Capacity
+
+`capacity` derives the developer's available hours from the real sprint window:
+Saturday–Wednesday by default, 9 hours per working day, the first working day
+reserved for ceremony, team holidays from
+`01_Sprints/<Sprint>/planning/calendar.yaml`, and personal declarations in the
+Draft. The defaults live under `capacity:` in `config.yaml`; an absent block
+means the same defaults.
+
+```bash
+python3 .../cli.py capacity compute --sprint Sprint-12 --developer jane.doe
+python3 .../cli.py capacity declare --sprint Sprint-12 --developer jane.doe --date 2026-12-06 --hours 4.5
+python3 .../cli.py capacity remove  --sprint Sprint-12 --developer jane.doe --date 2026-12-06
+```
+
+`compute` persists `capacity_hours`, `capacity_status`, `capacity_basis`
+(including the full snapshot), `planned_hours`, and `utilization_pct` under the
+Draft's record lock and appends `capacity.computed` to the audit. `declare` and
+`remove` audit the change and mark the snapshot `stale`; run `compute` again to
+refresh it. `draft show` returns a `capacity` view with capacity, planned hours,
+utilization, headroom, overload, and status once a snapshot exists.
+
+Warnings are machine codes in the helper result (`zero_capacity`,
+`ceremony_exceeds_workdays`, `declared_day_outside_window`,
+`declared_day_on_non_working_day`, `duplicate_declaration`,
+`team_holiday_on_non_working_day`) with a human message in the envelope.
+
 ## The envelope
 
 Exactly one JSON document on stdout, nothing else:

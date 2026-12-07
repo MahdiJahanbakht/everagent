@@ -22,6 +22,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
         sys.path.insert(0, _skills)
 
 from tasklib import diagnostics, envelope, manifest, paths
+from tasklib.commands import capacity as capacity_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
 from tasklib.commands import sample as sample_commands
@@ -94,6 +95,49 @@ def build_parser() -> Parser:
     draft_validate.add_argument("--actor", required=True, help="Mattermost username of the reader")
     draft_validate.add_argument("--developer", default=None, help="developer whose Draft to validate (admin only)")
 
+    capacity = root.add_parser("capacity", help="compute a developer's sprint capacity and declarations")
+    capacity_verbs = capacity.add_subparsers(dest="verb", required=True)
+
+    capacity_compute = capacity_verbs.add_parser(
+        "compute", help="compute and persist the capacity snapshot for one Draft"
+    )
+    capacity_compute.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    capacity_compute.add_argument("--sprint", required=True, help="registry sprint name or number")
+    capacity_compute.add_argument("--developer", required=True, help="developer whose Draft to compute")
+    capacity_compute.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    capacity_compute.add_argument("--today", default=None, help="today as YYYY-MM-DD (fixed clock)")
+    capacity_compute.add_argument("--timezone", dest="timezone_name", default=None, help="IANA sprint timezone")
+    capacity_compute.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    capacity_compute.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    capacity_compute.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    capacity_declare = capacity_verbs.add_parser(
+        "declare", help="add or replace one declared day off"
+    )
+    capacity_declare.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    capacity_declare.add_argument("--sprint", required=True, help="registry sprint name or number")
+    capacity_declare.add_argument("--developer", required=True, help="developer whose Draft to change")
+    capacity_declare.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
+    capacity_declare.add_argument("--hours", type=float, default=None, help="off hours (default: 9)")
+    capacity_declare.add_argument("--kind", default=None, help="full | partial")
+    capacity_declare.add_argument("--reason", default=None, help="why the day is off")
+    capacity_declare.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    capacity_declare.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    capacity_declare.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    capacity_declare.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    capacity_remove = capacity_verbs.add_parser(
+        "remove", help="remove one declared day off"
+    )
+    capacity_remove.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    capacity_remove.add_argument("--sprint", required=True, help="registry sprint name or number")
+    capacity_remove.add_argument("--developer", required=True, help="developer whose Draft to change")
+    capacity_remove.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
+    capacity_remove.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    capacity_remove.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    capacity_remove.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    capacity_remove.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -152,6 +196,46 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             actor=args.actor,
             developer=args.developer,
+        )
+
+    if args.group == "capacity" and args.verb == "compute":
+        return capacity_commands.compute(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+            today=args.today,
+            timezone_name=args.timezone_name,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "capacity" and args.verb == "declare":
+        return capacity_commands.declare(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            date_value=args.date_value,
+            actor=args.actor,
+            hours=args.hours,
+            kind=args.kind,
+            reason=args.reason,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "capacity" and args.verb == "remove":
+        return capacity_commands.remove(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            date_value=args.date_value,
+            actor=args.actor,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
         )
 
     if args.group == "sample":

@@ -154,6 +154,17 @@ sprint:
   registry: /workspace/vault/01_Sprints/sprint-registry.yaml
   timezone: ${SPRINT_TIMEZONE}        # IANA zone; set in .env (default Asia/Tehran)
 
+# ── Capacity (per-user task flow) ───────────────────────────────────────────
+# Read by the tasklib capacity helper, never by Hermes. An absent block falls
+# back to these same values. hours_per_day is fixed at 9 in v1: declare a short
+# day as partial hours off, never by changing the daily rate.
+capacity:
+  workdays: ["sat", "sun", "mon", "tue", "wed"]
+  hours_per_day: 9
+  ceremony_days: 1
+  task_hours_step: 0.5
+  utilization_decimals: 1
+
 # ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
 schedules:
   nightly-audit:

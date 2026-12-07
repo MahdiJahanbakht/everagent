@@ -40,6 +40,30 @@
       "supports_dry_run": false
     },
     {
+      "name": "capacity compute",
+      "skill": "task-intake",
+      "summary": "Compute a developer's sprint capacity from the registry window, calendar, declarations, and tasks, and persist the snapshot fields in the Draft.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "capacity declare",
+      "skill": "task-intake",
+      "summary": "Add or replace one declared full or partial day off, audit it, and mark the capacity snapshot stale.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "capacity remove",
+      "skill": "task-intake",
+      "summary": "Remove one declared day off, audit it, and mark the capacity snapshot stale.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "feature show",
       "skill": "task-approval",
       "summary": "Report the effective feature mode and where it came from.",
@@ -100,6 +124,51 @@
       "ok": false,
       "exit_code": 2,
       "description": "The sprint name is not in the registry and --provisional was not given."
+    },
+    "SPRINT_NOT_REGISTERED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint is not in the registry, so it has no dates and no capacity."
+    },
+    "SPRINT_NOT_SCRUM": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint uses the kanban method; the task flow only plans Scrum sprints."
+    },
+    "INVALID_WORKWEEK": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "capacity.workdays or calendar.workdays is empty or names a weekday outside sat..fri."
+    },
+    "INVALID_HOURS_PER_DAY": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "capacity.hours_per_day must be the fixed v1 value 9."
+    },
+    "INVALID_CONFIG": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The capacity block or config file is malformed; nothing was written."
+    },
+    "INVALID_DECLARATION": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A declared day off has an invalid date, hours, or shape; nothing was written."
+    },
+    "INVALID_CALENDAR": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "planning/calendar.yaml is malformed or has an invalid holiday entry."
+    },
+    "STALE_CAPACITY": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A gate needs a computed capacity snapshot but the inputs changed since it was computed."
+    },
+    "CONSENT_STALE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Overload consent or a consent bundle is bound to a different plan version."
     },
     "TEMPLATE_OUTDATED": {
       "ok": false,

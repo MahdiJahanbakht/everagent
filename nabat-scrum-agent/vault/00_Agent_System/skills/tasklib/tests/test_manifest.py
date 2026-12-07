@@ -83,7 +83,16 @@ class ManifestTest(CliTestCase):
             for command in self.document["commands"]
             if command.get("requires_feature")
         ]
-        self.assertEqual(sorted(gated), ["draft init", "sample"])
+        self.assertEqual(
+            sorted(gated),
+            [
+                "capacity compute",
+                "capacity declare",
+                "capacity remove",
+                "draft init",
+                "sample",
+            ],
+        )
         self.fail("FEATURE_DISABLED", "sample")
         self.ok("feature", "show")
 

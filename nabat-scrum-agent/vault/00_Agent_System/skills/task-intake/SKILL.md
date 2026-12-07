@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Create and read a developer's Draft for one sprint. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's. Unknown senders get one refusal and no file. All writes go through the deterministic draft helper.
+description: Create, read, and validate a developer's Draft for one sprint, and compute their capacity with declared days off. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -13,9 +13,10 @@ hours, state, or hashes, and you never edit a Draft or `team-mapping.yaml`
 yourself: the deterministic helper owns truth and every file write. Your job is
 to recognize the sender, call one helper command, and relay its envelope.
 
-This ticket installs three commands: `draft init`, `draft show`, and
-`draft validate`. Task capture, capacity, deduplication, submit, and review are
-later commands; do not invent them or write their values by hand.
+This ticket installs `draft init`, `draft show`, `draft validate`, and the
+capacity commands `capacity compute`, `capacity declare`, and `capacity
+remove`. Task capture, deduplication, submit, and review are later commands; do
+not invent them or write their values by hand.
 
 ## Step 0 — identity guard (always first)
 
@@ -56,6 +57,9 @@ logs are on stderr.
 | Admin opens another's Draft | add `--developer <username>` (admin only) |
 | Show my Draft and its state | `draft show --sprint "<Sprint name>" --actor <sender>` |
 | Check my Draft is valid | `draft validate --sprint "<Sprint name>" --actor <sender>` |
+| Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
+| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD [--hours 4.5] [--kind full\|partial] --actor <sender>` |
+| Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD --actor <sender>` |
 
 `draft init` is idempotent: an existing Draft is returned unchanged with
 `created: false`. Never delete or rewrite it to "start over".
@@ -73,9 +77,14 @@ logs are on stderr.
    - start → `draft init`
    - inspect → `draft show`
    - check → `draft validate`
+   - compute capacity → `capacity compute`
+   - declare a day off → `capacity declare`
+   - remove a day off → `capacity remove`
 4. **Relay the envelope.** Use `message` and the facts in `data`; never show raw
    JSON unless the sender asks. On `ok: false`, relay the message and the next
-   action in `details`.
+   action in `details`. Capacity warnings are in `warnings`; relay them in plain
+   language, including a declaration that is outside the window or on a
+   non-working day.
 
 Every command returns exactly one envelope:
 
@@ -102,6 +111,14 @@ Every command returns exactly one envelope:
 - `STALE_REVISION` — re-read with `draft show`, show the current revision, and
   ask before retrying with `--base-revision <current>`.
 - `DRAFT_NOT_FOUND` — offer `draft init` for that sprint.
+- `SPRINT_NOT_REGISTERED` — the sprint has no dates yet, so capacity is
+  `pending`; offer `draft init`/registration before computing.
+- `SPRINT_NOT_SCRUM` — the task flow only plans Scrum sprints; do not force a
+  number.
+- `INVALID_WORKWEEK` / `INVALID_HOURS_PER_DAY` / `INVALID_CONFIG` /
+  `INVALID_CALENDAR` / `INVALID_DECLARATION` — relay the configuration problem
+  in plain language; never edit `config.yaml`, `calendar.yaml`, or the Draft by
+  hand to work around it.
 - `DRAFT_INVALID` / `TEMPLATE_OUTDATED` / `TEMPLATE_TOO_NEW` — relay
   `details.errors` in plain language and point to the next action. Never edit
   the frontmatter or body by hand to make validation pass.
@@ -120,8 +137,8 @@ Every command returns exactly one envelope:
   once, then act on the answer.
 - **Never expose another developer's Draft** to a non-admin sender. Do not echo
   task titles or capacity from a Draft the sender may not read.
-- **No capacity or review talk yet.** This ticket only creates, reads, and
-  validates the Draft; do not promise a capacity number, a manager approval, or
-  a Jira issue.
+- **No review talk yet.** This ticket computes capacity and declares days off;
+  do not promise a manager approval or a Jira issue, and never consent to
+  overload on the developer's behalf.
 - **No Git commit per command.** A Draft write is one atomic file write; Git
   checkpoints arrive with the later capture flow.
