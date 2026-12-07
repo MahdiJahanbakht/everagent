@@ -215,12 +215,20 @@ tasks:
       write_status: "pending"      # pending | writing | written | failed | partial | gated | blocked | cancelled | verification_pending
       pending_action: null         # null | create | update | cancel | attach | verify
       gate_reason: null
-      cancel_mode: null            # transition | comment_only
+      cancel_mode: null            # transition | comment_only | vault_only | already
+      cancel_reason: null          # free text; used only for the Nabat-Cancel comment
       written_at: null
       last_error: null
+      error_class: null            # permission | transient | validation | not_found | conflict | partial | unknown
       attempts: 0
+      consecutive_failures: 0
+      write_stuck: false           # set after three consecutive retryable failures
+      last_attempt_at: null
+      permission_reported_at: null # 24h report cooldown per task
+      notified: []                 # dedupe keys for already-sent failure notifications
       overview_sync: null          # null | pending | done
       vault_sync: null             # null | pending | done
+      draft_sync: null             # null | pending | done | failed
     carry:
       from_sprint: null
       original_hours: null

@@ -491,9 +491,49 @@ def build_parser() -> Parser:
         "--late", action="store_true", help="flag the write as late manager consent"
     )
     tasks_write.add_argument(
+        "--retries",
+        type=int,
+        default=1,
+        help="in-run retries for a transient or unknown failure (default: 1)",
+    )
+    tasks_write.add_argument(
         "--config", dest="config_path", default=None, help="path to config.yaml"
     )
     tasks_write.add_argument("--dry-run", action="store_true", help="read and plan only; write nothing")
+
+    tasks_post_approve = tasks_verbs.add_parser(
+        "post-approve",
+        help="admin-only post-approval edit of the summary and the managed block",
+    )
+    tasks_post_approve.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    tasks_post_approve.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_post_approve.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    tasks_post_approve.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    tasks_post_approve.add_argument(
+        "--field",
+        required=True,
+        help="title | cause | proposed_solution | acceptance_criteria | hours_needed",
+    )
+    tasks_post_approve.add_argument("--value", required=True, help="the new value")
+    tasks_post_approve.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    tasks_post_approve.add_argument(
+        "--config", dest="config_path", default=None, help="path to config.yaml"
+    )
+    tasks_post_approve.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    tasks_cancel = tasks_verbs.add_parser(
+        "cancel", help="admin-only post-approval cancellation of a written task"
+    )
+    tasks_cancel.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    tasks_cancel.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_cancel.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    tasks_cancel.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    tasks_cancel.add_argument("--reason", required=True, help="why the task is cancelled")
+    tasks_cancel.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    tasks_cancel.add_argument(
+        "--config", dest="config_path", default=None, help="path to config.yaml"
+    )
+    tasks_cancel.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     tasks_show = tasks_verbs.add_parser(
         "show", help="read every task's Jira write state without writing"
@@ -1175,6 +1215,32 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             task_id=args.task_id,
             late=args.late,
+            retries=args.retries,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "tasks" and args.verb == "post-approve":
+        return write_commands.post_approve(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            field=args.field,
+            value=args.value,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "tasks" and args.verb == "cancel":
+        return write_commands.cancel(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            reason=args.reason,
+            base_revision=args.base_revision,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )

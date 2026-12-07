@@ -278,7 +278,7 @@
     {
       "name": "tasks write",
       "skill": "task-scheduler",
-      "summary": "Scheduler-owned deterministic writer: preflight consent, dedup, sprint, project, identity, and content; create with the canonical Nabat-Draft-ID description; adopt an existing marker instead of creating a duplicate; attach only to the active Jira sprint; verify by read-back; record the key, status, audit, and sprint overview.",
+      "summary": "Scheduler-owned deterministic writer: preflight consent, dedup, sprint, project, identity, and content; create with the canonical Nabat-Draft-ID description; adopt an existing marker instead of creating a duplicate; attach only to the active Jira sprint; verify by read-back; classify permission, transient, validation, not-found, conflict, partial, and unknown failures; retry a transient failure once; record the key, status, audit, and sprint overview, and return per-deliverable notification payloads.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -286,10 +286,26 @@
     {
       "name": "tasks show",
       "skill": "task-scheduler",
-      "summary": "Read every Draft task's Jira key, write status, pending action, gate reason, and the accepted review batches without writing.",
+      "summary": "Read every Draft task's Jira key, write status, pending action, gate reason, failure class, retry counters, and the accepted review batches without writing.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false
+    },
+    {
+      "name": "tasks post-approve",
+      "skill": "task-approval",
+      "summary": "Admin-only post-approval edit: update only the summary and the managed description block through the same writer, never the reporter, issue type, status, project, sprint, or assignee; a Done or missing target blocks without creating.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "tasks cancel",
+      "skill": "task-approval",
+      "summary": "Admin-only post-approval cancellation: prefer jira.cancel_status, else a Done-category Won't Do/Cancelled/Rejected transition, else one Nabat-Cancel comment; idempotent, never deletes, and a keyless cancel is vault-only.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
     },
     {
       "name": "review open",

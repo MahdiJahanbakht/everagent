@@ -238,14 +238,33 @@ JIRA_KEYS = (
     "pending_action",
     "gate_reason",
     "cancel_mode",
+    "cancel_reason",
     "written_at",
     "last_error",
+    "error_class",
     "attempts",
+    "consecutive_failures",
+    "write_stuck",
+    "last_attempt_at",
+    "permission_reported_at",
+    "notified",
     "overview_sync",
     "vault_sync",
+    "draft_sync",
 )
 
-JIRA_OPTIONAL_KEYS = ("overview_sync", "vault_sync")
+JIRA_OPTIONAL_KEYS = (
+    "overview_sync",
+    "vault_sync",
+    "draft_sync",
+    "error_class",
+    "consecutive_failures",
+    "write_stuck",
+    "last_attempt_at",
+    "permission_reported_at",
+    "notified",
+    "cancel_reason",
+)
 
 CARRY_KEYS = (
     "from_sprint",
