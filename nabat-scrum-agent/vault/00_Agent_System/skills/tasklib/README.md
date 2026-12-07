@@ -188,7 +188,7 @@ version, and consent bundle live in `01_Sprints/<Sprint>/planning/manager-review
 A later-ready developer gets a supplemental batch; a second primary is refused.
 `accept` approves every task in the batch and records the bundle; there is no
 auto-approval. A management post failure keeps the record and returns a
-retryable `partial` warning; #30 adds the notification ledger and DM recovery.
+retryable `partial` warning; the scheduler owns DM delivery and the ledger.
 
 `edit` changes only content (`title`, `cause`, `proposed_solution`,
 `acceptance_criteria`, `hours_needed`), re-hashes the plan, recomputes capacity
@@ -201,6 +201,36 @@ closes the batch when it empties. `accept` after 00:05 on the start date is
 flagged `late_consent`. At close, `expire` cancels undecided tasks with
 `consent_expired`, writes nothing, and is idempotent. Stale plans return
 `STALE_PLAN`; a second decision returns `ALREADY_DECIDED`.
+
+## Reminder sweep
+
+`task-scheduler` owns one global cron job (`0 9,12,17 * * *`), not a job per
+user. It is window-first: each reminder has a logical due moment and is sent at
+the first sweep at/after it inside the recipient's `preferred_dm_hours` on a
+working day. A non-working due date rolls to 09:00 the next working day, and a
+reminder whose deadline passed is `skipped: deadline_passed`, never sent late.
+At most one message per flow per recipient is sent in a sweep.
+
+```bash
+python3 .../cli.py scheduler sweep
+python3 .../cli.py scheduler sweep --now 2026-12-02T09:00:00+03:30
+python3 .../cli.py scheduler sweep --dry-run
+python3 .../cli.py scheduler status
+```
+
+The catalogue is intake T-2/T-1/day 1, pending-expiry re-ask, admin
+awaiting-consent nudges at 00:05 and 09:00, the day-2 admin escalation, and
+provisional-sprint nudges. Every reminder is a private DM; nothing is posted to
+the team channel. The sweep only reminds and retries: it never approves, sends
+back, cancels, overrides, records consent, or decides.
+
+`01_Sprints/<Sprint>/planning/notifications.yaml` is append-only, keyed
+`<sprint>:<recipient>:<kind>:<due-date>:<sequence>`. `sent` means Mattermost
+returned a post id; `sending` is written before the send. A DM carries
+`ref: <ref>`; a `sending` entry older than ten minutes is recovered by searching
+the recipient's DM for that ref and adopting the existing post. If the ledger
+cannot be written, nothing is sent. A second sweep while the global lock is held
+exits without sending.
 
 ## The envelope
 

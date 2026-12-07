@@ -299,6 +299,15 @@ if ! cron_exists "sprint-lifecycle-tick"; then
         log "ERROR: failed to register sprint-lifecycle-tick cron"
     fi
 fi
+# Reminder sweep: one global job, never one job per user. The sweep reads vault
+# state, sends only due reminders as private DMs, and records them in the
+# per-sprint ledger. Reconciliation is idempotent like the jobs above.
+if ! cron_exists "planner-reminder-sweep"; then
+    if ! hermes cron create --name "planner-reminder-sweep" "0 9,12,17 * * *" \
+        "Run the task-scheduler skill in sweep mode: execute the scheduler sweep helper, send only due reminders as private DMs inside each recipient's preferred_dm_hours, record every send in the per-sprint notification ledger, retry failed sends, and never decide, approve, or post to the team channel."; then
+        log "ERROR: failed to register planner-reminder-sweep cron"
+    fi
+fi
 
 # ── 5. Start Hermes gateway ──────────────────────────────────────────────────
 log "Starting Hermes gateway..."

@@ -31,6 +31,7 @@ from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
 from tasklib.commands import review as review_commands
 from tasklib.commands import sample as sample_commands
+from tasklib.commands import scheduler as scheduler_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
 from tasklib.commands import template as template_commands
@@ -493,6 +494,24 @@ def build_parser() -> Parser:
     review_exempt.add_argument("--reason", required=True, help="why the developer is exempt")
     review_exempt.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    scheduler = root.add_parser(
+        "scheduler", help="the global reminder sweep and its notification ledger"
+    )
+    scheduler_verbs = scheduler.add_subparsers(dest="verb", required=True)
+
+    scheduler_sweep = scheduler_verbs.add_parser(
+        "sweep", help="send due reminders and record them in the per-sprint ledger"
+    )
+    scheduler_sweep.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    scheduler_sweep.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    scheduler_sweep.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    scheduler_sweep.add_argument("--dry-run", action="store_true", help="plan only; send and write nothing")
+
+    scheduler_status = scheduler_verbs.add_parser(
+        "status", help="read the feature mode and every notification ledger"
+    )
+    scheduler_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -910,6 +929,17 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             reason=args.reason,
             dry_run=args.dry_run,
         )
+
+    if args.group == "scheduler" and args.verb == "sweep":
+        return scheduler_commands.sweep(
+            vault,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "scheduler" and args.verb == "status":
+        return scheduler_commands.status(vault)
 
     if args.group == "sample":
         return sample_commands.run(
