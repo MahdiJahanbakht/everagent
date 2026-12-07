@@ -23,10 +23,12 @@ survive a container restart with no session memory: `pending` plus the task
 states are the state.
 
 This contract installs the Draft shape and the `draft init`, `draft show`,
-`draft validate`, `capacity compute`, `capacity declare`, and `capacity remove`
-commands. Task capture, deduplication, review, peer requests, carry-over, and
-Jira writes are later commands. Their fields are present below so those commands
-add behaviour without changing the contract.
+`draft validate`, `task add`, `task list`, `task edit`, `task cancel`,
+`pending show`, `pending answer`, `submit`, `capacity compute`,
+`capacity declare`, and `capacity remove` commands. Deduplication, template
+ingestion, manager review, peer requests, carry-over, and Jira writes are later
+commands. Their fields are present below so those commands add behaviour without
+changing the contract.
 
 ## Relationship to the live file
 
@@ -240,10 +242,12 @@ tasks:
     updated_by: "jane.doe"
 ```
 
-`cause`, `proposed_solution`, `acceptance_criteria`, and `hours_needed` are
-required for a task in `ready`, `manager_review`, `approved`, `writing`, or
-`written`. A `drafting` or `needs_refinement` task may still be missing them
-while intake collects one question at a time.
+`title` (1–255 characters), `cause`, `proposed_solution`,
+`acceptance_criteria`, and `hours_needed` are required for a task in `ready`,
+`manager_review`, `approved`, `writing`, or `written`. A `drafting` or
+`needs_refinement` task may still be missing them while intake collects one
+question at a time; the helper asks for the title first and never derives it
+from the body.
 
 ### Peer request object
 

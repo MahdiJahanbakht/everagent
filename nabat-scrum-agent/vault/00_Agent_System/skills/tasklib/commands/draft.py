@@ -12,6 +12,7 @@ in the canonical shape but implements none of their behaviour.
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ import yaml
 
 from .. import atomic, diagnostics, envelope, feature, locking, model, paths, rbac
 from .. import capacity as capacity_engine
+from .. import intake as intake_engine
 from .. import plan as plan_engine
 from ..errors import TaskError, Unauthorized, UsageError
 
@@ -118,6 +120,22 @@ def _person(mapping: Mapping[str, dict[str, Any]], username: str, *, admin: bool
     )
 
 
+def _candidate_names(mapping: Mapping[str, dict[str, Any]], needle: str) -> list[str]:
+    """Up to three likely usernames for an unknown sender or assignee."""
+    names = list(mapping)
+    lowered = str(needle or "").strip().lower()
+    if not lowered:
+        return []
+    matches = [
+        name
+        for name, entry in mapping.items()
+        if lowered in name or lowered in str(entry.get("display_name") or "").lower()
+    ]
+    if not matches:
+        matches = difflib.get_close_matches(lowered, names, n=3, cutoff=0.6)
+    return matches[:3]
+
+
 def resolve_identity(
     vault: Path,
     actor: str | None,
@@ -147,6 +165,7 @@ def resolve_identity(
             details={
                 "reason": "unknown_sender",
                 "actor": username or None,
+                "candidates": _candidate_names(mapping, username),
                 "authority": "team-mapping.yaml",
                 "admin_authority": "MM_ADMIN_USERS",
             },
@@ -484,6 +503,10 @@ def _draft_data(
         "derived_state": derived_state,
         "derived_reason": derived_reason,
         "capacity": capacity_engine.draft_view(metadata),
+        "tasks": intake_engine.task_summaries(metadata),
+        "missing_fields": intake_engine.draft_missing_fields(metadata),
+        "pending": intake_engine.pending_view(metadata),
+        "intake_submitted": intake_engine.last_submission(metadata),
         "plan_version": gate.plan_version,
         "plan": {
             "version": gate.plan_version,

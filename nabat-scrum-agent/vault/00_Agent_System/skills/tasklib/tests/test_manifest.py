@@ -94,7 +94,12 @@ class ManifestTest(CliTestCase):
                 "capacity remove",
                 "consent overload",
                 "draft init",
+                "pending answer",
                 "sample",
+                "submit",
+                "task add",
+                "task cancel",
+                "task edit",
             ],
         )
         self.fail("FEATURE_DISABLED", "sample")
