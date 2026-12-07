@@ -285,6 +285,7 @@ CARRY_KEYS = (
     "reviewed_at",
     "apply_status",
     "applied_at",
+    "attempts",
     "last_error",
 )
 
@@ -856,7 +857,13 @@ def _check_task(
 
     carry = task.get("carry")
     if isinstance(carry, Mapping):
-        _check_keys(report, carry, CARRY_KEYS, f"{prefix}.carry")
+        _check_keys(
+            report,
+            carry,
+            CARRY_KEYS,
+            f"{prefix}.carry",
+            optional=("attempts",),
+        )
         _check_enum(report, f"{prefix}.carry.kind", carry.get("kind"), CARRY_KINDS)
         _check_enum(report, f"{prefix}.carry.status", carry.get("status"), CARRY_STATUSES)
         _check_enum(report, f"{prefix}.carry.apply_status", carry.get("apply_status"), CARRY_APPLY_STATUSES)

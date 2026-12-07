@@ -503,6 +503,299 @@ def description_fits(description: str) -> bool:
     return len(description) <= DESCRIPTION_LIMIT
 
 
+# ── Carry-over apply (estimate change, no transition, no worklog) ───────────
+
+CARRY_COMMENT_PREFIX = "Nabat-Carry:"
+REVIEWED_PREFIX = "Nabat-Reviewed:"
+
+
+@dataclass
+class CarryApplyResult:
+    """One carry-over Jira apply outcome."""
+
+    status: str  # applied | skipped | failed
+    key: str
+    reason: str | None = None
+    old_remaining: Any = None
+    new_remaining: Any = None
+    estimate: str | None = None
+    reviewed: str | None = None
+    description: str | None = None
+    comment: str | None = None
+    comment_added: bool = False
+    comment_adopted: bool = False
+    error_class: str | None = None
+    last_error: str | None = None
+
+    def to_data(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "jira_key": self.key,
+            "reason": self.reason,
+            "old_remaining": self.old_remaining,
+            "new_remaining": self.new_remaining,
+            "estimate": self.estimate,
+            "reviewed": self.reviewed,
+            "comment": self.comment,
+            "comment_added": self.comment_added,
+            "comment_adopted": self.comment_adopted,
+            "error_class": self.error_class,
+            "last_error": self.last_error,
+        }
+
+
+def _line_value(text: str, prefix: str) -> str | None:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(prefix):
+            value = stripped[len(prefix) :].strip()
+            if value:
+                return value
+    return None
+
+
+def estimate_of(description: Any) -> str | None:
+    return _line_value(_plain_text(description), ESTIMATE_PREFIX)
+
+
+def remaining_of(description: Any) -> str | None:
+    return _line_value(_plain_text(description), REMAINING_PREFIX)
+
+
+def reviewed_of(description: Any) -> str | None:
+    return _line_value(_plain_text(description), REVIEWED_PREFIX)
+
+
+def comment_bodies(issue: Mapping[str, Any]) -> list[str]:
+    """Every readable comment body on a Jira issue document."""
+    fields = issue.get("fields") if isinstance(issue.get("fields"), Mapping) else {}
+    container = fields.get("comment") if isinstance(fields.get("comment"), Mapping) else {}
+    values = container.get("comments") if isinstance(container, Mapping) else None
+    if values is None:
+        values = issue.get("comments")
+    bodies: list[str] = []
+    for entry in values or []:
+        if isinstance(entry, Mapping):
+            body = entry.get("body")
+            if body is None:
+                body = entry.get("comment")
+            if body is not None:
+                bodies.append(_plain_text(body))
+        elif isinstance(entry, str):
+            bodies.append(entry)
+    return bodies
+
+
+def carry_comment_present(issue: Mapping[str, Any], proposal_id: str) -> bool:
+    prefix = f"{CARRY_COMMENT_PREFIX} {proposal_id}".strip()
+    return any(body.strip().startswith(prefix) for body in comment_bodies(issue))
+
+
+def carry_comment(
+    *,
+    proposal_id: str,
+    task_id: str,
+    old_remaining: Any,
+    new_remaining: Any,
+    approver: str,
+    at: str,
+) -> str:
+    return "\n".join(
+        [
+            f"{CARRY_COMMENT_PREFIX} {proposal_id}",
+            f"{task_id}: remaining {render_hours(old_remaining)} -> "
+            f"{render_hours(new_remaining)}; approved by {approver} at {at}.",
+        ]
+    )
+
+
+def carry_description(
+    task: Mapping[str, Any],
+    existing: Any,
+    *,
+    remaining: Any,
+    reviewed_by: str,
+    reviewed_at: str,
+) -> str:
+    """Rewrite only the managed estimate lines; preserve everything else."""
+    text = _plain_text(existing)
+    if not text.strip():
+        text = managed_block(task)
+    lines = text.splitlines()
+    marker_index = None
+    for index, line in enumerate(lines):
+        if line.strip().startswith(MARKER_PREFIX):
+            marker_index = index
+            break
+    if marker_index is None:
+        return text
+    estimate = _line_value(text, ESTIMATE_PREFIX)
+    if estimate is None:
+        fallback = task.get("hours_needed")
+        carry = task.get("carry") if isinstance(task.get("carry"), Mapping) else {}
+        original = carry.get("original_hours")
+        if isinstance(original, (int, float)) and not isinstance(original, bool):
+            fallback = original
+        estimate = render_hours(fallback)
+    header_end = marker_index + 1
+    while header_end < len(lines) and lines[header_end].strip().startswith(
+        (ESTIMATE_PREFIX, REMAINING_PREFIX, REVIEWED_PREFIX)
+    ):
+        header_end += 1
+    header = [
+        lines[marker_index],
+        f"{ESTIMATE_PREFIX} {estimate}",
+        f"{REMAINING_PREFIX} {render_hours(remaining)}",
+        f"{REVIEWED_PREFIX} {reviewed_by} {reviewed_at}",
+    ]
+    return "\n".join(lines[:marker_index] + header + lines[header_end:])
+
+
+def apply_carry(
+    transport: Any,
+    *,
+    task: Mapping[str, Any],
+    key: str,
+    proposal_id: str,
+    remaining: Any,
+    approver: str,
+    at: str,
+    allowed_sprint_ids: Sequence[str] | None = None,
+    retries: int = 1,
+) -> CarryApplyResult:
+    """Rewrite the managed estimate block and add one ``Nabat-Carry`` comment.
+
+    The issue is re-read first; a Done, moved, or missing issue is skipped with
+    a reason and never recreated. No status transition, sprint movement, or
+    worklog is performed.
+    """
+    result = CarryApplyResult(status="failed", key=str(key))
+    issue, failure = _attempt(lambda: _checked(transport.get_issue(key), "jira_get_issue"), retries)
+    if failure is not None:
+        if failure.error_class == NOT_FOUND:
+            result.status = "skipped"
+            result.reason = "not_found"
+        else:
+            result.error_class = failure.error_class
+            result.last_error = failure.message
+        return result
+    assert issue is not None
+    if issue_is_done(issue):
+        result.status = "skipped"
+        result.reason = "closed"
+        return result
+    if allowed_sprint_ids:
+        sprint_id = issue_sprint_id(issue)
+        allowed = {str(item) for item in allowed_sprint_ids if str(item).strip()}
+        if sprint_id and allowed and str(sprint_id) not in allowed:
+            result.status = "skipped"
+            result.reason = "moved_sprint"
+            return result
+
+    existing = issue_description(issue)
+    if marker_of(existing) != str(task.get("id")):
+        result.status = "skipped"
+        result.reason = "marker_missing"
+        return result
+
+    old_remaining_text = remaining_of(existing)
+    old_remaining: Any = old_remaining_text
+    if old_remaining_text:
+        try:
+            old_remaining = float(old_remaining_text.rstrip("hH"))
+        except ValueError:
+            old_remaining = old_remaining_text
+    estimate = estimate_of(existing) or render_hours(task.get("hours_needed"))
+    reviewed = f"{approver} {at}"
+    description = carry_description(
+        task,
+        existing,
+        remaining=remaining,
+        reviewed_by=approver,
+        reviewed_at=at,
+    )
+    if not description_fits(description):
+        result.error_class = VALIDATION
+        result.last_error = "carry description exceeds the 30,000 character limit"
+        return result
+
+    _, failure = _attempt(
+        lambda: _checked(
+            transport.update_issue(str(key), {"description": description}),
+            "jira_update_issue",
+        ),
+        retries,
+    )
+    if failure is not None:
+        result.error_class = failure.error_class
+        result.last_error = failure.message
+        return result
+
+    read_back, failure = _attempt(
+        lambda: _checked(transport.get_issue(key), "jira_get_issue"), retries
+    )
+    if failure is not None:
+        result.error_class = failure.error_class
+        result.last_error = failure.message
+        return result
+    assert read_back is not None
+    expected_remaining = render_hours(remaining)
+    mismatched: list[str] = []
+    if marker_of(issue_description(read_back)) != str(task.get("id")):
+        mismatched.append("marker")
+    if estimate_of(issue_description(read_back)) != estimate:
+        mismatched.append("estimate")
+    if remaining_of(issue_description(read_back)) != expected_remaining:
+        mismatched.append("remaining")
+    if reviewed_of(issue_description(read_back)) != reviewed:
+        mismatched.append("reviewed")
+    if mismatched:
+        result.error_class = PARTIAL
+        result.last_error = "read-back mismatch: " + ", ".join(mismatched)
+        return result
+
+    result.old_remaining = old_remaining
+    result.new_remaining = _number_hours(remaining)
+    result.estimate = estimate
+    result.reviewed = reviewed
+    result.description = description
+    result.status = "applied"
+
+    comment = carry_comment(
+        proposal_id=proposal_id,
+        task_id=str(task.get("id")),
+        old_remaining=old_remaining if old_remaining is not None else remaining,
+        new_remaining=remaining,
+        approver=approver,
+        at=at,
+    )
+    result.comment = comment
+    if carry_comment_present(issue, proposal_id) or carry_comment_present(
+        read_back, proposal_id
+    ):
+        result.comment_adopted = True
+        return result
+    _, failure = _attempt(
+        lambda: _checked(transport.add_comment(str(key), comment), "jira_add_comment"),
+        retries,
+    )
+    if failure is not None:
+        result.status = "failed"
+        result.error_class = failure.error_class
+        result.last_error = f"comment failed: {failure.message}"
+        return result
+    result.comment_added = True
+    return result
+
+
+def _number_hours(value: Any) -> Any:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    return int(number) if number.is_integer() else round(number, 6)
+
+
 # ── Preflight ───────────────────────────────────────────────────────────────
 
 

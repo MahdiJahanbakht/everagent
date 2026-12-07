@@ -37,7 +37,15 @@ DECIDABLE_KINDS = ("valid", "reduced", "extend")
 REPORT_ONLY_KINDS = ("blocked", "scope_changed")
 SOURCES = ("developer", "admin")
 DECISIONS = ("none", "approved", "modified", "rejected", "cancelled", "not_approved")
+DECISION_COMMANDS = ("approve", "modify", "reject", "cancel")
+DECISION_FOR_COMMAND = {
+    "approve": "approved",
+    "modify": "modified",
+    "reject": "rejected",
+    "cancel": "cancelled",
+}
 APPLY_STATUSES = ("none", "pending", "applied", "failed", "skipped")
+GRACE_WORKING_DAYS = 2
 UNMATCHED_REASONS = ("needs_vault_link", "needs_assignee", "closed", "moved_sprint")
 
 REPLY_FORM = "remain <hours> <valid|reduced|extend> [; done <note>] [; blocked <reason>] [; scope <note>]"
@@ -1262,10 +1270,79 @@ def proposal_rows(record: Mapping[str, Any]) -> list[dict[str, Any]]:
             "replied_at": item.get("replied_at"),
             "proposal_version": item.get("proposal_version"),
             "decision": item.get("decision"),
+            "decided_by": item.get("decided_by"),
+            "decided_at": item.get("decided_at"),
+            "apply_status": item.get("apply_status"),
+            "applied_at": item.get("applied_at"),
+            "late": bool(item.get("late")),
+            "last_error": item.get("last_error"),
         }
         for item in record.get("proposals") or []
         if isinstance(item, Mapping)
     ]
+
+
+def candidate_for(
+    record: Mapping[str, Any], task_id: str
+) -> Mapping[str, Any] | None:
+    for item in record.get("candidates") or []:
+        if isinstance(item, Mapping) and str(item.get("task_id")) == str(task_id):
+            return item
+    return None
+
+
+def proposal_for(
+    record: Mapping[str, Any], task_id: str
+) -> Mapping[str, Any] | None:
+    for item in record.get("proposals") or []:
+        if isinstance(item, Mapping) and str(item.get("task_id")) == str(task_id):
+            return item
+    return None
+
+
+def effective_remaining(proposal: Mapping[str, Any] | None) -> float | int | None:
+    """The approved remaining, else the last known remaining."""
+    if not isinstance(proposal, Mapping):
+        return None
+    decision = str(proposal.get("decision") or "none")
+    value = proposal.get("proposed_remaining")
+    if decision in ("approved", "modified"):
+        return _number(value)
+    return _number(proposal.get("last_known_remaining"))
+
+
+def close_tick_moment(record: Mapping[str, Any]) -> datetime | None:
+    raw = str(record.get("close_tick") or "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def is_late(record: Mapping[str, Any], when: datetime) -> bool:
+    tick = close_tick_moment(record)
+    return tick is not None and when >= tick
+
+
+def grace_deadline(
+    *,
+    start_date: date,
+    end_date: date,
+    workdays: Sequence[str],
+    holidays: Iterable[date],
+    timezone: Any,
+) -> datetime | None:
+    """End of the second working day after the successor sprint starts."""
+    days = working_days_in_window(
+        start_date, end_date, workdays=workdays, holidays=holidays
+    )
+    if not days:
+        return None
+    index = min(GRACE_WORKING_DAYS - 1, len(days) - 1)
+    return datetime.combine(days[index], time(23, 59, 59), tzinfo=timezone)
+
 
 
 def summary(record: Mapping[str, Any], *, now: datetime, reply_deadline: datetime | None) -> dict[str, Any]:

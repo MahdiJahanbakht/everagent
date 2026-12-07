@@ -750,6 +750,47 @@ def build_parser() -> Parser:
     carry_status.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     carry_status.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
 
+    carry_decide = carry_verbs.add_parser(
+        "decide", help="admin-only per-task carry-over decision"
+    )
+    carry_decide.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_decide.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_decide.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    carry_decide.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T3")
+    carry_decide.add_argument(
+        "--decision", required=True, help="approve | modify | reject | cancel"
+    )
+    carry_decide.add_argument("--hours", type=float, default=None, help="hours for modify")
+    carry_decide.add_argument("--reason", default=None, help="the reject or cancel reason")
+    carry_decide.add_argument(
+        "--base-revision", default=None, help="the proposal_version this decision is based on"
+    )
+    carry_decide.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_decide.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_decide.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    carry_apply = carry_verbs.add_parser(
+        "apply", help="apply approved carry-over estimates to Jira"
+    )
+    carry_apply.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_apply.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_apply.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    carry_apply.add_argument("--task-id", default=None, help="apply only this task")
+    carry_apply.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_apply.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_apply.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    carry_import = carry_verbs.add_parser(
+        "import", help="import carried tasks into the successor sprint's Drafts"
+    )
+    carry_import.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    carry_import.add_argument("--sprint", required=True, help="registry sprint name or number")
+    carry_import.add_argument("--successor", default=None, help="successor sprint name or number")
+    carry_import.add_argument("--actor", default="agent", help="Mattermost username of the actor")
+    carry_import.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    carry_import.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    carry_import.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -1361,6 +1402,43 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             now_value=args.now,
             actor=args.actor,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "decide":
+        return carry_commands.decide(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            task_id=args.task_id,
+            decision=args.decision,
+            hours=args.hours,
+            reason=args.reason,
+            base_revision=args.base_revision,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "apply":
+        return carry_commands.apply(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            task_id=args.task_id,
+            now_value=args.now,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "carry" and args.verb == "import":
+        return carry_commands.import_carry(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            successor=args.successor,
+            now_value=args.now,
+            dry_run=args.dry_run,
             config_path=args.config_path,
         )
 
