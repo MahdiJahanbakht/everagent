@@ -146,8 +146,9 @@ The sweep sends, retries, adopts, and records. It never:
 - approves, rejects, sends back, or cancels a plan or a task;
 - records overload consent or any other developer consent;
 - opens or closes a review batch, or writes a Jira issue;
-- expires a task, changes a Draft state, or edits a Draft field;
-- decides a dedup, peer, or carry question.
+- expires a task or edits a Draft field — its only Draft write is marking a
+  missed peer deadline `escalated` with `escalated_at`;
+- decides a dedup, peer, or carry question; escalation is not a decision.
 
 If the sweep reports a failed send, it is retryable: the next cron run retries
 it. Report the failure to an operator; never retry by hand from a DM, and never
@@ -175,11 +176,23 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
   who still has an unclarified task.
 - **Carry decision-open** at 09:00 on the last working day, to admins, naming
   the proposals and the still-unclarified tasks.
+- **Peer target deadline** at 09:00 on the request's deadline day, to the
+  target, only while the request is still `pending_target`. It names the work,
+  the hours, the deadline, and accept / counter / decline; a question does not
+  move the deadline.
+- **Peer creator counter deadline** at 09:00 on the creator's counter reply
+  deadline day, only while the request is `target_countered`: accept the
+  counter or withdraw.
+- **Peer escalation** at the first sweep at/after a missed target deadline: the
+  request becomes `escalated` (recording `escalated_at`) and every admin gets
+  one private DM with the request and the target's current capacity snapshot.
+  It is not a decision; the admin chooses override, extend once, or cancel in
+  `task-approval`. A closed sprint is not escalated.
 
 The carry-over kinds are named in the helper catalogue (`notify.CARRY_KINDS`);
 the lifecycle tick that triggers them, and the carry decision, are later
-tickets. Peer and ad-hoc reminders are later tickets too: the sweep must not
-invent a kind, a decision, or a carry write.
+tickets. Ad-hoc reminders are a later ticket too: the sweep must not invent a
+kind, a decision, or a carry write.
 
 ### Delivery rules the helper enforces
 

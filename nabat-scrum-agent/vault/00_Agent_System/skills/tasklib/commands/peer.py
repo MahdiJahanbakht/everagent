@@ -24,6 +24,7 @@ from .. import (
     locking,
     model,
     peer,
+    plan as plan_engine,
     rbac,
 )
 from ..errors import TaskError, Unauthorized, UsageError
@@ -1803,6 +1804,672 @@ def status(
             "revision": revision,
             "request": summary,
             "reconciled": reason,
+        },
+        warnings=warnings,
+    )
+
+
+# ── Manager decisions on an escalated request ────────────────────────────────
+
+_OVERLOAD_GATE_REASONS = frozenset(
+    {
+        plan_engine.GATE_OVERLOAD_UNCONSENTED,
+        plan_engine.GATE_CONSENT_STALE,
+        plan_engine.GATE_ZERO_CAPACITY,
+    }
+)
+
+
+def _decision_admin(
+    request: Mapping[str, Any], *, admin: str | None, env: dict[str, str] | None
+) -> str:
+    """Enforce MM_ADMIN_USERS and the self-decision exclusion for one request."""
+    admin_name = rbac.require_admin(admin, env)
+    creator = peer.creator_of(str(request.get("id") or ""))
+    target = rbac.normalize(request.get("target"))
+    if admin_name not in (creator, target):
+        return admin_name
+    others = [name for name in rbac.admins(env) if name != admin_name]
+    if others:
+        raise Unauthorized(
+            f"{admin_name} is the {'creator' if admin_name == creator else 'target'} of "
+            "this peer request, so another admin must decide it",
+            code="SELF_DECISION_EXCLUDED",
+            details={
+                "actor": admin_name,
+                "role": "creator" if admin_name == creator else "target",
+                "request_id": request.get("id"),
+                "available_admins": others,
+            },
+        )
+    raise TaskError(
+        "self-decision is excluded and no second admin exists; the request stays "
+        "escalated and nothing is approved automatically",
+        code="ADMIN_DEADLOCK",
+        details={
+            "actor": admin_name,
+            "role": "creator" if admin_name == creator else "target",
+            "request_id": request.get("id"),
+            "admins": [admin_name],
+        },
+    )
+
+
+def _require_escalated(request: Mapping[str, Any], *, action: str) -> None:
+    state = str(request.get("state") or "")
+    if state == "target_declined":
+        raise TaskError(
+            f"peer request {request.get('id')} was declined; a decline cannot be "
+            f"overridden. A manager creates a manager-assigned task instead",
+            code="ALREADY_DECIDED",
+            details={"request_id": request.get("id"), "state": state, "winner": state},
+        )
+    if state in peer.ACCEPTED_STATES or state == "cancelled":
+        raise TaskError(
+            f"peer request {request.get('id')} is {state}; {action} is no longer possible",
+            code="ALREADY_DECIDED",
+            details={"request_id": request.get("id"), "state": state, "winner": state},
+        )
+    if state != "escalated":
+        raise TaskError(
+            f"peer request {request.get('id')} is {state}; {action} needs an escalated request",
+            code="REQUEST_NOT_ESCALATED",
+            details={"request_id": request.get("id"), "state": state},
+        )
+
+
+def _overload_gate(metadata: Mapping[str, Any]) -> str | None:
+    if metadata.get("capacity_status") != "computed":
+        return None
+    gate = plan_engine.review_gate(metadata)
+    if any(reason in _OVERLOAD_GATE_REASONS for reason in gate.reasons):
+        return "overload_consent_required"
+    return None
+
+
+def _build_override_task(
+    metadata: dict[str, Any],
+    *,
+    request: Mapping[str, Any],
+    creator: str,
+    target: str,
+    admin: str,
+    reason: str,
+    at: str,
+    now: datetime,
+    context: Mapping[str, Any],
+) -> dict[str, Any]:
+    fields = peer.override_task_fields(
+        request,
+        target=target,
+        creator=creator,
+        at=at,
+        phase=peer.phase_for(now, start_date=context["start_date"]),
+        admin=admin,
+        reason=reason,
+    )
+    tasks = metadata.get("tasks")
+    if not isinstance(tasks, list):
+        tasks = []
+        metadata["tasks"] = tasks
+    task_id = model.next_task_id(target, tasks)
+    task = capture.new_task(
+        task_id=task_id,
+        creator=creator,
+        assignee=target,
+        developer=target,
+        at=at,
+        title=fields["title"],
+        cause=fields["cause"],
+        proposed_solution=fields["proposed_solution"],
+        acceptance_criteria=fields["acceptance_criteria"],
+        hours_needed=fields["hours_needed"],
+    )
+    task.update(
+        {
+            "origin": fields["origin"],
+            "phase": fields["phase"],
+            "state": fields["state"],
+            "peer_request_id": fields["peer_request_id"],
+            "peer_accepted_by": None,
+            "peer_accepted_at": None,
+            "peer_override": True,
+            "override_by": admin,
+            "override_at": at,
+            "override_reason": reason,
+            "manager_consent": fields["manager_consent"],
+            "manager_consent_by": admin,
+            "manager_consent_at": at,
+            "consent_source": "peer_override",
+            "self_consented": False,
+            "assignee_confirmation": {"state": "not_required", "at": None, "note": None},
+        }
+    )
+    task.update(peer.dedup_fields(request))
+    task["updated_by"] = admin
+    tasks.append(task)
+    return task
+
+
+def _load_target_metadata(
+    vault: Path, context: Mapping[str, Any], target: str
+) -> dict[str, Any] | None:
+    path = draft_commands.draft_path(vault, str(context["name"]), target)
+    if not path.is_file():
+        return None
+    metadata, _body = draft_commands.load_draft(path)
+    return metadata
+
+
+def override(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str | None = None,
+    request_id: str,
+    reason: str | None = None,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """A manager creates the task after a missed deadline, without acceptance."""
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to override a peer request")
+    admin_name = rbac.require_admin(admin, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    now = _now(context, now_value)
+    creator, creator_path, _metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    _require_escalated(request, action="override")
+    target = rbac.normalize(request.get("target"))
+    target_path = draft_commands.draft_path(vault, context["name"], target)
+    warnings = list(state.warnings)
+    at = model.now_iso()
+    sprint_ref = draft_commands.SprintRef(
+        name=context["name"], number=context["number"], registered=True
+    )
+
+    target_metadata = _load_target_metadata(vault, context, target)
+    existing = (
+        _task_for_request(target_metadata, request_id)
+        if isinstance(target_metadata, Mapping)
+        else None
+    )
+    task_id = (
+        str(existing.get("id"))
+        if existing is not None
+        else model.next_task_id(
+            target, (target_metadata or {}).get("tasks") or []
+        )
+    )
+
+    if effective_dry_run:
+        hours = float(request.get("hours_needed") or 0)
+        capacity = peer.capacity_snapshot(target_metadata)
+        planned = float(capacity.get("planned_hours") or 0) + hours
+        capacity_hours = capacity.get("capacity_hours")
+        would_gate = bool(capacity_hours is not None and planned > float(capacity_hours))
+        return envelope.ok(
+            f"dry run: would override {request_id} and create {task_id} for {target}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "create_override_task",
+                        "path": str(target_path),
+                        "request_id": request_id,
+                        "task_id": task_id,
+                        "state": "approved",
+                        "manager_consent": "approved",
+                        "consent_source": "peer_override",
+                        "peer_override": True,
+                        "override_by": admin_name,
+                        "override_reason": text,
+                        "gate_reason": "overload_consent_required" if would_gate else None,
+                        "dm_recipient": target,
+                        "next_revision": (target_metadata or {}).get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id, "task": {"id": task_id}},
+            warnings=warnings,
+        )
+
+    gate_reason: str | None = None
+    idempotent = False
+    with locking.lock_for(target_path):
+        target_identity = draft_commands.resolve_identity(vault, target, target, env=env)
+        metadata, _created, build_warnings = capture.load_or_build(
+            vault, target_identity, sprint_ref, at=at
+        )
+        warnings.extend(build_warnings)
+        capture.check_base_revision(metadata, target_path, base_revision)
+        found = _task_for_request(metadata, request_id)
+        if found is not None:
+            task = dict(found)
+            idempotent = True
+            gate_reason = (
+                str((task.get("jira") or {}).get("gate_reason") or "") or None
+            )
+        else:
+            task = _build_override_task(
+                metadata,
+                request=request,
+                creator=creator,
+                target=target,
+                admin=admin_name,
+                reason=text,
+                at=at,
+                now=now,
+                context=context,
+            )
+            capture.audit(
+                metadata,
+                actor=admin_name,
+                role="manager",
+                action="peer.overridden",
+                task_id=str(task.get("id")),
+                detail=f"override on {request_id}: {text}",
+            )
+            capture.finish(metadata, actor=admin_name, material_change=False)
+            _recompute_capacity(vault, context, metadata, actor=admin_name)
+            gate_reason = _overload_gate(metadata)
+            if gate_reason:
+                jira = task.get("jira")
+                if isinstance(jira, dict):
+                    jira["write_status"] = "gated"
+                    jira["gate_reason"] = gate_reason
+                capture.audit(
+                    metadata,
+                    actor=admin_name,
+                    role="manager",
+                    action="task.gated",
+                    task_id=str(task.get("id")),
+                    detail="overload consent is still required for an override",
+                )
+            capture.validate_and_save(target_path, metadata)
+        target_metadata = metadata
+
+    with locking.lock_for(creator_path):
+        creator_metadata, _body = draft_commands.load_draft(creator_path)
+        stored = peer.find_request(creator_metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} disappeared while it was being overridden",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        if stored.get("state") != "overridden":
+            _require_escalated(stored, action="override")
+            peer.mark_overridden(
+                stored,
+                task_id=str(task.get("id")),
+                admin=admin_name,
+                reason=text,
+                at=at,
+            )
+            capture.audit(
+                creator_metadata,
+                actor=admin_name,
+                role="manager",
+                action="request.overridden",
+                task_id=request_id,
+                detail=f"task {task.get('id')} in {target}'s Draft: {text}",
+            )
+            capture.finish(creator_metadata, actor=admin_name, material_change=False)
+            capture.validate_and_save(creator_path, creator_metadata)
+
+    capacity = peer.capacity_snapshot(target_metadata)
+    creator_display = _creator_display(_mapping(vault), creator)
+    dm = peer.render_override_dm(
+        stored,
+        admin=admin_name,
+        creator_display=creator_display,
+        capacity=capacity,
+        reason=text,
+        gate_reason=gate_reason,
+    )
+    delivered = True
+    try:
+        _deliver(text=dm, recipient=target)
+    except mattermost.MattermostUnavailable as exc:
+        delivered = False
+        warnings.append(
+            f"the override was saved but the DM to {target} failed ({exc}); "
+            "the task stays approved and the next sweep keeps the request visible"
+        )
+    warnings.extend(
+        checkpoint.checkpoint(
+            vault, developer=target, sprint=context["name"], event="task ready"
+        )
+    )
+    return envelope.ok(
+        f"{admin_name} overrode {request_id}; {task.get('id')} is approved in "
+        f"{target}'s Draft" + (" and still needs overload consent" if gate_reason else ""),
+        data={
+            "path": str(target_path),
+            "creator_path": str(creator_path),
+            "sprint": context["name"],
+            "revision": target_metadata.get("revision"),
+            "idempotent": idempotent,
+            "request": peer.request_summary(stored),
+            "task": intake.task_summary(task, developer=target),
+            "capacity": capacity,
+            "gate": {"reason": gate_reason} if gate_reason else None,
+            "delivery": {"sent": delivered, "recipient": target},
+        },
+        warnings=warnings,
+    )
+
+
+def extend(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str | None = None,
+    request_id: str,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Move an escalated deadline one working day, once."""
+    admin_name = rbac.require_admin(admin, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    now = _now(context, now_value)
+    creator, creator_path, metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    request_state = str(request.get("state") or "")
+    if (
+        request_state == "target_declined"
+        or request_state in peer.ACCEPTED_STATES
+        or request_state == "cancelled"
+    ):
+        _require_escalated(request, action="extend")
+    if request.get("extended") is True:
+        raise TaskError(
+            f"peer request {request_id} was already extended once; it cannot be extended again",
+            code="REQUEST_ALREADY_EXTENDED",
+            details={"request_id": request_id, "state": request.get("state")},
+        )
+    _require_escalated(request, action="extend")
+    target = rbac.normalize(request.get("target"))
+    target_metadata = _load_target_metadata(vault, context, target)
+    deadline = peer.extend_deadline(
+        request,
+        now,
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+        full_offs=peer.declarations_off(target_metadata),
+    )
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would extend {request_id} to {peer._iso(deadline)}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "extend_request",
+                        "path": str(creator_path),
+                        "request_id": request_id,
+                        "deadline_at": peer._iso(deadline),
+                        "reminder_due_at": peer._iso(
+                            deadline.replace(hour=9, minute=0, second=0, microsecond=0)
+                        ),
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id, "deadline_at": peer._iso(deadline)},
+            warnings=warnings,
+        )
+    with locking.lock_for(creator_path):
+        metadata, _body = draft_commands.load_draft(creator_path)
+        capture.check_base_revision(metadata, creator_path, base_revision)
+        stored = peer.find_request(metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} is not in the creator's Draft",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        current = str(stored.get("state") or "")
+        if current == "target_declined" or current in peer.ACCEPTED_STATES or current == "cancelled":
+            _require_escalated(stored, action="extend")
+        if stored.get("extended") is True:
+            raise TaskError(
+                f"peer request {request_id} was already extended once; it cannot be extended again",
+                code="REQUEST_ALREADY_EXTENDED",
+                details={"request_id": request_id, "state": stored.get("state")},
+            )
+        _require_escalated(stored, action="extend")
+        peer.mark_extended(stored, deadline=deadline, at=at)
+        capture.audit(
+            metadata,
+            actor=admin_name,
+            role="manager",
+            action="request.extended",
+            task_id=request_id,
+            detail=f"deadline moved to {peer._iso(deadline)}",
+        )
+        capture.finish(metadata, actor=admin_name, material_change=False)
+        capture.validate_and_save(creator_path, metadata)
+    reminder_due = deadline.replace(hour=9, minute=0, second=0, microsecond=0)
+    return envelope.ok(
+        f"{admin_name} extended {request_id} to {peer._iso(deadline)}; the target "
+        f"is reminded at {peer._iso(reminder_due)}",
+        data={
+            "path": str(creator_path),
+            "sprint": context["name"],
+            "revision": metadata.get("revision"),
+            "request": peer.request_summary(stored),
+            "deadline_at": peer._iso(deadline),
+            "reminder_due_at": peer._iso(reminder_due),
+        },
+        warnings=warnings,
+    )
+
+
+def cancel(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str | None = None,
+    request_id: str,
+    reason: str | None = None,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """A manager closes an escalated request with a reason."""
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to cancel a peer request")
+    admin_name = rbac.require_admin(admin, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    now = _now(context, now_value)
+    creator, creator_path, metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    _require_escalated(request, action="cancel")
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would cancel {request_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "cancel_request",
+                        "path": str(creator_path),
+                        "request_id": request_id,
+                        "cancellation_reason": "manager_cancelled",
+                        "reason": text,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id},
+            warnings=warnings,
+        )
+    with locking.lock_for(creator_path):
+        metadata, _body = draft_commands.load_draft(creator_path)
+        capture.check_base_revision(metadata, creator_path, base_revision)
+        stored = peer.find_request(metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} is not in the creator's Draft",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        _require_escalated(stored, action="cancel")
+        peer.mark_manager_cancelled(stored, reason=text, at=at)
+        capture.audit(
+            metadata,
+            actor=admin_name,
+            role="manager",
+            action="request.cancelled",
+            task_id=request_id,
+            detail=f"manager cancelled: {text}",
+        )
+        capture.finish(metadata, actor=admin_name, material_change=False)
+        capture.validate_and_save(creator_path, metadata)
+    return envelope.ok(
+        f"{admin_name} cancelled {request_id}: {text}",
+        data={
+            "path": str(creator_path),
+            "sprint": context["name"],
+            "revision": metadata.get("revision"),
+            "request": peer.request_summary(stored),
+        },
+        warnings=warnings,
+    )
+
+
+def question(
+    vault: Path,
+    *,
+    sprint: str,
+    request_id: str,
+    text: str | None,
+    actor: str | None = None,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """A target's question-only reply: relayed to the creator, no deadline move."""
+    body = str(text or "").strip()
+    if not body:
+        raise UsageError("--question is required")
+    actor_name = rbac.normalize(actor)
+    identity = draft_commands.resolve_identity(vault, actor_name, env=env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    now = _now(context, now_value)
+    creator, creator_path, _metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    target = rbac.normalize(request.get("target"))
+    _actor_is(
+        identity.actor.username,
+        target,
+        "REQUEST_NOT_TARGET",
+        "only the target of a peer request may ask a question on it",
+        reason="not_the_target",
+    )
+    if request.get("state") not in ("pending_target", "target_countered"):
+        raise TaskError(
+            f"peer request {request_id} is {request.get('state')}; a question cannot "
+            "be asked on it now",
+            code="REQUEST_NOT_OPEN",
+            details={"request_id": request_id, "state": request.get("state")},
+        )
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: would relay a question on {request_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "relay_question",
+                        "path": str(creator_path),
+                        "request_id": request_id,
+                        "recipient": creator,
+                        "deadline_at": request.get("deadline_at"),
+                        "next_revision": _metadata.get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id},
+            warnings=warnings,
+        )
+    with locking.lock_for(creator_path):
+        metadata, _body = draft_commands.load_draft(creator_path)
+        capture.check_base_revision(metadata, creator_path, base_revision)
+        stored = peer.find_request(metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} is not in the creator's Draft",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        peer.mark_question(stored, target=target, question=body, at=at)
+        capture.audit(
+            metadata,
+            actor=identity.actor.username,
+            role="developer",
+            action="request.question",
+            task_id=request_id,
+            detail="question relayed to the creator; the deadline is unchanged",
+        )
+        capture.finish(metadata, actor=identity.actor.username, material_change=False)
+        capture.validate_and_save(creator_path, metadata)
+    delivered = True
+    try:
+        _deliver(
+            text=peer.render_question_dm(stored, target=target, question=body),
+            recipient=creator,
+        )
+    except mattermost.MattermostUnavailable as exc:
+        delivered = False
+        warnings.append(f"the question was recorded but the DM to {creator} failed ({exc})")
+    return envelope.ok(
+        f"question on {request_id} relayed to {creator}; the deadline is unchanged",
+        data={
+            "path": str(creator_path),
+            "revision": metadata.get("revision"),
+            "request": peer.request_summary(stored),
+            "deadline_at": stored.get("deadline_at"),
+            "delivery": {"sent": delivered, "recipient": creator},
         },
         warnings=warnings,
     )
