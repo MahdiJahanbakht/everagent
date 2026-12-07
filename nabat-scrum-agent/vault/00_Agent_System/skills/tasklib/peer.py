@@ -107,6 +107,7 @@ def new_request(
         "target_responded_at": None,
         "counter": None,
         "override": None,
+        "question": None,
         "decline": None,
         "manager_consent": "not_requested",
         "manager_consent_by": None,
@@ -485,6 +486,94 @@ def decline_fields(*, at: str) -> dict[str, Any]:
     return {"at": at, "reason_code": "declined", "note": None}
 
 
+def override_task_fields(
+    request: Mapping[str, Any],
+    *,
+    target: str,
+    creator: str,
+    at: str,
+    phase: str,
+    admin: str,
+    reason: str,
+) -> dict[str, Any]:
+    """A manager override: a task with manager consent, never target consent."""
+    counter = request.get("counter") if isinstance(request.get("counter"), Mapping) else None
+    accepted = counter if counter and counter.get("accepted_at") else None
+    hours = accepted.get("hours_needed") if accepted else request.get("hours_needed")
+    solution = request.get("proposed_solution")
+    if accepted and accepted.get("scope_note"):
+        note = str(accepted.get("scope_note"))
+        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+    return {
+        "title": request.get("title"),
+        "creator": creator,
+        "assignee": target,
+        "cause": request.get("cause"),
+        "proposed_solution": solution,
+        "acceptance_criteria": list(request.get("acceptance_criteria") or []),
+        "hours_needed": hours,
+        "origin": "peer-assigned",
+        "phase": phase,
+        "state": "approved",
+        "peer_request_id": request.get("id"),
+        "peer_accepted_by": None,
+        "peer_accepted_at": None,
+        "peer_override": True,
+        "override_by": admin,
+        "override_at": at,
+        "override_reason": reason,
+        "manager_consent": "approved",
+        "manager_consent_by": admin,
+        "manager_consent_at": at,
+        "consent_source": "peer_override",
+        "self_consented": False,
+        "assignee_confirmation": {"state": "not_required", "at": None, "note": None},
+        "at": at,
+    }
+
+
+def mark_overridden(
+    request: dict[str, Any],
+    *,
+    task_id: str,
+    admin: str,
+    reason: str,
+    at: str,
+) -> None:
+    """Record the winning manager decision on the request."""
+    request["state"] = "overridden"
+    request["task_id"] = task_id
+    request["override"] = {"by": admin, "at": at, "reason": reason}
+    request["manager_consent"] = "approved"
+    request["manager_consent_by"] = admin
+    request["manager_consent_at"] = at
+    request["updated_at"] = at
+
+
+def mark_extended(request: dict[str, Any], *, deadline: datetime, at: str) -> None:
+    """Extend once: the request returns to the target with one more working day."""
+    request["state"] = "pending_target"
+    request["deadline_at"] = _iso(deadline)
+    request["extended"] = True
+    request["updated_at"] = at
+
+
+def mark_manager_cancelled(request: dict[str, Any], *, reason: str, at: str) -> None:
+    request["state"] = "cancelled"
+    request["cancellation_reason"] = "manager_cancelled"
+    request["note"] = reason
+    request["updated_at"] = at
+
+
+def mark_question(
+    request: dict[str, Any], *, target: str, question: str, at: str
+) -> None:
+    """A question-only reply: relayed, recorded, and it moves no deadline."""
+    request["question"] = {"at": at, "by": target, "text": question}
+    request["updated_at"] = at
+
+
+
 def cancel(request: dict[str, Any], *, reason: str, at: str) -> None:
     request["state"] = "cancelled"
     request["cancellation_reason"] = reason
@@ -499,6 +588,115 @@ def is_counter_overdue(request: Mapping[str, Any], now: datetime) -> bool:
         return False
     deadline = _parse_moment(counter.get("deadline_at"), now)
     return deadline is not None and now >= deadline
+
+
+def _request_moment(value: Any, now: datetime) -> datetime | None:
+    return _parse_moment(value, now)
+
+
+def target_deadline(request: Mapping[str, Any], now: datetime) -> datetime | None:
+    """The moment the target's response window closes."""
+    return _request_moment(request.get("deadline_at"), now)
+
+
+def target_reminder_moment(
+    request: Mapping[str, Any], now: datetime
+) -> datetime | None:
+    """09:00 on the deadline day: the one reminder before it closes."""
+    deadline = target_deadline(request, now)
+    if deadline is None:
+        return None
+    return deadline.replace(hour=9, minute=0, second=0, microsecond=0)
+
+
+def is_target_overdue(request: Mapping[str, Any], now: datetime) -> bool:
+    """A pending request whose response window closed without an answer."""
+    if request.get("state") != "pending_target":
+        return False
+    deadline = target_deadline(request, now)
+    return deadline is not None and now >= deadline
+
+
+def creator_deadline(request: Mapping[str, Any], now: datetime) -> datetime | None:
+    counter = request.get("counter")
+    if not isinstance(counter, Mapping):
+        return None
+    return _request_moment(counter.get("deadline_at"), now)
+
+
+def creator_reminder_moment(
+    request: Mapping[str, Any], now: datetime
+) -> datetime | None:
+    """09:00 on the creator's counter deadline day."""
+    deadline = creator_deadline(request, now)
+    if deadline is None:
+        return None
+    return deadline.replace(hour=9, minute=0, second=0, microsecond=0)
+
+
+def mark_escalated(request: dict[str, Any], *, at: str) -> None:
+    """A missed target deadline escalates; the request stays open for an admin."""
+    request["state"] = "escalated"
+    request["escalated_at"] = at
+    request["updated_at"] = at
+
+
+def extend_deadline(
+    request: Mapping[str, Any],
+    now: datetime,
+    *,
+    workdays: Sequence[str],
+    holidays: Iterable[date] = (),
+    full_offs: Iterable[date] = (),
+) -> datetime:
+    """Move the deadline to the close of the next working day after it."""
+    current = target_deadline(request, now)
+    if current is None:
+        raise RequestError(
+            "the peer request has no deadline to extend",
+            code="REQUEST_NOT_OPEN",
+            details={"request_id": request.get("id")},
+        )
+    day = _next_working(
+        current.date() + timedelta(days=1),
+        workdays=workdays,
+        holidays=holidays,
+        full_offs=full_offs,
+    )
+    return datetime.combine(day, current.time(), tzinfo=current.tzinfo)
+
+
+def capacity_snapshot(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The target's current capacity, safe to show an admin and the target."""
+    snapshot: dict[str, Any] = {
+        "status": "pending",
+        "capacity_hours": None,
+        "planned_hours": 0,
+        "utilization_pct": None,
+        "headroom_hours": None,
+        "gap_hours": None,
+        "overload": False,
+        "overload_consent": False,
+    }
+    if isinstance(metadata, Mapping):
+        view = capacity_engine.draft_view(metadata)
+        if view is not None:
+            snapshot.update(
+                {
+                    "status": view.get("status"),
+                    "capacity_hours": view.get("capacity_hours"),
+                    "planned_hours": view.get("planned_hours"),
+                    "utilization_pct": view.get("utilization_pct"),
+                    "headroom_hours": view.get("headroom_hours"),
+                    "gap_hours": view.get("gap_hours"),
+                    "overload": view.get("overload", False),
+                }
+            )
+        consent = metadata.get("overload_consent")
+        if isinstance(consent, Mapping):
+            snapshot["overload_consent"] = bool(consent.get("consented"))
+    return snapshot
+
 
 
 def _parse_moment(value: Any, now: datetime) -> datetime | None:
@@ -566,6 +764,8 @@ def request_summary(
         "deadline_at": request.get("deadline_at"),
         "target_responded_at": request.get("target_responded_at"),
         "counter": request.get("counter"),
+        "override": request.get("override"),
+        "question": request.get("question"),
         "manager_consent": request.get("manager_consent"),
         "cancellation_reason": request.get("cancellation_reason"),
         "note": request.get("note"),
@@ -646,6 +846,78 @@ def render_counter_dm(request: Mapping[str, Any], *, creator_display: str, targe
     return "\n".join(lines)
 
 
+def render_override_dm(
+    request: Mapping[str, Any],
+    *,
+    admin: str,
+    creator_display: str,
+    capacity: Mapping[str, Any] | None,
+    reason: str,
+    gate_reason: str | None = None,
+) -> str:
+    """The manager override notice: content, capacity impact, and the reason."""
+    criteria = [
+        str(item) for item in request.get("acceptance_criteria") or [] if str(item).strip()
+    ]
+    lines = [
+        f"Manager override on peer request {request.get('id')} from {creator_display}",
+        f"{admin} assigned this work to you after the request deadline passed.",
+        f"You are asked to own: {request.get('title')}",
+        "",
+        f"Hours: {_hours(request.get('hours_needed'))}",
+        "",
+        "Cause",
+        str(request.get("cause") or "—"),
+        "",
+        "Proposed solution",
+        str(request.get("proposed_solution") or "—"),
+        "",
+        "Acceptance criteria",
+    ]
+    lines.extend(f"- {criterion}" for criterion in criteria)
+    lines.extend(
+        [
+            "",
+            render_capacity_preview(capacity),
+        ]
+    )
+    if gate_reason == "overload_consent_required":
+        lines.append(
+            "This assignment puts you over capacity. The task is approved but will not "
+            "be written until you consent to the overload or a manager reduces or "
+            "cancels it."
+        )
+    lines.extend(
+        [
+            "",
+            f"Reason: {reason}",
+            "",
+            "The request is closed; the task is approved in your Draft. The assignment "
+            "did not require your acceptance and never implies overload consent.",
+            f"ref: nabat-peer-override/{request.get('id')}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_question_dm(
+    request: Mapping[str, Any], *, target: str, question: str
+) -> str:
+    """A target's question, relayed to the creator; it moves no deadline."""
+    return "\n".join(
+        [
+            f"Question on peer request {request.get('id')} from {target}",
+            f"Work: {request.get('title')}",
+            "",
+            question.strip(),
+            "",
+            f"The deadline is unchanged: {request.get('deadline_at') or '—'}.",
+            f"Reply with request status --request-id {request.get('id')}.",
+        ]
+    )
+
+
+
 def _hours(value: Any) -> str:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return "—"
@@ -681,10 +953,25 @@ __all__ = (
     "accepted_task_fields",
     "dedup_fields",
     "decline_fields",
+    "override_task_fields",
+    "mark_overridden",
+    "mark_extended",
+    "mark_manager_cancelled",
+    "mark_question",
     "cancel",
     "is_counter_overdue",
+    "target_deadline",
+    "target_reminder_moment",
+    "is_target_overdue",
+    "creator_deadline",
+    "creator_reminder_moment",
+    "mark_escalated",
+    "extend_deadline",
+    "capacity_snapshot",
     "cancellation_reason",
     "request_summary",
     "render_dm",
     "render_counter_dm",
+    "render_override_dm",
+    "render_question_dm",
 )
