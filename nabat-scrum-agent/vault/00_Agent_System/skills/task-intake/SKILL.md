@@ -254,8 +254,8 @@ developer's work unilaterally, and never merge.
 linked to another Draft task, assigned to this developer (or approved by a
 manager), not Done, and not already in another sprint. A Done issue, another
 sprint, or another developer's task escalates instead. The update is recorded as
-`update_existing` plus `dedup_resolution_key`; the Jira writer in a later ticket
-performs the write.
+`update_existing` plus `dedup_resolution_key`; the scheduler-owned `task-scheduler`
+writer performs the write.
 
 **Jira unavailable.** If Jira cannot be read, the helper sets
 `dedup_status: needs_clarification`, `dedup_reason: jira_unavailable`, and holds

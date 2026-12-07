@@ -197,6 +197,8 @@ def new_task(
             "written_at": None,
             "last_error": None,
             "attempts": 0,
+            "overview_sync": None,
+            "vault_sync": None,
         },
         "carry": {
             "from_sprint": None,

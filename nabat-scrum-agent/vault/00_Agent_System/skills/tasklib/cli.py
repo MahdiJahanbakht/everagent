@@ -34,6 +34,7 @@ from tasklib.commands import sample as sample_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
 from tasklib.commands import template as template_commands
+from tasklib.commands import write as write_commands
 from tasklib.errors import TaskError, UsageError
 
 PROG = "tasklib"
@@ -319,9 +320,34 @@ def build_parser() -> Parser:
     task_request_change.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_request_change.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    tasks_group = root.add_parser(
+        "tasks", help="scheduler-owned Jira writer for approved Draft tasks"
+    )
+    tasks_verbs = tasks_group.add_subparsers(dest="verb", required=True)
+
+    tasks_write = tasks_verbs.add_parser(
+        "write", help="create, attach, and verify approved tasks exactly once"
+    )
+    tasks_write.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    tasks_write.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_write.add_argument("--task", dest="task_id", default=None, help="one task id only")
+    tasks_write.add_argument(
+        "--late", action="store_true", help="flag the write as late manager consent"
+    )
+    tasks_write.add_argument(
+        "--config", dest="config_path", default=None, help="path to config.yaml"
+    )
+    tasks_write.add_argument("--dry-run", action="store_true", help="read and plan only; write nothing")
+
+    tasks_show = tasks_verbs.add_parser(
+        "show", help="read every task's Jira write state without writing"
+    )
+    tasks_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    tasks_show.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
+
     template = root.add_parser("template", help="admin bulk intake from a pasted sprint template")
     template_verbs = template.add_subparsers(dest="verb", required=True)
-
     template_ingest = template_verbs.add_parser(
         "ingest", help="acknowledge one template chunk; parse only on the end marker"
     )
@@ -754,6 +780,23 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             actor=args.actor,
             base_revision=args.base_revision,
             dry_run=args.dry_run,
+        )
+
+    if args.group == "tasks" and args.verb == "write":
+        return write_commands.write(
+            vault,
+            sprint=args.sprint,
+            task_id=args.task_id,
+            late=args.late,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "tasks" and args.verb == "show":
+        return write_commands.show(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
         )
 
     if args.group == "template" and args.verb == "ingest":

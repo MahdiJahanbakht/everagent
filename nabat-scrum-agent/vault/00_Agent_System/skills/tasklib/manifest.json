@@ -188,6 +188,22 @@
       "supports_dry_run": true
     },
     {
+      "name": "tasks write",
+      "skill": "task-scheduler",
+      "summary": "Scheduler-owned deterministic writer: preflight consent, dedup, sprint, project, identity, and content; create with the canonical Nabat-Draft-ID description; adopt an existing marker instead of creating a duplicate; attach only to the active Jira sprint; verify by read-back; record the key, status, audit, and sprint overview.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "tasks show",
+      "skill": "task-scheduler",
+      "summary": "Read every Draft task's Jira key, write status, pending action, gate reason, and the accepted review batches without writing.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "review open",
       "skill": "task-approval",
       "summary": "Evaluate the active set and readiness gate, open the primary or a supplemental manager batch, render the report, post it to the management channel, and persist manager-review.md; a later-ready developer gets a supplemental batch, never a second primary.",

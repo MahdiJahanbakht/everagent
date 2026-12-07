@@ -158,6 +158,60 @@ clear tasks, full blocks for candidates/escalations, and a `prev_hash`/
 become `ready` while dedup is `needs_clarification` or `escalated`, or while a
 candidate is unresolved.
 
+## Jira writer
+
+`tasks write` is the single scheduler-owned writer. A task must be `approved`
+with a consent bundle that still matches the plan version, capacity snapshot
+hash, and task hashes; dedup must be settled; the registry sprint must be
+`active`; and for Scrum the Jira sprint id must exist and be open. Exactly one
+`jira.project_keys` entry, a mapped bare Jira login for the assignee, a
+resolvable reporter (creator → `jira.service_username`), 1–255 title
+characters, positive half-hour hours, and a description within 30,000
+characters are required. A refusal becomes `gated` or `blocked` with a
+`gate_reason`; nothing is created.
+
+```bash
+python3 .../cli.py tasks write --sprint Sprint-12
+python3 .../cli.py tasks write --sprint Sprint-12 --task jane.doe-T1 --late
+python3 .../cli.py tasks write --sprint Sprint-12 --dry-run
+python3 .../cli.py tasks show  --sprint Sprint-12
+```
+
+The managed description is the marker and hours, then the three sections in
+fixed order. Integers render `6h`, halves `4.5h`; no story points, time
+tracking, or worklogs are sent. `reporter` goes only through
+`additional_fields` on create.
+
+Before a create the writer searches
+`project = <KEY> AND text ~ "Nabat-Draft-ID: <task-id>"` (description fallback),
+pages the result, and verifies the exact marker with `jira_get_issue`: zero
+creates, one adopts and continues at the missing stage, and multiple or another
+project is a conflict. A key linked to another Draft task is a hard collision;
+an unavailable or unstructured search is `gated` and never "no match". The key
+is persisted before the attach call, so a crash retries the attach instead of
+creating a second issue; a stale `writing` state older than ten minutes resets
+to `approved` and searches the marker. A create whose attach fails is `partial`
+with the key retained and `pending_action: attach`.
+
+Attachment happens only after the vault sprint is active and the Jira sprint
+exists and is open. Already in the target sprint skips the call; another sprint
+is `gated: wrong_sprint` and is never moved (only automatic carry moves
+between sprints). Read-back verifies key, summary, assignee, reporter on create,
+marker, and the managed block; a transient read sets `verification_pending` and
+a mismatch sets `partial` and corrects only that field.
+
+On success the task stores `jira.key`, `jira.sprint_id`, `written`, `written_at`,
+clears `pending_action`, moves to `written`, appends enum-only
+`jira.write.started|succeeded|partial|gated|blocked|failed` audit entries, fills
+the sprint overview `Key` cell (appending an ad-hoc row or filling a carried
+row), and checkpoints the vault. A Jira success followed by an overview or git
+failure keeps the task `written` and sets `overview_sync`/`vault_sync: pending`.
+`--dry-run` performs the reads and marker search and reports the planned calls
+without writing anything.
+
+The 00:05 tick, catch-up, reminders, and the failure taxonomy/retry classes are
+later tickets; this command neither schedules itself nor sends a message.
+
 ## Manager review
 
 `review` is the admin-only batched consent surface. It computes the active set
