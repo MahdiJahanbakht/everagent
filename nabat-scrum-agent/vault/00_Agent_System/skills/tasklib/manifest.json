@@ -324,6 +324,22 @@
       "supports_dry_run": true
     },
     {
+      "name": "scheduler sweep",
+      "skill": "task-scheduler",
+      "summary": "Window-first reminder sweep: read vault state, deliver due intake, awaiting-consent, day-2 escalation, pending-expiry, and provisional reminders as private DMs, and record each one in the per-sprint notification ledger. It only reminds and retries; it never decides.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "scheduler status",
+      "skill": "task-scheduler",
+      "summary": "Read the feature mode and every per-sprint notification ledger with its sent, failed, skipped, sending, and pending counts.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -563,6 +579,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "The batch is paused because the current plan version is over capacity without a matching overload consent."
+    },
+    "NOTIFICATION_LEDGER_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The per-sprint notification ledger is unreadable, malformed, or cannot be written; the sweep sends nothing for that ledger."
     }
   }
 }

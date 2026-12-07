@@ -66,6 +66,7 @@ class ManifestTest(CliTestCase):
             "FIELD_NOT_EDITABLE",
             "ROUND_CAP_REACHED",
             "OVERLOAD_CONSENT_REQUIRED",
+            "NOTIFICATION_LEDGER_INVALID",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -120,6 +121,7 @@ class ManifestTest(CliTestCase):
                 "review open",
                 "review send-back",
                 "sample",
+                "scheduler sweep",
                 "submit",
                 "task add",
                 "task cancel",

@@ -103,6 +103,8 @@ def load_team_mapping(vault: Path) -> dict[str, dict[str, Any]]:
         developers[username] = {
             "display_name": str(entry.get("name") or username).strip() or username,
             "jira_username": str(entry.get("jira_username") or "").strip() or None,
+            "mattermost_username": username,
+            "preferred_dm_hours": str(entry.get("preferred_dm_hours") or "").strip() or None,
             "role": str(entry.get("role") or "developer").strip().lower(),
         }
     return developers
