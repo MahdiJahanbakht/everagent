@@ -1,0 +1,1290 @@
+"""Pure model for the Draft artifact.
+
+A Draft is one developer's plan for one sprint. Its YAML frontmatter is the
+canonical data; its Markdown body is generated from that data. This module owns
+the schema version, the canonical shapes, id allocation, the derived-state
+table, task transitions, validation, the freeze/deferred decision, and the body
+renderer. It performs no I/O, so every rule here is testable in isolation.
+
+The artifact contract is ``99_Templates/task-draft-template.md``; this module is
+its executable form. Change both together and bump ``TEMPLATE_VERSION``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Iterable, Mapping, Sequence
+
+SCHEMA_VERSION = 1
+TEMPLATE_VERSION = 1
+TEMPLATE_RELATIVE = "99_Templates/task-draft-template.md"
+MAX_NAME_LENGTH = 120
+
+# ── Enumerations (the template is normative) ────────────────────────────────
+
+ROLES = ("developer", "peer", "manager", "agent", "scheduler", "system")
+DRAFT_STATES = (
+    "drafting",
+    "ready",
+    "manager_review",
+    "approved",
+    "writing",
+    "written",
+    "needs_refinement",
+    "cancelled",
+)
+TASK_STATES = DRAFT_STATES
+ORIGINS = ("sprint-plan", "ad-hoc", "manager-assigned", "peer-assigned", "carried")
+PHASES = ("sprint-start", "mid-sprint", "carryover")
+DEDUP_STATUSES = ("clear", "needs_clarification", "escalated")
+DEDUP_RESOLUTIONS = (None, "new", "update_existing", "cancel")
+MANAGER_CONSENT_STATES = ("not_requested", "pending", "approved", "sent_back")
+CONSENT_SOURCES = ("review", "peer_override", "self_consent", "previous_sprint")
+ASSIGNEE_CONFIRMATION_STATES = (
+    "not_required",
+    "pending",
+    "confirmed",
+    "change_requested",
+    "declined",
+)
+JIRA_WRITE_STATUSES = (
+    "pending",
+    "writing",
+    "written",
+    "failed",
+    "partial",
+    "gated",
+    "blocked",
+    "cancelled",
+)
+JIRA_PENDING_ACTIONS = (None, "create", "update", "cancel", "attach")
+CARRY_KINDS = (None, "valid", "reduced", "extend", "blocked", "scope_changed")
+CARRY_STATUSES = (
+    None,
+    "pending_clarification",
+    "proposed",
+    "approved",
+    "rejected",
+    "applied",
+    "unclarified",
+    "not_approved",
+    "skipped",
+)
+CARRY_APPLY_STATUSES = ("none", "pending", "applied", "failed", "skipped")
+REQUEST_STATES = (
+    "pending_target",
+    "target_accepted",
+    "target_countered",
+    "target_declined",
+    "manager_pending",
+    "approved",
+    "written",
+    "cancelled",
+    "escalated",
+    "overridden",
+)
+PENDING_ACTIONS = (None, "intake_question", "capacity_consent", "confirm_submit")
+CAPACITY_STATUSES = ("pending", "computed", "stale")
+REVIEW_DECISIONS = (
+    None,
+    "accepted",
+    "edited",
+    "sent_back",
+    "escalated",
+    "cancelled",
+    "expired",
+    "self_consented",
+)
+
+# Canonical top-level key order. Anything else is a hand edit.
+FRONTMATTER_KEYS = (
+    "schema_version",
+    "template_version",
+    "sprint",
+    "sprint_number",
+    "sprint_registered",
+    "developer",
+    "display_name",
+    "state",
+    "state_reason",
+    "capacity_hours",
+    "capacity_status",
+    "capacity_basis",
+    "planned_hours",
+    "utilization_pct",
+    "declared_days_off",
+    "overload_consent",
+    "review",
+    "pending",
+    "deferred",
+    "requests",
+    "tasks",
+    "audit",
+    "created_at",
+    "updated_at",
+    "updated_by",
+    "revision",
+)
+
+REVIEW_KEYS = (
+    "round",
+    "refinement_rounds",
+    "plan_version",
+    "open_batch",
+    "last_decision",
+    "last_reviewed_by",
+    "last_reviewed_at",
+    "escalated",
+    "escalation_reason",
+    "late_consent",
+    "report_sent_at",
+)
+
+PENDING_KEYS = (
+    "action",
+    "task_id",
+    "field",
+    "question",
+    "proposal",
+    "attempts",
+    "asked_at",
+    "expires_at",
+)
+
+PROPOSAL_KEYS = (
+    "title",
+    "cause",
+    "proposed_solution",
+    "acceptance_criteria",
+    "hours_needed",
+)
+
+CAPACITY_BASIS_KEYS = (
+    "workdays",
+    "ceremony_days",
+    "hours_per_day",
+    "declared_off_hours",
+    "holiday_hours",
+    "formula",
+)
+
+OVERLOAD_CONSENT_KEYS = (
+    "consented",
+    "consented_by",
+    "consented_at",
+    "gap_hours",
+    "plan_version",
+    "note",
+)
+
+TASK_KEYS = (
+    "id",
+    "title",
+    "creator",
+    "assignee",
+    "cause",
+    "proposed_solution",
+    "acceptance_criteria",
+    "hours_needed",
+    "origin",
+    "phase",
+    "state",
+    "dedup_status",
+    "dedup_reason",
+    "dedup_candidates",
+    "dedup_resolution",
+    "dedup_resolution_key",
+    "dedup_override",
+    "dedup_resolved_by",
+    "dedup_resolved_at",
+    "dedup_log_ref",
+    "manager_consent",
+    "manager_consent_by",
+    "manager_consent_at",
+    "manager_consent_round",
+    "consent_source",
+    "self_consented",
+    "assignee_confirmation",
+    "peer_request_id",
+    "peer_accepted_by",
+    "peer_accepted_at",
+    "peer_override",
+    "override_by",
+    "override_at",
+    "override_reason",
+    "jira",
+    "carry",
+    "created_at",
+    "updated_at",
+    "updated_by",
+)
+
+JIRA_KEYS = (
+    "key",
+    "sprint_id",
+    "issue_type",
+    "reporter",
+    "reporter_source",
+    "write_status",
+    "pending_action",
+    "gate_reason",
+    "cancel_mode",
+    "written_at",
+    "last_error",
+    "attempts",
+)
+
+CARRY_KEYS = (
+    "from_sprint",
+    "original_hours",
+    "last_known_remaining",
+    "proposed_remaining",
+    "kind",
+    "progress_note",
+    "blocked_reason",
+    "scope_note",
+    "source",
+    "supplied_by",
+    "proposal_id",
+    "proposal_version",
+    "replied_at",
+    "status",
+    "reviewed_by",
+    "reviewed_at",
+    "apply_status",
+    "applied_at",
+    "last_error",
+)
+
+ASSIGNEE_CONFIRMATION_KEYS = ("state", "at", "note")
+
+REQUEST_KEYS = (
+    "id",
+    "target",
+    "state",
+    "task_id",
+    "title",
+    "hours_needed",
+    "cause",
+    "proposed_solution",
+    "acceptance_criteria",
+    "phase_at_acceptance",
+    "sprint",
+    "sprint_number",
+    "sent_at",
+    "deadline_at",
+    "reminder_sent_at",
+    "escalated_at",
+    "extended",
+    "target_responded_at",
+    "counter",
+    "override",
+    "decline",
+    "manager_consent",
+    "manager_consent_by",
+    "manager_consent_at",
+    "cancellation_reason",
+    "note",
+    "created_at",
+    "updated_at",
+)
+
+REQUEST_COUNTER_KEYS = ("at", "hours_needed", "scope_note", "accepted_at", "deadline_at")
+REQUEST_OVERRIDE_KEYS = ("by", "at", "reason")
+REQUEST_DECLINE_KEYS = ("at", "reason_code", "note")
+
+AUDIT_KEYS = ("seq", "at", "by", "role", "action", "task_id", "detail")
+
+DEFERRED_KEYS = ("at", "by", "task_id", "field", "value", "reason")
+
+_CONTENT_REQUIRED_STATES = ("ready", "manager_review", "approved", "writing", "written")
+
+# ── Task transitions (D3) ───────────────────────────────────────────────────
+
+TASK_TRANSITIONS: dict[str, frozenset[str]] = {
+    "drafting": frozenset({"ready", "cancelled"}),
+    "ready": frozenset({"drafting", "manager_review", "cancelled"}),
+    "manager_review": frozenset({"approved", "needs_refinement", "cancelled"}),
+    "needs_refinement": frozenset({"drafting", "cancelled"}),
+    "approved": frozenset({"writing", "cancelled"}),
+    "writing": frozenset({"written", "approved"}),
+    "written": frozenset({"approved"}),
+    "cancelled": frozenset(),
+}
+
+TRANSITION_ROLES: dict[tuple[str, str], frozenset[str]] = {
+    ("drafting", "ready"): frozenset({"developer", "agent", "manager"}),
+    ("ready", "drafting"): frozenset({"developer", "agent", "manager"}),
+    ("ready", "manager_review"): frozenset({"agent", "scheduler"}),
+    ("manager_review", "approved"): frozenset({"manager"}),
+    ("manager_review", "needs_refinement"): frozenset({"manager"}),
+    ("needs_refinement", "drafting"): frozenset({"developer", "agent"}),
+    ("approved", "writing"): frozenset({"agent", "scheduler"}),
+    ("writing", "written"): frozenset({"agent", "scheduler"}),
+    ("writing", "approved"): frozenset({"agent", "scheduler"}),
+    ("written", "approved"): frozenset({"manager"}),
+}
+
+_CANCELLABLE_STATES = ("drafting", "ready", "manager_review", "needs_refinement", "approved")
+
+
+class DraftModelError(Exception):
+    """A pure-model rule violation carrying a manifest-shaped code."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        field_name: str | None = None,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.field = field_name
+        self.details = dict(details or {})
+
+
+# ── Timestamps and serialisation ────────────────────────────────────────────
+
+
+def isoformat(value: Any) -> Any:
+    """Render a date or datetime as an ISO string; leave other values alone."""
+    if isinstance(value, datetime):
+        return value.replace(microsecond=0).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def jsonable(value: Any) -> Any:
+    """Recursively make a parsed YAML tree safe for JSON and stable compares."""
+    if isinstance(value, Mapping):
+        return {str(key): jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(item) for item in value]
+    return isoformat(value)
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+# ── id allocation ───────────────────────────────────────────────────────────
+
+
+def _next_id(owner: str, items: Iterable[Any], marker: str) -> str:
+    pattern = re.compile(rf"^{re.escape(str(owner))}{marker}(\d+)$", re.IGNORECASE)
+    highest = 0
+    for item in items or []:
+        if not isinstance(item, Mapping):
+            continue
+        match = pattern.match(str(item.get("id") or ""))
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"{owner}{marker}{highest + 1}"
+
+
+def next_task_id(assignee: str, tasks: Iterable[Any]) -> str:
+    """``<assignee>-T<n>`` with ``max + 1``: a cancelled id is never reused."""
+    return _next_id(assignee, tasks, "-T")
+
+
+def next_request_id(creator: str, requests: Iterable[Any]) -> str:
+    """``<creator>-R<n>`` with ``max + 1``: a cancelled id is never reused."""
+    return _next_id(creator, requests, "-R")
+
+
+def id_suffix_pattern(owner: str, marker: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(str(owner))}{marker}([1-9]\d*)$")
+
+
+# ── Derived draft state ─────────────────────────────────────────────────────
+
+
+def _task_states(tasks: Iterable[Any]) -> list[str]:
+    return [
+        str(task.get("state") or "") for task in tasks or [] if isinstance(task, Mapping)
+    ]
+
+
+def derive_state(tasks: Iterable[Any]) -> tuple[str, str]:
+    """The first matching row of the derived-state table, plus a human reason."""
+    tasks = [task for task in tasks or [] if isinstance(task, Mapping)]
+    if not tasks:
+        return "drafting", "no tasks yet"
+
+    states = _task_states(tasks)
+    if all(state == "cancelled" for state in states):
+        return "cancelled", f"all {len(tasks)} task(s) cancelled"
+    if any(state == "needs_refinement" for state in states):
+        count = states.count("needs_refinement")
+        return "needs_refinement", f"{count} task(s) need refinement"
+    if any(state == "manager_review" for state in states):
+        count = states.count("manager_review")
+        return "manager_review", f"{count} task(s) awaiting manager consent"
+    if any(state == "writing" for state in states):
+        count = states.count("writing")
+        return "writing", f"{count} task(s) being written to Jira"
+    if any(state == "drafting" for state in states):
+        count = states.count("drafting")
+        return "drafting", f"{count} task(s) still being drafted"
+    if any(state == "ready" for state in states):
+        count = states.count("ready")
+        return "ready", f"{count} task(s) ready for review"
+    if any(state == "approved" for state in states):
+        count = states.count("approved")
+        return "approved", f"{count} task(s) approved; waiting for the sprint-start writer"
+    if all(state == "written" for state in states if state != "cancelled"):
+        return "written", "all tasks are written"
+    return "drafting", "no derived state matched; the task states need review"
+
+
+def derive_state_only(tasks: Iterable[Any]) -> str:
+    return derive_state(tasks)[0]
+
+
+# ── Task transitions ────────────────────────────────────────────────────────
+
+
+def transition_allowed(current: str, new: str, role: str) -> tuple[bool, str | None]:
+    """Check one transition against the state table and its allowed actors."""
+    if current not in TASK_STATES:
+        return False, f"unknown current task state {current!r}"
+    if new not in TASK_STATES:
+        return False, f"unknown new task state {new!r}"
+    if current == new:
+        return True, None
+    if new == "cancelled":
+        if current not in _CANCELLABLE_STATES:
+            return False, f"a task in {current!r} cannot be cancelled"
+        if role not in ("developer", "manager", "agent"):
+            return False, f"role {role!r} cannot cancel a task"
+        return True, None
+    if new not in TASK_TRANSITIONS.get(current, frozenset()):
+        return False, f"cannot move a task from {current!r} to {new!r}"
+    allowed = TRANSITION_ROLES.get((current, new))
+    if allowed is not None and role not in allowed:
+        return False, f"role {role!r} cannot move a task from {current!r} to {new!r}"
+    return True, None
+
+
+def validate_transition(current: str, new: str, role: str) -> None:
+    allowed, reason = transition_allowed(current, new, role)
+    if not allowed:
+        raise DraftModelError(
+            "DRAFT_INVALID",
+            reason or "illegal task transition",
+            field_name="state",
+            details={"from": current, "to": new, "role": role},
+        )
+
+
+# ── Freeze and deferred changes ─────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class EditDecision:
+    allowed: bool
+    frozen: bool = False
+    code: str | None = None
+    message: str | None = None
+    deferred: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "allowed": self.allowed,
+            "frozen": self.frozen,
+            "code": self.code,
+            "message": self.message,
+            "deferred": self.deferred,
+        }
+
+
+def make_deferred_entry(
+    *, at: str, by: str, task_id: str, field_name: str, value: Any, reason: str
+) -> dict[str, Any]:
+    return {
+        "at": isoformat(at),
+        "by": by,
+        "task_id": task_id,
+        "field": field_name,
+        "value": jsonable(value),
+        "reason": reason,
+    }
+
+
+def check_task_editable(
+    draft: Mapping[str, Any],
+    task_id: str,
+    *,
+    role: str,
+    field_name: str,
+    value: Any,
+    at: str,
+    by: str,
+) -> EditDecision:
+    """The freeze hook every later mutation command calls before a write.
+
+    While a task sits in ``review.open_batch``, developer-originated edits are
+    rejected and recorded in ``deferred`` instead. Admin edits stay allowed and
+    are re-hashed by the review flow.
+    """
+    review = draft.get("review") if isinstance(draft, Mapping) else None
+    open_batch = review.get("open_batch") if isinstance(review, Mapping) else None
+    ids = [str(item) for item in open_batch or []]
+    if role == "manager" or task_id not in ids:
+        return EditDecision(allowed=True)
+    entry = make_deferred_entry(
+        at=at,
+        by=by,
+        task_id=task_id,
+        field_name=field_name,
+        value=value,
+        reason="draft_frozen",
+    )
+    return EditDecision(
+        allowed=False,
+        frozen=True,
+        code="DRAFT_FROZEN",
+        message=(
+            f"task {task_id} is in the open review batch; the change was deferred, not applied"
+        ),
+        deferred=entry,
+    )
+
+
+def require_task_editable(draft: Mapping[str, Any], task_id: str, **kwargs: Any) -> None:
+    decision = check_task_editable(draft, task_id, **kwargs)
+    if not decision.allowed:
+        raise DraftModelError(
+            decision.code or "DRAFT_FROZEN",
+            decision.message or "the draft is frozen",
+            field_name=kwargs.get("field_name"),
+            details={"task_id": task_id, "deferred": decision.deferred},
+        )
+
+
+# ── Validation ──────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ValidationIssue:
+    code: str
+    field: str
+    message: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"code": self.code, "field": self.field, "message": self.message}
+
+
+@dataclass
+class ValidationReport:
+    errors: list[ValidationIssue] = field(default_factory=list)
+    warnings: list[ValidationIssue] = field(default_factory=list)
+
+    @property
+    def valid(self) -> bool:
+        return not self.errors
+
+    def error(self, code: str, field_name: str, message: str) -> None:
+        self.errors.append(ValidationIssue(code, field_name, message))
+
+    def warn(self, code: str, field_name: str, message: str) -> None:
+        self.warnings.append(ValidationIssue(code, field_name, message))
+
+    def to_data(self) -> dict[str, Any]:
+        return {
+            "valid": self.valid,
+            "errors": [issue.to_dict() for issue in self.errors],
+            "warnings": [issue.to_dict() for issue in self.warnings],
+        }
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _check_hours(
+    report: ValidationReport, field_name: str, value: Any, *, required: bool
+) -> None:
+    if value is None:
+        if required:
+            report.error("MISSING_VALUE", field_name, "hours_needed is required")
+        return
+    if not _is_number(value):
+        report.error("INVALID_TYPE", field_name, "hours_needed must be a number")
+        return
+    if value <= 0:
+        report.error("INVALID_HOURS", field_name, "hours_needed must be positive")
+        return
+    if abs(round(float(value) * 2) - float(value) * 2) > 1e-9:
+        report.error("INVALID_HOURS", field_name, "hours_needed must be a multiple of 0.5")
+
+
+def _check_keys(
+    report: ValidationReport,
+    value: Mapping[str, Any],
+    keys: Sequence[str],
+    prefix: str,
+    *,
+    unknown_is_error: bool = False,
+) -> None:
+    for key in keys:
+        if key not in value:
+            report.error("MISSING_FIELD", f"{prefix}.{key}", f"required field {key!r} is missing")
+    for key in value:
+        if key not in keys:
+            if unknown_is_error:
+                report.error(
+                    "UNKNOWN_FIELD",
+                    f"{prefix}.{key}",
+                    f"field {key!r} is not in the template",
+                )
+            else:
+                report.warn(
+                    "UNKNOWN_FIELD",
+                    f"{prefix}.{key}",
+                    f"field {key!r} is not in the template",
+                )
+
+
+def _check_enum(
+    report: ValidationReport, field_name: str, value: Any, allowed: Sequence[Any]
+) -> None:
+    if value not in allowed:
+        shown = "null" if value is None else repr(value)
+        report.error(
+            "INVALID_ENUM",
+            field_name,
+            f"{field_name} must be one of {list(allowed)}, got {shown}",
+        )
+
+
+def _check_audit(report: ValidationReport, audit: Any) -> None:
+    if not isinstance(audit, list):
+        report.error("INVALID_TYPE", "audit", "audit must be a list")
+        return
+    for index, entry in enumerate(audit):
+        prefix = f"audit[{index}]"
+        if not isinstance(entry, Mapping):
+            report.error("INVALID_TYPE", prefix, "each audit entry must be a mapping")
+            continue
+        _check_keys(report, entry, AUDIT_KEYS, prefix)
+        expected = index + 1
+        if entry.get("seq") != expected:
+            report.error(
+                "AUDIT_SEQ_GAP",
+                f"{prefix}.seq",
+                f"audit seq must be {expected}, got {entry.get('seq')!r}",
+            )
+        if not _is_text(entry.get("by")):
+            report.error("MISSING_VALUE", f"{prefix}.by", "audit entry needs an actor")
+        _check_enum(report, f"{prefix}.role", entry.get("role"), ROLES)
+        if not _is_text(entry.get("action")):
+            report.error("MISSING_VALUE", f"{prefix}.action", "audit entry needs an action")
+
+
+def _check_task(
+    report: ValidationReport,
+    task: Mapping[str, Any],
+    index: int,
+    developer: str,
+    open_batch: Sequence[str],
+) -> None:
+    prefix = f"tasks[{index}]"
+    if not isinstance(task, Mapping):
+        report.error("INVALID_TYPE", prefix, "each task must be a mapping")
+        return
+    _check_keys(report, task, TASK_KEYS, prefix)
+
+    state = task.get("state")
+    _check_enum(report, f"{prefix}.state", state, TASK_STATES)
+    _check_enum(report, f"{prefix}.origin", task.get("origin"), ORIGINS)
+    _check_enum(report, f"{prefix}.phase", task.get("phase"), PHASES)
+    _check_enum(report, f"{prefix}.dedup_status", task.get("dedup_status"), DEDUP_STATUSES)
+    _check_enum(report, f"{prefix}.dedup_resolution", task.get("dedup_resolution"), DEDUP_RESOLUTIONS)
+    _check_enum(report, f"{prefix}.manager_consent", task.get("manager_consent"), MANAGER_CONSENT_STATES)
+    _check_enum(report, f"{prefix}.consent_source", task.get("consent_source"), CONSENT_SOURCES)
+
+    task_id = task.get("id")
+    if not isinstance(task_id, str):
+        report.error("MISSING_VALUE", f"{prefix}.id", "task id is required")
+    else:
+        if not id_suffix_pattern(str(task.get("assignee") or developer), "-T").match(task_id):
+            report.error(
+                "INVALID_ID",
+                f"{prefix}.id",
+                f"task id {task_id!r} must be <assignee>-T<n>",
+            )
+    if task.get("assignee") != developer:
+        report.error(
+            "INVALID_ASSIGNEE",
+            f"{prefix}.assignee",
+            f"a Draft for {developer!r} cannot hold a task assigned to {task.get('assignee')!r}",
+        )
+
+    requires_content = state in _CONTENT_REQUIRED_STATES
+    if not _is_text(task.get("title")):
+        report.error("MISSING_VALUE", f"{prefix}.title", "title is required")
+    if requires_content:
+        for key in ("cause", "proposed_solution"):
+            if not _is_text(task.get(key)):
+                report.error("MISSING_VALUE", f"{prefix}.{key}", f"{key} is required once a task is {state}")
+        criteria = task.get("acceptance_criteria")
+        if not isinstance(criteria, list) or not any(_is_text(item) for item in criteria):
+            report.error(
+                "MISSING_CRITERIA",
+                f"{prefix}.acceptance_criteria",
+                "at least one non-empty acceptance criterion is required once a task is " + str(state),
+            )
+    _check_hours(
+        report,
+        f"{prefix}.hours_needed",
+        task.get("hours_needed"),
+        required=requires_content,
+    )
+
+    criteria = task.get("acceptance_criteria")
+    if criteria is not None and not isinstance(criteria, list):
+        report.error("INVALID_TYPE", f"{prefix}.acceptance_criteria", "acceptance_criteria must be a list")
+
+    jira = task.get("jira")
+    if isinstance(jira, Mapping):
+        _check_keys(report, jira, JIRA_KEYS, f"{prefix}.jira")
+        _check_enum(report, f"{prefix}.jira.write_status", jira.get("write_status"), JIRA_WRITE_STATUSES)
+        _check_enum(report, f"{prefix}.jira.pending_action", jira.get("pending_action"), JIRA_PENDING_ACTIONS)
+    else:
+        report.error("INVALID_TYPE", f"{prefix}.jira", "jira must be a mapping")
+
+    carry = task.get("carry")
+    if isinstance(carry, Mapping):
+        _check_keys(report, carry, CARRY_KEYS, f"{prefix}.carry")
+        _check_enum(report, f"{prefix}.carry.kind", carry.get("kind"), CARRY_KINDS)
+        _check_enum(report, f"{prefix}.carry.status", carry.get("status"), CARRY_STATUSES)
+        _check_enum(report, f"{prefix}.carry.apply_status", carry.get("apply_status"), CARRY_APPLY_STATUSES)
+    else:
+        report.error("INVALID_TYPE", f"{prefix}.carry", "carry must be a mapping")
+
+    confirmation = task.get("assignee_confirmation")
+    if isinstance(confirmation, Mapping):
+        _check_keys(
+            report, confirmation, ASSIGNEE_CONFIRMATION_KEYS, f"{prefix}.assignee_confirmation"
+        )
+        _check_enum(
+            report,
+            f"{prefix}.assignee_confirmation.state",
+            confirmation.get("state"),
+            ASSIGNEE_CONFIRMATION_STATES,
+        )
+    else:
+        report.error(
+            "INVALID_TYPE",
+            f"{prefix}.assignee_confirmation",
+            "assignee_confirmation must be a mapping",
+        )
+
+    if task_id in open_batch and state != "manager_review":
+        report.error(
+            "OPEN_BATCH_STATE",
+            f"{prefix}.state",
+            f"open-batch task {task_id!r} must be manager_review, got {state!r}",
+        )
+
+
+def _check_request(report: ValidationReport, request: Any, index: int, creator: str) -> None:
+    prefix = f"requests[{index}]"
+    if not isinstance(request, Mapping):
+        report.error("INVALID_TYPE", prefix, "each request must be a mapping")
+        return
+    _check_keys(report, request, REQUEST_KEYS, prefix)
+    request_id = request.get("id")
+    if not isinstance(request_id, str) or not id_suffix_pattern(creator, "-R").match(request_id):
+        report.error(
+            "INVALID_ID",
+            f"{prefix}.id",
+            f"request id {request_id!r} must be <creator>-R<n>",
+        )
+    _check_enum(report, f"{prefix}.state", request.get("state"), REQUEST_STATES)
+    if not _is_text(request.get("target")):
+        report.error("MISSING_VALUE", f"{prefix}.target", "a peer request needs a target")
+    for name, keys in (
+        ("counter", REQUEST_COUNTER_KEYS),
+        ("override", REQUEST_OVERRIDE_KEYS),
+        ("decline", REQUEST_DECLINE_KEYS),
+    ):
+        nested = request.get(name)
+        if isinstance(nested, Mapping):
+            _check_keys(report, nested, keys, f"{prefix}.{name}")
+
+
+def validate_draft(draft: Any) -> ValidationReport:
+    """Validate schema, shape, and invariants. Pure: reads nothing, writes nothing."""
+    report = ValidationReport()
+    if not isinstance(draft, Mapping):
+        report.error("INVALID_TYPE", "$", "the Draft frontmatter must be a mapping")
+        return report
+
+    schema = draft.get("schema_version")
+    if schema != SCHEMA_VERSION:
+        report.error(
+            "SCHEMA_UNSUPPORTED",
+            "schema_version",
+            f"schema_version {schema!r} is not supported; this helper installs {SCHEMA_VERSION}",
+        )
+    template = draft.get("template_version")
+    if template is not None and template != TEMPLATE_VERSION:
+        if _is_number(template) and template < TEMPLATE_VERSION:
+            report.error(
+                "TEMPLATE_OUTDATED",
+                "template_version",
+                f"template_version {template!r} is older than the installed {TEMPLATE_VERSION}",
+            )
+        else:
+            report.error(
+                "TEMPLATE_TOO_NEW",
+                "template_version",
+                f"template_version {template!r} is newer than the installed {TEMPLATE_VERSION}",
+            )
+
+    for key in FRONTMATTER_KEYS:
+        if key not in draft:
+            report.error("MISSING_FIELD", key, f"required field {key!r} is missing")
+    for key in draft:
+        if key not in FRONTMATTER_KEYS:
+            report.error("UNKNOWN_FIELD", str(key), f"field {key!r} is not in the template")
+
+    if not _is_text(draft.get("sprint")):
+        report.error("MISSING_VALUE", "sprint", "sprint is required")
+    if not _is_text(draft.get("developer")):
+        report.error("MISSING_VALUE", "developer", "developer is required")
+    number = draft.get("sprint_number")
+    if number is not None and (not isinstance(number, int) or isinstance(number, bool) or number < 1):
+        report.error("INVALID_TYPE", "sprint_number", "sprint_number must be a positive integer or null")
+    if not isinstance(draft.get("sprint_registered"), bool):
+        report.error("INVALID_TYPE", "sprint_registered", "sprint_registered must be a boolean")
+    _check_enum(report, "state", draft.get("state"), DRAFT_STATES)
+    if not isinstance(draft.get("state_reason"), str):
+        report.error("INVALID_TYPE", "state_reason", "state_reason must be a string")
+    _check_enum(report, "capacity_status", draft.get("capacity_status"), CAPACITY_STATUSES)
+    if draft.get("capacity_hours") is not None and not _is_number(draft.get("capacity_hours")):
+        report.error("INVALID_TYPE", "capacity_hours", "capacity_hours must be a number or null")
+    if not _is_number(draft.get("planned_hours")) or draft.get("planned_hours") < 0:
+        report.error("INVALID_TYPE", "planned_hours", "planned_hours must be a non-negative number")
+    utilization = draft.get("utilization_pct")
+    if utilization is not None and not _is_number(utilization):
+        report.error("INVALID_TYPE", "utilization_pct", "utilization_pct must be a number or null")
+    revision = draft.get("revision")
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+        report.error("INVALID_TYPE", "revision", "revision must be a positive integer")
+    for key in ("created_at", "updated_at", "updated_by"):
+        if not _is_text(draft.get(key)):
+            report.error("MISSING_VALUE", key, f"{key} is required")
+
+    basis = draft.get("capacity_basis")
+    if isinstance(basis, Mapping):
+        _check_keys(report, basis, CAPACITY_BASIS_KEYS, "capacity_basis")
+    elif basis is not None:
+        report.error("INVALID_TYPE", "capacity_basis", "capacity_basis must be a mapping or null")
+
+    consent = draft.get("overload_consent")
+    if isinstance(consent, Mapping):
+        _check_keys(report, consent, OVERLOAD_CONSENT_KEYS, "overload_consent")
+    else:
+        report.error("INVALID_TYPE", "overload_consent", "overload_consent must be a mapping")
+
+    review = draft.get("review")
+    open_batch: list[str] = []
+    if isinstance(review, Mapping):
+        _check_keys(report, review, REVIEW_KEYS, "review")
+        _check_enum(report, "review.last_decision", review.get("last_decision"), REVIEW_DECISIONS)
+        round_number = review.get("round")
+        if not isinstance(round_number, int) or isinstance(round_number, bool) or round_number < 1:
+            report.error("INVALID_TYPE", "review.round", "review.round must be a positive integer")
+        batch = review.get("open_batch")
+        if not isinstance(batch, list):
+            report.error("INVALID_TYPE", "review.open_batch", "review.open_batch must be a list")
+        else:
+            open_batch = [str(item) for item in batch]
+        if isinstance(consent, Mapping) and consent.get("consented") is True:
+            if review.get("plan_version") is None:
+                report.error(
+                    "CONSENT_WITHOUT_PLAN",
+                    "overload_consent.plan_version",
+                    "overload consent requires a review.plan_version",
+                )
+            elif consent.get("plan_version") != review.get("plan_version"):
+                report.error(
+                    "CONSENT_STALE",
+                    "overload_consent.plan_version",
+                    "overload consent is bound to a different plan version",
+                )
+    else:
+        report.error("INVALID_TYPE", "review", "review must be a mapping")
+
+    pending = draft.get("pending")
+    if isinstance(pending, Mapping):
+        _check_keys(report, pending, PENDING_KEYS, "pending")
+        _check_enum(report, "pending.action", pending.get("action"), PENDING_ACTIONS)
+        if pending.get("proposal") is not None:
+            proposal = pending.get("proposal")
+            if isinstance(proposal, Mapping):
+                _check_keys(report, proposal, PROPOSAL_KEYS, "pending.proposal")
+            else:
+                report.error("INVALID_TYPE", "pending.proposal", "pending.proposal must be a mapping")
+    else:
+        report.error("INVALID_TYPE", "pending", "pending must be a mapping")
+
+    tasks = draft.get("tasks")
+    if not isinstance(tasks, list):
+        report.error("INVALID_TYPE", "tasks", "tasks must be a list")
+        tasks = []
+    requests = draft.get("requests")
+    if not isinstance(requests, list):
+        report.error("INVALID_TYPE", "requests", "requests must be a list")
+        requests = []
+    deferred = draft.get("deferred")
+    if not isinstance(deferred, list):
+        report.error("INVALID_TYPE", "deferred", "deferred must be a list")
+        deferred = []
+
+    task_ids: set[str] = set()
+    for index, task in enumerate(tasks):
+        _check_task(report, task, index, str(draft.get("developer") or ""), open_batch)
+        if isinstance(task, Mapping):
+            task_id = task.get("id")
+            if isinstance(task_id, str):
+                if task_id in task_ids:
+                    report.error("DUPLICATE_ID", f"tasks[{index}].id", f"duplicate task id {task_id!r}")
+                task_ids.add(task_id)
+
+    for request_index, request in enumerate(requests):
+        _check_request(report, request, request_index, str(draft.get("developer") or ""))
+
+    for batch_id in open_batch:
+        if batch_id not in task_ids:
+            report.error(
+                "OPEN_BATCH_UNKNOWN",
+                "review.open_batch",
+                f"open-batch id {batch_id!r} does not exist in tasks",
+            )
+
+    for index, entry in enumerate(deferred):
+        prefix = f"deferred[{index}]"
+        if not isinstance(entry, Mapping):
+            report.error("INVALID_TYPE", prefix, "each deferred entry must be a mapping")
+            continue
+        _check_keys(report, entry, DEFERRED_KEYS, prefix)
+
+    _check_audit(report, draft.get("audit"))
+
+    if draft.get("state") in DRAFT_STATES:
+        derived, _reason = derive_state(tasks)
+        if draft.get("state") != derived:
+            report.error(
+                "STATE_MISMATCH",
+                "state",
+                f"stored state {draft.get('state')!r} does not match derived state {derived!r}",
+            )
+
+    planned = 0.0
+    for task in tasks:
+        if not isinstance(task, Mapping) or task.get("state") == "cancelled":
+            continue
+        hours = task.get("hours_needed")
+        if _is_number(hours):
+            planned += float(hours)
+    stored_planned = draft.get("planned_hours")
+    if _is_number(stored_planned) and abs(float(stored_planned) - planned) > 1e-9:
+        report.error(
+            "PLANNED_HOURS_MISMATCH",
+            "planned_hours",
+            f"planned_hours is {stored_planned!r} but non-cancelled tasks sum to {planned:g}",
+        )
+
+    capacity = draft.get("capacity_hours")
+    if utilization is not None and (capacity is None or capacity == 0):
+        report.error(
+            "UTILIZATION_WITHOUT_CAPACITY",
+            "utilization_pct",
+            "utilization_pct must be null while capacity_hours is null or zero",
+        )
+    if draft.get("capacity_status") == "computed" and capacity is None:
+        report.error(
+            "CAPACITY_STATUS_WITHOUT_HOURS",
+            "capacity_hours",
+            "capacity_status is computed but capacity_hours is null",
+        )
+
+    return report
+
+
+# ── Body rendering ──────────────────────────────────────────────────────────
+
+
+def _text(value: Any, fallback: str = "—") -> str:
+    rendered = isoformat(value)
+    if rendered is None or rendered == "":
+        return fallback
+    return str(rendered)
+
+
+def _number(value: Any) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _hours(value: Any) -> str:
+    return f"{_number(value)}h" if _is_number(value) else "—"
+
+
+def _boolean(value: Any) -> str:
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return _text(value)
+
+
+def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    lines = [
+        "| " + " | ".join(_cell(header) for header in headers) + " |",
+        "|" + "|".join("---" for _ in headers) + "|",
+    ]
+    if rows:
+        lines.extend("| " + " | ".join(_cell(cell) for cell in row) + " |" for row in rows)
+    else:
+        lines.append("_None._")
+    return lines
+
+
+def _cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _task_flags(task: Mapping[str, Any], draft: Mapping[str, Any]) -> str:
+    flags: list[str] = []
+    consent = draft.get("overload_consent") or {}
+    if isinstance(consent, Mapping) and (consent.get("consented") or (consent.get("gap_hours") or 0) > 0):
+        flags.append("overload")
+    review = draft.get("review") or {}
+    if isinstance(review, Mapping):
+        if str(task.get("id")) in [str(item) for item in review.get("open_batch") or []]:
+            flags.append("frozen")
+        if review.get("late_consent"):
+            flags.append("late_consent")
+    if task.get("dedup_status") == "escalated":
+        flags.append("dedup_escalated")
+    if task.get("self_consented"):
+        flags.append("self_consented")
+    if task.get("origin") == "peer-assigned":
+        flags.append("peer_assigned")
+    carry = task.get("carry") or {}
+    if isinstance(carry, Mapping) and carry.get("status") == "unclarified":
+        flags.append("carry_unclarified")
+    jira = task.get("jira") or {}
+    if isinstance(jira, Mapping):
+        if jira.get("write_status") == "failed":
+            flags.append("write_failed")
+        if jira.get("write_status") == "gated":
+            flags.append("write_gated")
+    if not flags:
+        return "—"
+    return ", ".join(f"`{flag}`" for flag in flags)
+
+
+def render_body(draft: Mapping[str, Any]) -> str:
+    """Render the Markdown body from the frontmatter. Never reads the old body."""
+    tasks = [task for task in draft.get("tasks") or [] if isinstance(task, Mapping)]
+    requests = [request for request in draft.get("requests") or [] if isinstance(request, Mapping)]
+    audit = [entry for entry in draft.get("audit") or [] if isinstance(entry, Mapping)]
+    deferred = [entry for entry in draft.get("deferred") or [] if isinstance(entry, Mapping)]
+    state, reason = derive_state(tasks)
+    stored_state = draft.get("state") or state
+    stored_reason = draft.get("state_reason") or reason
+
+    written = sum(1 for task in tasks if task.get("state") == "written")
+    cancelled = sum(1 for task in tasks if task.get("state") == "cancelled")
+    review = draft.get("review") if isinstance(draft.get("review"), Mapping) else {}
+    basis = draft.get("capacity_basis") if isinstance(draft.get("capacity_basis"), Mapping) else {}
+    consent = draft.get("overload_consent") if isinstance(draft.get("overload_consent"), Mapping) else {}
+    planned = draft.get("planned_hours")
+    capacity = draft.get("capacity_hours")
+    headroom = (
+        round(float(capacity) - float(planned), 1)
+        if _is_number(capacity) and _is_number(planned)
+        else None
+    )
+
+    lines: list[str] = [
+        f"# Draft — {_text(draft.get('display_name'))} · {_text(draft.get('sprint'))}",
+        "",
+        "> Generated from frontmatter by the draft helper. Edit through Mattermost only.",
+        f"> Revision {_text(draft.get('revision'))} · updated {_text(draft.get('updated_at'))} by {_text(draft.get('updated_by'))}.",
+        "",
+        "## Summary",
+        "",
+        "| Field | Value |",
+        "|---|---|",
+        f"| State | {stored_state} — {stored_reason} |",
+        f"| Sprint | {_text(draft.get('sprint'))} ({_text(draft.get('sprint_number'))}) |",
+        f"| Registered | {_boolean(draft.get('sprint_registered'))} |",
+        f"| Tasks | {len(tasks)} ({written} written, {cancelled} cancelled) |",
+        f"| Planned / capacity | {_hours(planned)} / {_hours(capacity)} |",
+        f"| Utilization | {_text(draft.get('utilization_pct'))}{'%' if _is_number(draft.get('utilization_pct')) else ''} |",
+        f"| Review | round {_text(review.get('round'))} · {_text(review.get('last_decision'))} · plan {_text(review.get('plan_version'))} |",
+        "",
+        "## Capacity",
+        "",
+        "| Workdays | Ceremony days | Declared off | Holidays | Capacity | Planned | Headroom | Overload consent |",
+        "|---|---|---|---|---|---|---|---|",
+        f"| {_text(basis.get('workdays'))} | {_text(basis.get('ceremony_days'))} | {_hours(basis.get('declared_off_hours'))} | {_hours(basis.get('holiday_hours'))} | {_hours(capacity)} | {_hours(planned)} | {_hours(headroom)} | {_boolean(consent.get('consented'))} |",
+        "",
+        "### Declared days off",
+        "",
+    ]
+    days_off = [day for day in draft.get("declared_days_off") or [] if isinstance(day, Mapping)]
+    lines.extend(
+        _table(
+            ("Date", "Hours", "Kind", "Reason", "Source"),
+            [
+                (
+                    _text(day.get("date")),
+                    _hours(day.get("hours")),
+                    _text(day.get("kind")),
+                    _text(day.get("reason")),
+                    _text(day.get("source")),
+                )
+                for day in days_off
+            ],
+        )
+    )
+
+    lines.extend(["", "## Tasks", ""])
+    if tasks:
+        for task in tasks:
+            lines.extend(
+                [
+                    f"### {_text(task.get('id'))} · {_text(task.get('title'))} — {_text(task.get('state'))}",
+                    "",
+                    "| Field | Value |",
+                    "|---|---|",
+                    f"| Assignee | {_text(task.get('assignee'))} |",
+                    f"| Origin / phase | {_text(task.get('origin'))} / {_text(task.get('phase'))} |",
+                    f"| Hours | {_hours(task.get('hours_needed'))} |",
+                    f"| Dedup | {_text(task.get('dedup_status'))} · {_text(task.get('dedup_resolution'))} · ref {_text(task.get('dedup_log_ref'))} |",
+                    f"| Manager consent | {_text(task.get('manager_consent'))} · round {_text(task.get('manager_consent_round'))} · {_text(task.get('consent_source'))} |",
+                    f"| Jira | {_text(_mapping(task.get('jira')).get('key'))} · {_text(_mapping(task.get('jira')).get('write_status'))} · action {_text(_mapping(task.get('jira')).get('pending_action'))} |",
+                    f"| Carry | {_text(_mapping(task.get('carry')).get('status'))} · {_hours(_mapping(task.get('carry')).get('last_known_remaining'))} → {_hours(_mapping(task.get('carry')).get('proposed_remaining'))} |",
+                    "",
+                    "**Cause**",
+                    "",
+                    _text(task.get("cause")),
+                    "",
+                    "**Proposed solution**",
+                    "",
+                    _text(task.get("proposed_solution")),
+                    "",
+                    "**Acceptance criteria**",
+                    "",
+                ]
+            )
+            criteria = [
+                str(item)
+                for item in task.get("acceptance_criteria") or []
+                if _is_text(item)
+            ]
+            if criteria:
+                lines.extend(f"- {criterion}" for criterion in criteria)
+            else:
+                lines.append("—")
+            lines.extend(["", f"**Flags** — {_task_flags(task, draft)}", ""])
+    else:
+        lines.extend(["_None._", ""])
+
+    lines.extend(["## Peer requests", ""])
+    if requests:
+        for request in requests:
+            lines.extend(
+                [
+                    f"### {_text(request.get('id'))} · → {_text(request.get('target'))} — {_text(request.get('state'))}",
+                    "",
+                    "| Field | Value |",
+                    "|---|---|",
+                    f"| Task | {_text(request.get('task_id'))} |",
+                    f"| Hours | {_hours(request.get('hours_needed'))} |",
+                    f"| Deadline | {_text(request.get('deadline_at'))} |",
+                    f"| Manager consent | {_text(request.get('manager_consent'))} |",
+                    "",
+                ]
+            )
+    else:
+        lines.extend(["_None._", ""])
+
+    lines.extend(["## Deferred changes", ""])
+    lines.extend(
+        _table(
+            ("At", "By", "Task", "Field", "Requested value", "Reason"),
+            [
+                (
+                    _text(entry.get("at")),
+                    _text(entry.get("by")),
+                    _text(entry.get("task_id")),
+                    _text(entry.get("field")),
+                    _text(entry.get("value")),
+                    _text(entry.get("reason")),
+                )
+                for entry in deferred
+            ],
+        )
+    )
+
+    lines.extend(["", "## Audit", ""])
+    lines.extend(
+        _table(
+            ("Seq", "At", "By", "Role", "Action", "Task", "Detail"),
+            [
+                (
+                    _text(entry.get("seq")),
+                    _text(entry.get("at")),
+                    _text(entry.get("by")),
+                    _text(entry.get("role")),
+                    _text(entry.get("action")),
+                    _text(entry.get("task_id")),
+                    _text(entry.get("detail")),
+                )
+                for entry in audit
+            ],
+        )
+    )
+
+    lines.extend(
+        [
+            "",
+            "## Metrics captured",
+            "",
+            "- This artifact is not a metrics store. Every transition above emits one event to",
+            "  `02_Daily_Reports/team-metrics/<developer>.yaml` through the audit event catalogue.",
+            "- Families: `intake.*`, `review.*`, `task.*`, `peer.*`, `adhoc.*`, `carry.*`, `jira.write.*`.",
+            "- Free text (`progress_note`, `deferred.reason`) never enters the metrics log.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def body_matches(draft: Mapping[str, Any], body: str) -> bool:
+    """Compare a stored body with a fresh render, ignoring trailing newlines."""
+    return render_body(draft).rstrip("\n") == str(body or "").rstrip("\n")
