@@ -128,6 +128,7 @@ class ManifestTest(CliTestCase):
                 "task confirm",
                 "task edit",
                 "task request-change",
+                "tasks write",
                 "template ingest",
                 "template reset",
             ],

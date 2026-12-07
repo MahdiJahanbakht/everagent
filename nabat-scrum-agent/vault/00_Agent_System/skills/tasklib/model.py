@@ -61,8 +61,9 @@ JIRA_WRITE_STATUSES = (
     "gated",
     "blocked",
     "cancelled",
+    "verification_pending",
 )
-JIRA_PENDING_ACTIONS = (None, "create", "update", "cancel", "attach")
+JIRA_PENDING_ACTIONS = (None, "create", "update", "cancel", "attach", "verify")
 CARRY_KINDS = (None, "valid", "reduced", "extend", "blocked", "scope_changed")
 CARRY_STATUSES = (
     None,
@@ -240,7 +241,11 @@ JIRA_KEYS = (
     "written_at",
     "last_error",
     "attempts",
+    "overview_sync",
+    "vault_sync",
 )
+
+JIRA_OPTIONAL_KEYS = ("overview_sync", "vault_sync")
 
 CARRY_KEYS = (
     "from_sprint",
@@ -812,7 +817,13 @@ def _check_task(
 
     jira = task.get("jira")
     if isinstance(jira, Mapping):
-        _check_keys(report, jira, JIRA_KEYS, f"{prefix}.jira")
+        _check_keys(
+            report,
+            jira,
+            JIRA_KEYS,
+            f"{prefix}.jira",
+            optional=JIRA_OPTIONAL_KEYS,
+        )
         _check_enum(report, f"{prefix}.jira.write_status", jira.get("write_status"), JIRA_WRITE_STATUSES)
         _check_enum(report, f"{prefix}.jira.pending_action", jira.get("pending_action"), JIRA_PENDING_ACTIONS)
     else:

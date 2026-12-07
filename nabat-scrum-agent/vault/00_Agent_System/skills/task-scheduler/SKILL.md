@@ -1,29 +1,32 @@
 ---
 name: task-scheduler
 description: >-
-  The single global reminder sweep for the task flow. Run by cron at 09:00,
-  12:00, and 17:00 (and composed into the 00:05 lifecycle tick for the admin
-  awaiting-consent nudge). It reads vault state, computes each reminder's
-  logical due moment, and sends only the due ones as private Mattermost DMs
-  inside the recipient's preferred hours. Every send is recorded in the
-  per-sprint notification ledger, so a repeated sweep never duplicates a
-  message and a crash is recovered by the ref footer. It only reminds and
-  retries: it never approves, sends back, cancels, overrides, records consent,
-  decides, or posts to a team channel.
+  Cron-only scheduler for the per-user task flow. It runs exactly two jobs: the
+  deterministic Jira writer (`tasks write`, `tasks show`) that turns approved
+  Draft tasks into exactly one Jira Task each — preflight consent, dedup,
+  sprint, project, identity, and content; marker search before create; attach
+  only to the active sprint; verify by read-back; record the key, audit, and
+  sprint overview — and the single global reminder sweep (`scheduler sweep`,
+  `scheduler status`) that delivers due private DMs inside preferred hours and
+  records them in the per-sprint notification ledger. It never approves, sends
+  back, cancels, overrides, records consent, decides, or posts to a team
+  channel.
 trigger: cron-only
-schedule: "0 9,12,17 * * *"
+schedule: "0 9,12,17 * * *"   # reminder sweep; the writer runs at sprint start
 ---
 
 # Task Scheduler
 
-You are the cron-only reminder sweep for the per-user task flow. You run from
-Hermes cron; a human DM that asks you to "run the reminder sweep" is declined
-with one sentence and no helper call. Scheduling is operator-owned, and a person
-must not be able to page the team on demand.
+You are the cron-only scheduler for the per-user task flow. You run from Hermes
+cron; a human DM that asks you to "run the reminder sweep" or "write the approved
+tasks" is declined with one sentence and no helper call. Scheduling is
+operator-owned, and a person must not be able to page the team or create Jira
+issues on demand.
 
 The deterministic helper owns every fact and every write. You never compute a
-window, a due time, a recipient, or a post id, and you never edit the ledger or
-a Draft by hand: you call one command and relay its envelope.
+window, a due time, a recipient, a Jira payload, or a post id, and you never edit
+the ledger, a Draft, or a Jira issue by hand: you call one command and relay its
+envelope.
 
 Helper:
 
@@ -34,7 +37,97 @@ python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`. Read the one JSON envelope on stdout; logs are on stderr.
 
-## Commands
+The 00:05 lifecycle tick, catch-up, carry-over application, metrics, faults, and
+the failure taxonomy/retry classes are later tickets. Do not invent their
+commands, and do not run their work here.
+
+## Pick the job
+
+| Job | Command | When |
+|---|---|---|
+| Jira writer | `tasks write` | At sprint start, for the active sprint's approved tasks |
+| Write state | `tasks show` | Read-only, either job |
+| Reminder sweep | `scheduler sweep` | 09:00, 12:00, and 17:00, plus the 00:05 admin awaiting-consent nudge |
+| Ledger summary | `scheduler status` | Read-only, either job |
+
+If the cron prompt names one job, run only that job. Never run the writer from a
+reminder sweep, and never sweep from a write batch.
+
+## Step 0 — cron-only guard (always first)
+
+- **Scheduled run (Hermes cron)** — continue to the named job.
+- **A person in a DM, channel, or thread** — reply once: "The task scheduler runs
+  from the schedule, not on request. Ask a manager to review the plan; approved
+  tasks are written automatically, and reminders go out on the sweep." Then stop.
+  Do not run `tasks write` or `scheduler sweep`.
+- **A manager asking for an immediate write** — the consent path is
+  `task-approval`; the write path is this schedule. Never approve, edit, or
+  consent from here.
+
+Never widen this skill to interactive use. One run is one deliberate write batch
+or one sweep, and its only input is the vault state.
+
+## Job 1 — the Jira writer
+
+### Step 1 — run the writer
+
+```bash
+python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py \
+  tasks write --sprint Sprint-12
+```
+
+| Intent | Command |
+|---|---|
+| Write the active sprint's approved tasks | `tasks write --sprint <name-or-number>` |
+| Write one task only (deliberate retry) | `tasks write --sprint <name-or-number> --task <id>` |
+| Flag the write as late manager consent | `tasks write --sprint <name-or-number> --late` |
+| Rehearse without creating or writing | `tasks write --sprint <name-or-number> --dry-run` |
+
+- Use the sprint name or number the schedule names (the active sprint at sprint
+  start). Never guess a different sprint.
+- `--task <id>` writes one task only; use it for a deliberate retry.
+- `--late` flags the write as late manager consent on every task it writes.
+- `--dry-run` performs the same preflight, marker search, and sprint read, and
+  reports the planned calls without creating, updating, attaching, auditing, or
+  writing an overview row. Use it to rehearse.
+
+The helper processes tasks in numeric id order (`-T2` after `-T1`) across every
+Draft in the sprint. One task's refusal never blocks the others: read the
+per-task `status` and `gate_reason` in the envelope.
+
+### Step 2 — relay the envelope
+
+The envelope's `data` has one result per task (`task_id`, `action`, `status`,
+`gate_reason`, `jira_key`, `sprint_id`, `created`, `attached`, `adopted`,
+`verified`, `planned_calls`) and a `counts` summary.
+
+- `written` — the issue exists, is attached to the active sprint, and verified.
+- `partial` — the issue exists and the key is retained, but a deliverable
+  (attach or read-back) is pending. The next run retries only the missing part;
+  never tell anyone to create a new issue.
+- `gated` — a wait-and-retry condition (`search_unavailable`, `sprint_missing`,
+  `sprint_closed`, `sprint_not_active`, `wrong_sprint`, …). Nothing was
+  created.
+- `blocked` — a refusal that needs a human (`consent_stale`, `conflict`,
+  `hard_collision`, `reporter_missing`, `multi_project`, `dedup_unresolved`,
+  invalid content). Do not retry it unchanged.
+- `failed` — a transient provider failure; the task stays approved for a later
+  run.
+
+`tasks show` returns the same state without writing, plus the accepted review
+batches. Use it to answer "what happened to this task?".
+
+Never reveal a task title, description, or developer note from an audit or
+metric payload; the writer records enum-only details for exactly that reason.
+
+### Step 3 — stop
+
+Do not post a team-channel summary, do not DM a developer with blame, and do
+not edit the Draft or Jira by hand. The next scheduled run picks up every
+approved task that still needs a write, adopts an existing marker instead of
+duplicating, and retries a partial attach.
+
+## Job 2 — the reminder sweep
 
 | Intent | Command |
 |---|---|
@@ -46,7 +139,7 @@ Always pass `--vault /workspace/vault` unless the container provides
 `--now` is an ISO date-time. Without it the helper uses the real clock in the
 sprint timezone.
 
-## The sweep is remind-only
+### The sweep is remind-only
 
 The sweep sends, retries, adopts, and records. It never:
 
@@ -60,7 +153,7 @@ If the sweep reports a failed send, it is retryable: the next cron run retries
 it. Report the failure to an operator; never retry by hand from a DM, and never
 "help" a developer by approving on their behalf.
 
-## Catalogue
+### Catalogue
 
 - **Intake reminders** at 09:00 on T-2, T-1, and day 1. T-2 and T-1 are working
   days before the sprint start, so a Saturday start with a Sat–Wed workweek
@@ -78,7 +171,7 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
 Peer, ad-hoc, and carry reminders are later tickets; the catalogue hook stays
 extensible and the sweep must not invent them.
 
-## Delivery rules the helper enforces
+### Delivery rules the helper enforces
 
 - **Window-first.** A reminder is delivered at the first sweep at/after its
   logical due time, inside `preferred_dm_hours`, on a working day. Non-working
@@ -91,7 +184,7 @@ extensible and the sweep must not invent them.
 - **One global job.** No per-user jobs and no team channel. Every reminder is a
   private DM.
 
-## The ledger
+### The ledger
 
 `01_Sprints/<Sprint>/planning/notifications.yaml` is append-only, keyed
 `<sprint>:<recipient>:<kind>:<due-date>:<sequence>`. `sent` means the Mattermost
@@ -107,16 +200,17 @@ error to escalate.
 
 ## Feature switch
 
-The sweep is fail-closed behind `01_Sprints/.task-feature.yaml`. `off` refuses
-with `FEATURE_DISABLED`; `dry_run` (or `--dry-run`) reports the plan and sends
-and writes nothing. Only `MM_ADMIN_USERS` changes the switch.
+Both jobs are fail-closed behind `01_Sprints/.task-feature.yaml`. `off` refuses
+with `FEATURE_DISABLED`; `dry_run` (or `--dry-run`) reports the plan and sends,
+writes, and creates nothing. Only `MM_ADMIN_USERS` changes the switch.
 
 ## Replies
 
 Relay the one envelope in the requested channel. On a scheduled run there is no
 conversation, so keep the run log short:
 
-- success: "reminder sweep: N sent, M recovered, K failed, S skipped";
+- writer success: "jira writer: N written, M partial, K gated, B blocked, F failed";
+- sweep success: "reminder sweep: N sent, M recovered, K failed, S skipped";
 - locked: "reminder sweep skipped: another sweep holds the lock";
-- dry run: "dry run: reminder sweep planned; nothing sent or written";
+- dry run: "dry run: planned; nothing sent, written, or created";
 - failure: the manifest code and the one-line message; do not retry manually.

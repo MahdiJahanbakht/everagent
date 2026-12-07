@@ -255,6 +255,8 @@ def ready_task(developer: str = "jane.doe", hours: float = 6, number: int = 1, *
             "written_at": None,
             "last_error": None,
             "attempts": 0,
+            "overview_sync": None,
+            "vault_sync": None,
         },
         "carry": {
             "from_sprint": None,

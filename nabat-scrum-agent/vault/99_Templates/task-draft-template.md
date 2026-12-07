@@ -212,13 +212,15 @@ tasks:
       issue_type: "Task"
       reporter: null
       reporter_source: null        # creator | service
-      write_status: "pending"      # pending | writing | written | failed | partial | gated | blocked | cancelled
-      pending_action: null         # null | create | update | cancel | attach
+      write_status: "pending"      # pending | writing | written | failed | partial | gated | blocked | cancelled | verification_pending
+      pending_action: null         # null | create | update | cancel | attach | verify
       gate_reason: null
       cancel_mode: null            # transition | comment_only
       written_at: null
       last_error: null
       attempts: 0
+      overview_sync: null          # null | pending | done
+      vault_sync: null             # null | pending | done
     carry:
       from_sprint: null
       original_hours: null

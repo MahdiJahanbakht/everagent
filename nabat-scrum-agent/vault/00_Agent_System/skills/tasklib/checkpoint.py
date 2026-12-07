@@ -23,6 +23,7 @@ EVENTS = (
     "task cancelled",
     "declarations confirmed",
     "submitted",
+    "task written",
     "day boundary",
     "stop",
 )
