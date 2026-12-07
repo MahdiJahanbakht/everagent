@@ -182,6 +182,7 @@ def new_task(
         "manager_consent_at": None,
         "manager_consent_round": 1,
         "consent_source": "review",
+        "consent_hash": None,
         "self_consented": False,
         "assignee_confirmation": {
             "state": "not_required" if assignee == developer else "pending",

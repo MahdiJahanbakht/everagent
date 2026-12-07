@@ -275,6 +275,29 @@ def build_parser() -> Parser:
     task_add.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_add.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    task_assign = task_verbs.add_parser(
+        "assign", help="an admin assigns complete work to a mapped developer"
+    )
+    task_assign.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_assign.add_argument("--sprint", required=True, help="registry sprint name or number")
+    task_assign.add_argument("--admin", required=True, help="Mattermost username of the creating admin")
+    task_assign.add_argument("--assignee", required=True, help="mapped developer who owns the task")
+    task_assign.add_argument("--title", default=None, help="task title (1–255 characters)")
+    task_assign.add_argument("--cause", default=None, help="why the work matters")
+    task_assign.add_argument("--proposed-solution", default=None, help="how the work is done")
+    task_assign.add_argument(
+        "--criterion",
+        dest="criteria",
+        action="append",
+        default=None,
+        help="one acceptance criterion (repeatable)",
+    )
+    task_assign.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_assign.add_argument("--now", default=None, help="ISO 8601 moment for the DM window")
+    task_assign.add_argument("--no-send", dest="send", action="store_false", help="record without DMs")
+    task_assign.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_assign.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     task_list = task_verbs.add_parser("list", help="read tasks, states, and missing fields")
     task_list.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     task_list.add_argument("--sprint", required=True, help="sprint name")
@@ -324,6 +347,18 @@ def build_parser() -> Parser:
     task_request_change.add_argument("--actor", default=None, help="Mattermost username of the assignee")
     task_request_change.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_request_change.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    task_decline = task_verbs.add_parser(
+        "decline", help="the assignee declines a manager-assigned task"
+    )
+    task_decline.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_decline.add_argument("--sprint", required=True, help="sprint name")
+    task_decline.add_argument("--developer", required=True, help="assignee declining the task")
+    task_decline.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    task_decline.add_argument("--reason", required=True, help="why the task is declined")
+    task_decline.add_argument("--actor", default=None, help="Mattermost username of the assignee")
+    task_decline.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_decline.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     adhoc = root.add_parser(
         "adhoc", help="add mid-sprint work and open its per-developer ad-hoc review"
@@ -1137,6 +1172,23 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             dry_run=args.dry_run,
         )
 
+    if args.group == "task" and args.verb == "assign":
+        return task_commands.assign(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            assignee=args.assignee,
+            title=args.title,
+            cause=args.cause,
+            proposed_solution=args.proposed_solution,
+            criteria=args.criteria,
+            hours=args.hours,
+            now_value=args.now,
+            send=args.send,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
     if args.group == "task" and args.verb == "list":
         return task_commands.list_tasks(
             vault,
@@ -1188,6 +1240,18 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             developer=args.developer,
             task_id=args.task_id,
             note=args.note,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "task" and args.verb == "decline":
+        return task_commands.decline(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            reason=args.reason,
             actor=args.actor,
             base_revision=args.base_revision,
             dry_run=args.dry_run,

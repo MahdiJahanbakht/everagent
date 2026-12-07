@@ -857,6 +857,38 @@ def _batch_for_task(
     return None
 
 
+def _non_review_consent(metadata: Mapping[str, Any], task: Mapping[str, Any], source: str) -> str | None:
+    """Verify a consent recorded outside the review flow.
+
+    ``self_consent`` (a manager created or assigned the task), ``peer_override``
+    (a manager overrode an escalated peer request), and ``previous_sprint`` (a
+    carried task) all bind the writer to the exact material content through the
+    per-task hash the recording command stored. The overload gate is separate:
+    a non-review consent never implies consent to an over-capacity plan.
+    """
+    stored = task.get("consent_hash")
+    if not isinstance(stored, str) or not stored:
+        return "consent_missing"
+    if stored != plan_engine.task_hash(task):
+        return "consent_stale"
+    if source == "self_consent":
+        if task.get("self_consented") is not True:
+            return "consent_missing"
+        if task.get("origin") == "manager-assigned":
+            confirmation = task.get("assignee_confirmation")
+            if not isinstance(confirmation, Mapping) or confirmation.get("state") != "confirmed":
+                return "consent_missing"
+    gate = plan_engine.review_gate(metadata)
+    overload = {
+        plan_engine.GATE_OVERLOAD_UNCONSENTED,
+        plan_engine.GATE_CONSENT_STALE,
+        plan_engine.GATE_ZERO_CAPACITY,
+    }
+    if overload & set(gate.reasons):
+        return "overload_consent_required"
+    return None
+
+
 def verify_consent(
     metadata: Mapping[str, Any],
     task: Mapping[str, Any],
@@ -865,6 +897,9 @@ def verify_consent(
     """Recompute the accepted batch bundle; return a refusal code or ``None``."""
     if task.get("manager_consent") != "approved":
         return "consent_missing"
+    source = str(task.get("consent_source") or "review")
+    if source in ("self_consent", "peer_override", "previous_sprint"):
+        return _non_review_consent(metadata, task, source)
     batch = _batch_for_task(record, str(task.get("id")))
     if batch is None:
         return "consent_missing"
@@ -977,6 +1012,8 @@ def preflight(
     if resolution == "cancel":
         return _refusal(BLOCKED, "dedup_cancel")
     consent = verify_consent(metadata, task, record)
+    if consent == "overload_consent_required":
+        return _refusal(GATE, consent)
     if consent is not None:
         return _refusal(BLOCKED, consent)
     if not dedup_engine.settled(task):

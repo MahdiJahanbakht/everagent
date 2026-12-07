@@ -212,6 +212,7 @@ TASK_KEYS = (
     "manager_consent_at",
     "manager_consent_round",
     "consent_source",
+    "consent_hash",
     "self_consented",
     "assignee_confirmation",
     "peer_request_id",
@@ -747,7 +748,7 @@ def _check_task(
     if not isinstance(task, Mapping):
         report.error("INVALID_TYPE", prefix, "each task must be a mapping")
         return
-    _check_keys(report, task, TASK_KEYS, prefix)
+    _check_keys(report, task, TASK_KEYS, prefix, optional=("consent_hash",))
 
     state = task.get("state")
     requires_content = state in _CONTENT_REQUIRED_STATES

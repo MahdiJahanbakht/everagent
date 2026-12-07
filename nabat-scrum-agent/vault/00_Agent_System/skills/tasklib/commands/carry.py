@@ -23,6 +23,7 @@ import frontmatter
 import yaml
 
 from .. import atomic, carry, envelope, feature, locking, model, rbac, writer
+from .. import plan as plan_engine
 from ..errors import TaskError, UsageError
 from ..transports import mattermost
 from ..transports.fixture import FixtureWriteTransport
@@ -2015,6 +2016,7 @@ def _carried_task(
     )
     if successor.get("jira_sprint_id"):
         task["jira"]["sprint_id"] = str(successor["jira_sprint_id"])
+    task["consent_hash"] = plan_engine.task_hash(task)
     return task
 
 
