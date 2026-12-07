@@ -31,6 +31,7 @@ from tasklib.commands import plan as plan_commands
 from tasklib.commands import sample as sample_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
+from tasklib.commands import template as template_commands
 from tasklib.errors import TaskError, UsageError
 
 PROG = "tasklib"
@@ -226,6 +227,55 @@ def build_parser() -> Parser:
     task_cancel.add_argument("--reason", required=True, help="why the task is cancelled")
     task_cancel.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     task_cancel.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    task_confirm = task_verbs.add_parser(
+        "confirm", help="the assignee confirms a manager-seeded task"
+    )
+    task_confirm.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_confirm.add_argument("--sprint", required=True, help="sprint name")
+    task_confirm.add_argument("--developer", required=True, help="assignee whose task is confirmed")
+    task_confirm.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    task_confirm.add_argument("--actor", default=None, help="Mattermost username of the assignee")
+    task_confirm.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_confirm.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    task_request_change = task_verbs.add_parser(
+        "request-change", help="the assignee asks for a correction to a manager-seeded task"
+    )
+    task_request_change.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    task_request_change.add_argument("--sprint", required=True, help="sprint name")
+    task_request_change.add_argument("--developer", required=True, help="assignee requesting the change")
+    task_request_change.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
+    task_request_change.add_argument("--note", required=True, help="what should change")
+    task_request_change.add_argument("--actor", default=None, help="Mattermost username of the assignee")
+    task_request_change.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    task_request_change.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    template = root.add_parser("template", help="admin bulk intake from a pasted sprint template")
+    template_verbs = template.add_subparsers(dest="verb", required=True)
+
+    template_ingest = template_verbs.add_parser(
+        "ingest", help="acknowledge one template chunk; parse only on the end marker"
+    )
+    template_ingest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    template_ingest.add_argument("--sprint", required=True, help="sprint name (provisional allowed)")
+    template_ingest.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    template_ingest.add_argument("--chunk", required=True, help="one chunk of the pasted template")
+    template_ingest.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    template_status = template_verbs.add_parser(
+        "status", help="read the buffer and its parsed result without writing"
+    )
+    template_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    template_status.add_argument("--sprint", required=True, help="sprint name")
+
+    template_reset = template_verbs.add_parser(
+        "reset", help="admin-only discard of a collecting buffer"
+    )
+    template_reset.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    template_reset.add_argument("--sprint", required=True, help="sprint name")
+    template_reset.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    template_reset.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     pending = root.add_parser("pending", help="read or answer the one open intake question")
     pending_verbs = pending.add_subparsers(dest="verb", required=True)
@@ -433,6 +483,49 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             reason=args.reason,
             actor=args.actor,
             base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "task" and args.verb == "confirm":
+        return task_commands.confirm(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "task" and args.verb == "request-change":
+        return task_commands.request_change(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            task_id=args.task_id,
+            note=args.note,
+            actor=args.actor,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "template" and args.verb == "ingest":
+        return template_commands.ingest(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            chunk=args.chunk,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "template" and args.verb == "status":
+        return template_commands.status(vault, sprint=args.sprint)
+
+    if args.group == "template" and args.verb == "reset":
+        return template_commands.reset(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
             dry_run=args.dry_run,
         )
 

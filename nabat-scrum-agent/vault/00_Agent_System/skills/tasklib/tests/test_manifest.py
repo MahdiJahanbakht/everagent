@@ -99,7 +99,11 @@ class ManifestTest(CliTestCase):
                 "submit",
                 "task add",
                 "task cancel",
+                "task confirm",
                 "task edit",
+                "task request-change",
+                "template ingest",
+                "template reset",
             ],
         )
         self.fail("FEATURE_DISABLED", "sample")

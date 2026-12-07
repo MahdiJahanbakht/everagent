@@ -120,6 +120,46 @@
       "supports_dry_run": true
     },
     {
+      "name": "task confirm",
+      "skill": "task-intake",
+      "summary": "The assignee confirms a manager-seeded task; when the content is complete it moves to ready, otherwise the missing field is asked.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "task request-change",
+      "skill": "task-intake",
+      "summary": "The assignee records a change request on a manager-seeded task and leaves it drafting for correction.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "template ingest",
+      "skill": "task-intake",
+      "summary": "Append and acknowledge one admin template chunk; parse the accumulated paste only after END OF PLAN, DONE, or the final notes section, then fan blocks out per assignee.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "template status",
+      "skill": "task-intake",
+      "summary": "Read the per-sprint template ingestion buffer, its status, chunks, and parsed result without writing.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "template reset",
+      "skill": "task-intake",
+      "summary": "Admin-only discard of a collecting template buffer; an ingested plan is refused.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "pending show",
       "skill": "task-intake",
       "summary": "Read the one open intake question, its unconfirmed proposal, its attempts, and whether it expired; writes nothing.",
@@ -209,6 +249,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "The task state or ownership does not allow this developer change; nothing was written."
+    },
+    "TASK_INCOMPLETE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A manager-seeded task still needs fields before its assignee can confirm it."
     },
     "NO_PENDING": {
       "ok": false,
@@ -309,6 +354,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "The record uses a newer template_version than the installed contract."
+    },
+    "TEMPLATE_NOT_COLLECTING": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Only a collecting template buffer can be reset; an ingested plan is the record."
     },
     "LOCK_TIMEOUT": {
       "ok": false,

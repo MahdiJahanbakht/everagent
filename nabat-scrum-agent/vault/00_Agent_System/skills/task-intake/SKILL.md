@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, and record overload consent against the current plan version. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -16,12 +16,14 @@ the sender, ask at most one question, call one helper command, and relay its
 envelope.
 
 This skill installs `draft init`, `draft show`, `draft validate`, the intake
-commands `task add`, `task list`, `task edit`, `task cancel`, `pending show`,
-`pending answer`, and `submit`, the capacity commands `capacity compute`,
-`capacity declare`, and `capacity remove`, the read-only `plan show` and `plan
-check`, and `consent overload`. Deduplication, template ingestion, manager
-review, peer requests, carry-over, and the Jira writer are later tickets; do not
-invent their commands or write their values by hand.
+commands `task add`, `task list`, `task edit`, `task cancel`, `task confirm`,
+`task request-change`, `pending show`, `pending answer`, and `submit`, the
+capacity commands `capacity compute`, `capacity declare`, and `capacity
+remove`, the read-only `plan show` and `plan check`, `consent overload`, and the
+admin template commands `template ingest`, `template status`, and `template
+reset`. Deduplication, manager review, peer requests, carry-over, and the Jira
+writer are later tickets; do not invent their commands or write their values by
+hand. Template ingestion never calls Jira and never writes a Jira key by hand.
 
 A **plan version** is the helper's hash of the material plan: the sprint, the
 developer, the capacity snapshot, the declared days off, and each task's
@@ -75,6 +77,11 @@ logs are on stderr.
 | Answer the open question | `pending answer --sprint "<Sprint name>" --developer <sender> --value "<answer>" [--confirm] [--task-id <id>] --actor <sender>` |
 | Edit one field before review | `task edit --sprint "<Sprint name>" --developer <sender> --task-id <id> --field <field> --value "<value>" --actor <sender>` |
 | Cancel a task before review | `task cancel --sprint "<Sprint name>" --developer <sender> --task-id <id> --reason "<why>" --actor <sender>` |
+| Confirm a manager-seeded task | `task confirm --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
+| Request a change to a seeded task | `task request-change --sprint "<Sprint name>" --developer <sender> --task-id <id> --note "<what to change>" --actor <sender>` |
+| Ingest a template chunk (admin) | `template ingest --sprint "<Sprint name>" --admin <sender> --chunk "<chunk>"` |
+| Read the template buffer | `template status --sprint "<Sprint name>"` |
+| Discard a collecting buffer (admin) | `template reset --sprint "<Sprint name>" --admin <sender>` |
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD [--hours 4.5] [--kind full\|partial] --actor <sender>` |
@@ -154,6 +161,81 @@ ready, a task is cancelled, declarations are confirmed, and on `submit`. Never
 run Git yourself; any checkpoint warning is plain information, because the
 Draft on disk is authoritative and the next checkpoint retries.
 
+## Admin template ingestion
+
+An admin in `MM_ADMIN_USERS` may paste the whole-team template
+(`99_Templates/sprint-input-template.md`) into a DM. Only an admin may run
+`template ingest` or `template reset`; a mapped developer is refused with
+`UNAUTHORIZED`, and an unknown sender is refused once. A registered sprint is
+used as-is; an unregistered name is accepted as a provisional Draft so seeding
+never blocks on registration. A Kanban sprint is refused.
+
+**Chunk by chunk.** Send the paste in the chunks the sender provides, one
+`template ingest --chunk` per message, keeping the original order. Each call
+appends to the per-sprint buffer at
+`01_Sprints/<Sprint>/planning/template-ingest.yaml` and acknowledges it. Nothing
+is parsed while `data.status` is `collecting`: no Draft and no task is created
+yet. A repeated chunk is acknowledged with `duplicate_chunk: true` and is not
+stored twice. A split chunk is simply the next chunk; the helper joins the
+buffer in arrival order.
+
+**Completion is explicit.** Parse only when a chunk contains a line `END OF
+PLAN`, a `DONE` reply, or the final `## Notes` section. `data.completion_signal`
+names which one arrived. Never parse early and never ask the sender to resend a
+half-paste that was already acknowledged.
+
+**Fan-out and reports.** On completion the helper parses every `### Task:`
+block. For each block with a title and a mapped assignee it creates or adopts
+that assignee's Draft and adds the task as `drafting`, `origin:
+manager-assigned`, `self_consented: true`, with `assignee_confirmation.state:
+pending`. A block with title but missing fields is still created `drafting` for
+the known assignee, and that assignee's Draft gets the first missing-field
+question. A block with no title, no assignee, or an unknown assignee is reported
+in `data.result.errors` and creates no Draft and no task. Complete blocks are
+created even when another block is malformed. Relay `data.result.created`,
+`already_present`, and `errors` plainly; never invent a task for a reported
+block.
+
+**Idempotency.** Re-sending the same template is safe: a block whose normalized
+title already exists for the same assignee is reported in `already_present` and
+never duplicated. Do not tell the sender to delete or rename a task to force a
+re-create.
+
+**Per-assignee confirmation.** The admin seed is not the assignee's agreement.
+Every seeded task stays `drafting` until its assignee runs `task confirm`.
+Relay `data.result.confirmations` as the DM list: one message per assignee
+naming their tasks and asking them to confirm or request a change. Do not say a
+seeded task is ready, and do not run `task confirm` yourself.
+
+**No Jira.** Template ingestion writes no Jira issue, key, or sprint link. The
+tasks keep `jira.write_status: pending`; only the later writer writes Jira.
+
+**Reset.** `template reset` discards only a `collecting` buffer. An `ingested`
+plan is the record and is refused with `TEMPLATE_NOT_COLLECTING`; do not offer
+reset as a way to undo tasks that already fanned out.
+
+## Assignee confirmation of seeded tasks
+
+A task seeded by an admin (`origin: manager-assigned`,
+`assignee_confirmation.state: pending`) belongs to its assignee, not the admin.
+Only the assignee may confirm or request a change; an admin who is not the
+assignee gets `UNAUTHORIZED` with `details.reason: not_the_assignee`, and an
+unmapped sender gets the usual one refusal.
+
+- `task confirm` validates the seeded content. When every required field is
+  present it records `task.assignee_confirmed`, moves the task to `ready`, and
+  checkpoints the vault. When a field is missing it returns `TASK_INCOMPLETE`
+  with `details.missing_fields` and asks that field; the task stays `drafting`
+  and its confirmation stays `pending`. A second confirm of an already
+  confirmed task is a no-op.
+- `task request-change --note "<what should change>"` records the request,
+  sets `assignee_confirmation.state: change_requested`, and leaves the task
+  `drafting` (reopening it from `ready` if needed). The assignee corrects the
+  content, then confirms.
+
+Confirmation is not manager consent: it never opens a review batch, sends a
+report, or writes Jira.
+
 ## Procedure
 
 1. **Guard identity** with Step 0.
@@ -180,6 +262,8 @@ Draft on disk is authoritative and the next checkpoint retries.
    - see my plan version and gate → `plan show`
    - ask whether review can open → `plan check`
    - accept an over-capacity gap → `consent overload`
+   - seed the team from a template → `template ingest` (admin), `template status`
+   - confirm or change a seeded task → `task confirm`, `task request-change`
 4. **Relay the envelope.** Use `message` and the facts in `data`; never show raw
    JSON unless the sender asks. On `ok: false`, relay the message and the next
    action in `details`. Capacity warnings are in `warnings`; relay them in plain
@@ -207,6 +291,9 @@ Every command returns exactly one envelope:
     owning a Draft; an admin can still read another mapped developer's Draft.
   - `details.reason: not_your_draft` — say only the owner or an admin may read
     that Draft, then stop.
+  - `details.reason: not_the_assignee` — only the assignee may confirm or
+    request a change to a manager-seeded task; an admin may seed but does not
+    confirm on the assignee's behalf.
 - `FEATURE_DISABLED` — say the task flow is not enabled yet and no file was
   written; do not retry in a loop.
 - `UNKNOWN_SPRINT` — list `details.candidates` and ask one question; do not
@@ -245,7 +332,13 @@ Every command returns exactly one envelope:
 - `TASK_NOT_FOUND` — the task id is not in the Draft. Run `task list` and ask
   which task they mean; never invent an id.
 - `TASK_NOT_EDITABLE` — the task state or owner does not allow that change.
-  Say why from `details.state` and offer `task list`.
+  Say why from `details.state` and offer `task list`. This also covers a task
+  that was not seeded by a manager and therefore needs no confirmation.
+- `TASK_INCOMPLETE` — a manager-seeded task still needs fields. Relay
+  `details.missing_fields` and ask the first one; the task stays `drafting` and
+  is not confirmed until it is complete.
+- `TEMPLATE_NOT_COLLECTING` — only a collecting template buffer can be reset.
+  An ingested plan is the record; do not offer reset as an undo.
 - `NO_PENDING` — there is no open question (or it belongs to another task).
   If `details.parked` is true, the task is parked: point to `task edit`. Do not
   re-ask an expired or parked question in a loop.

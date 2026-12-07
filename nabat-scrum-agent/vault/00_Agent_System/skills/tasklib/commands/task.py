@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import checkpoint, envelope, feature, intake, locking, model, rbac
-from ..errors import TaskError, UsageError
+from ..errors import TaskError, Unauthorized, UsageError
 from . import capture
 from . import draft as draft_commands
 
@@ -352,7 +352,7 @@ def _settle_state(
                         task_id=str(task["id"]),
                         detail="task reopened for drafting",
                     )
-        elif task["state"] == "drafting":
+        elif task["state"] == "drafting" and not intake.awaiting_assignee_confirmation(task):
             if model.transition_allowed("drafting", "ready", role)[0]:
                 task["state"] = "ready"
                 became_ready = True
@@ -693,5 +693,318 @@ def cancel(
     return envelope.ok(
         message,
         data=capture.task_data(path, metadata, task_id=task_id),
+        warnings=warnings,
+    )
+
+
+# ── assignee confirmation (manager-seeded tasks) ────────────────────────────
+
+_CONFIRMABLE_STATES = ("drafting", "ready")
+
+
+def _assignee_identity(
+    vault: Path, actor_name: str, developer_name: str, env: dict[str, str] | None
+) -> draft_commands.Identity:
+    """The sender is recognized first; only the assignee may confirm or object."""
+    identity = draft_commands.resolve_identity(vault, actor_name, actor_name, env=env)
+    if actor_name != developer_name:
+        raise Unauthorized(
+            "only the assignee can confirm or request a change to this task",
+            details={
+                "reason": "not_the_assignee",
+                "actor": actor_name,
+                "developer": developer_name,
+            },
+        )
+    return identity
+
+
+def _seeded_guard(task: Mapping[str, Any], *, task_id: str, developer: str) -> None:
+    if task.get("state") == "cancelled":
+        raise TaskError(
+            f"task {task_id} is cancelled; nothing can change it",
+            code="TASK_NOT_EDITABLE",
+            details={"task_id": task_id, "state": "cancelled"},
+        )
+    if task.get("origin") != "manager-assigned":
+        raise TaskError(
+            f"task {task_id} was not seeded by a manager, so it needs no assignee confirmation",
+            code="TASK_NOT_EDITABLE",
+            details={"task_id": task_id, "origin": task.get("origin")},
+        )
+    confirmation = task.get("assignee_confirmation")
+    if not isinstance(confirmation, Mapping):
+        raise TaskError(
+            f"task {task_id} has no confirmation record",
+            code="TASK_NOT_EDITABLE",
+            details={"task_id": task_id},
+        )
+    if task.get("state") not in _CONFIRMABLE_STATES:
+        raise TaskError(
+            f"task {task_id} is {task.get('state')}; it can no longer be confirmed here",
+            code="TASK_NOT_EDITABLE",
+            details={"task_id": task_id, "state": task.get("state")},
+        )
+    if str(task.get("assignee")) != developer:
+        raise TaskError(
+            f"task {task_id} is assigned to another developer",
+            code="TASK_NOT_EDITABLE",
+            details={"task_id": task_id, "assignee": task.get("assignee")},
+        )
+
+
+def confirm(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str,
+    task_id: str,
+    actor: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """The assignee confirms a manager-seeded task; it becomes ready when valid."""
+    developer_name = rbac.normalize(developer)
+    actor_name = rbac.normalize(actor) or developer_name
+    _assignee_identity(vault, actor_name, developer_name, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    sprint_name = draft_commands._safe_sprint_name(sprint)
+    capture.assert_scrum(vault, sprint_name)
+    path = draft_commands.draft_path(vault, sprint_name, developer_name)
+    warnings = list(state.warnings)
+    now = model.now_iso()
+
+    def apply(metadata: dict[str, Any]) -> dict[str, Any]:
+        task = intake.find_task(metadata, task_id)
+        if task is None:
+            raise TaskError(
+                f"task {task_id!r} is not in this Draft",
+                code="TASK_NOT_FOUND",
+                details={"task_id": task_id, "path": str(path)},
+            )
+        _seeded_guard(task, task_id=task_id, developer=developer_name)
+        confirmation = task.get("assignee_confirmation") or {}
+        if confirmation.get("state") == "confirmed" and task.get("state") == "ready":
+            return {"task": task, "already": True, "missing": [], "became_ready": False}
+        missing = intake.missing_fields(task, developer_name)
+        if missing:
+            intake.refresh_pending(metadata, at=now)
+            return {"task": task, "already": False, "missing": missing, "became_ready": False}
+        task["assignee_confirmation"] = {"state": "confirmed", "at": now, "note": None}
+        capture.audit(
+            metadata,
+            actor=actor_name,
+            role="developer",
+            action="task.assignee_confirmed",
+            task_id=task_id,
+            detail="assignee confirmed the seeded content",
+        )
+        became_ready = False
+        if task.get("state") == "drafting":
+            allowed, why = model.transition_allowed("drafting", "ready", "developer")
+            if not allowed:
+                raise TaskError(
+                    f"task {task_id} cannot become ready: {why}",
+                    code="TASK_NOT_EDITABLE",
+                    details={"task_id": task_id, "state": task.get("state")},
+                )
+            task["state"] = "ready"
+            became_ready = True
+            capture.audit(
+                metadata,
+                actor=actor_name,
+                role="developer",
+                action="task.ready",
+                task_id=task_id,
+                detail="assignee confirmed the content",
+            )
+        task["updated_at"] = now
+        task["updated_by"] = actor_name
+        intake.refresh_pending(metadata, at=now)
+        capture.finish(metadata, actor=actor_name, material_change=False)
+        return {
+            "task": task,
+            "already": False,
+            "missing": [],
+            "became_ready": became_ready,
+        }
+
+    if effective_dry_run:
+        metadata, _body = draft_commands.load_draft(path)
+        outcome = apply(metadata)
+        action = (
+            "confirm_task"
+            if not outcome["already"] and not outcome["missing"]
+            else "no_change"
+        )
+        return envelope.ok(
+            f"dry run: would {action.replace('_', ' ')} {task_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": action,
+                        "path": str(path),
+                        "task_id": task_id,
+                        "missing_fields": outcome["missing"],
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data=capture.task_data(path, metadata, task_id=task_id),
+            warnings=warnings,
+        )
+
+    with locking.lock_for(path):
+        _assignee_identity(vault, actor_name, developer_name, env)
+        metadata, _body = draft_commands.load_draft(path)
+        capture.check_base_revision(metadata, path, base_revision)
+        outcome = apply(metadata)
+        if not outcome["missing"] and not outcome["already"]:
+            capture.validate_and_save(path, metadata)
+
+    if outcome["missing"]:
+        return envelope.failure(
+            "TASK_INCOMPLETE",
+            f"{task_id} still needs {', '.join(outcome['missing'])} before you can confirm it",
+            details={
+                "task_id": task_id,
+                "missing_fields": outcome["missing"],
+                "question": capture.question_for(metadata, task_id),
+                "next_action": (
+                    f"send the missing {outcome['missing'][0]} with `pending answer --value <value> --confirm`"
+                ),
+                "revision": metadata.get("revision"),
+            },
+            data=capture.task_data(path, metadata, task_id=task_id),
+            warnings=warnings,
+        )
+
+    if outcome["already"]:
+        warnings.append(f"task {task_id} was already confirmed; nothing changed")
+        return envelope.ok(
+            f"{task_id} is already confirmed and ready",
+            data=capture.task_data(path, metadata, task_id=task_id),
+            warnings=warnings,
+        )
+
+    if outcome["became_ready"]:
+        warnings.extend(
+            checkpoint.checkpoint(
+                vault, developer=developer_name, sprint=sprint_name, event="task ready"
+            )
+        )
+    return envelope.ok(
+        f"{developer_name} confirmed {task_id}; it is {outcome['task'].get('state')}",
+        data=capture.task_data(path, metadata, task_id=task_id),
+        warnings=warnings,
+    )
+
+
+def request_change(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str,
+    task_id: str,
+    note: str,
+    actor: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """The assignee asks for a change; the task stays drafting for correction."""
+    if not str(note or "").strip():
+        raise UsageError("--note is required to request a change")
+    developer_name = rbac.normalize(developer)
+    actor_name = rbac.normalize(actor) or developer_name
+    _assignee_identity(vault, actor_name, developer_name, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    sprint_name = draft_commands._safe_sprint_name(sprint)
+    capture.assert_scrum(vault, sprint_name)
+    path = draft_commands.draft_path(vault, sprint_name, developer_name)
+    warnings = list(state.warnings)
+    now = model.now_iso()
+
+    def apply(metadata: dict[str, Any]) -> dict[str, Any]:
+        task = intake.find_task(metadata, task_id)
+        if task is None:
+            raise TaskError(
+                f"task {task_id!r} is not in this Draft",
+                code="TASK_NOT_FOUND",
+                details={"task_id": task_id, "path": str(path)},
+            )
+        _seeded_guard(task, task_id=task_id, developer=developer_name)
+        confirmation = task.get("assignee_confirmation") or {}
+        if confirmation.get("state") == "change_requested" and task.get("state") == "drafting":
+            return {"task": task, "already": True, "reopened": False}
+        task["assignee_confirmation"] = {
+            "state": "change_requested",
+            "at": now,
+            "note": str(note).strip(),
+        }
+        reopened = False
+        if task.get("state") == "ready":
+            allowed, why = model.transition_allowed("ready", "drafting", "developer")
+            if not allowed:
+                raise TaskError(
+                    f"task {task_id} cannot be reopened: {why}",
+                    code="TASK_NOT_EDITABLE",
+                    details={"task_id": task_id, "state": task.get("state")},
+                )
+            task["state"] = "drafting"
+            reopened = True
+        task["updated_at"] = now
+        task["updated_by"] = actor_name
+        capture.audit(
+            metadata,
+            actor=actor_name,
+            role="developer",
+            action="task.change_requested",
+            task_id=task_id,
+            detail=str(note).strip(),
+        )
+        intake.refresh_pending(metadata, at=now)
+        capture.finish(metadata, actor=actor_name, material_change=False)
+        return {"task": task, "already": False, "reopened": reopened}
+
+    if effective_dry_run:
+        metadata, _body = draft_commands.load_draft(path)
+        outcome = apply(metadata)
+        return envelope.ok(
+            f"dry run: would request a change to {task_id}",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "request_change",
+                        "path": str(path),
+                        "task_id": task_id,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data=capture.task_data(path, metadata, task_id=task_id),
+            warnings=warnings,
+        )
+
+    with locking.lock_for(path):
+        _assignee_identity(vault, actor_name, developer_name, env)
+        metadata, _body = draft_commands.load_draft(path)
+        capture.check_base_revision(metadata, path, base_revision)
+        outcome = apply(metadata)
+        if not outcome["already"]:
+            capture.validate_and_save(path, metadata)
+
+    if outcome["already"]:
+        warnings.append(f"task {task_id} already has a change request; nothing changed")
+    return envelope.ok(
+        f"recorded the change request on {task_id}; it stays drafting until you confirm",
+        data=capture.task_data(
+            path, metadata, task_id=task_id, question=capture.question_for(metadata, task_id)
+        ),
         warnings=warnings,
     )

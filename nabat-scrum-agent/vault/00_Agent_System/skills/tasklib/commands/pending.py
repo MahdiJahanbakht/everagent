@@ -247,7 +247,11 @@ def answer(
             detail=f"field={field}",
         )
         became_ready = False
-        if task.get("state") == "drafting" and not intake.missing_fields(task, developer_name):
+        if (
+            task.get("state") == "drafting"
+            and not intake.missing_fields(task, developer_name)
+            and not intake.awaiting_assignee_confirmation(task)
+        ):
             allowed, _why = model.transition_allowed("drafting", "ready", role)
             if allowed:
                 task["state"] = "ready"
