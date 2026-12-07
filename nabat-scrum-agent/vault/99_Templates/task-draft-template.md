@@ -194,6 +194,7 @@ tasks:
     manager_consent_at: null
     manager_consent_round: 1
     consent_source: "review"       # review | peer_override | self_consent | previous_sprint
+    consent_hash: null             # sha256 over the material task for non-review consent sources
     self_consented: false
     assignee_confirmation:
       state: "not_required"        # not_required | pending | confirmed | change_requested | declined

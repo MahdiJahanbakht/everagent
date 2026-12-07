@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Capture a developer's Draft for one sprint one question at a time, add mid-sprint (ad-hoc) work and open its lightweight review, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, relay a target's question without moving the deadline, seed a sprint from an admin-pasted template, and let a seeded assignee confirm or request a change to their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Capture a developer's Draft for one sprint one question at a time, add mid-sprint (ad-hoc) work and open its lightweight review, check Jira and current-sprint Drafts for duplicates and record an explicit new/update/cancel choice, escalate a hard collision to a manager, edit or cancel tasks before review, read the open question, submit readiness, compute capacity with declared days off, report the plan version and review gate, record overload consent against the current plan version, propose work to a peer with accept/counter/decline and a one-working-day deadline, relay a target's question without moving the deadline, seed a sprint from an admin-pasted template, and let a seeded or manager-assigned assignee confirm, request a change to, or decline their manager-created tasks. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's or seed the team. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -86,6 +86,8 @@ logs are on stderr.
 | Edit one field before review | `task edit --sprint "<Sprint name>" --developer <sender> --task-id <id> --field <field> --value "<value>" --actor <sender>` |
 | Cancel a task before review | `task cancel --sprint "<Sprint name>" --developer <sender> --task-id <id> --reason "<why>" --actor <sender>` |
 | Confirm a manager-seeded task | `task confirm --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
+| Request a change to a manager-seeded task | `task request-change --sprint "<Sprint name>" --developer <sender> --task-id <id> --note "<what should change>" --actor <sender>` |
+| Decline a manager-assigned task | `task decline --sprint "<Sprint name>" --developer <sender> --task-id <id> --reason "<why>" --actor <sender>` |
 | Check one task for duplicates | `dedup search --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
 | Record new/update/cancel | `dedup resolve --sprint "<Sprint name>" --developer <sender> --task-id <id> --choice <new\|update\|cancel> [--key <KEY-or-task-id>] [--rationale "<why>"] --actor <sender>` |
 | Ask a manager to decide | `dedup escalate --sprint "<Sprint name>" --developer <sender> --task-id <id> [--reason "<why>"] --actor <sender>` |
@@ -374,27 +376,41 @@ previous_sprint`), and a rejected or undecided review keeps the last known
 remaining with no estimate change. Never tell the developer their estimate
 changed before `carry status` reports `apply_status: applied`.
 
-## Assignee confirmation of seeded tasks
+## Assignee confirmation of seeded and manager-assigned tasks
 
-A task seeded by an admin (`origin: manager-assigned`,
+A task created by an admin (`origin: manager-assigned`,
 `assignee_confirmation.state: pending`) belongs to its assignee, not the admin.
-Only the assignee may confirm or request a change; an admin who is not the
-assignee gets `UNAUTHORIZED` with `details.reason: not_the_assignee`, and an
-unmapped sender gets the usual one refusal.
+Only the assignee may confirm, request a change, or decline; an admin who is not
+the assignee gets `UNAUTHORIZED` with `details.reason: not_the_assignee`, and an
+unmapped sender gets the usual one refusal. Before confirmation the assignee
+cannot edit the content (`TASK_NOT_EDITABLE`, `details.reason:
+assignee_confirmation_pending`): they ask for a change instead.
 
-- `task confirm` validates the seeded content. When every required field is
-  present it records `task.assignee_confirmed`, moves the task to `ready`, and
-  checkpoints the vault. When a field is missing it returns `TASK_INCOMPLETE`
-  with `details.missing_fields` and asks that field; the task stays `drafting`
-  and its confirmation stays `pending`. A second confirm of an already
-  confirmed task is a no-op.
+- `task confirm` validates the content. When every required field is present it
+  records `task.assignee_confirmed`, sets `assignee_confirmation.state:
+  confirmed`, and checkpoints the vault.
 - `task request-change --note "<what should change>"` records the request,
   sets `assignee_confirmation.state: change_requested`, and leaves the task
-  `drafting` (reopening it from `ready` if needed). The assignee corrects the
-  content, then confirms.
+  `drafting` (reopening it from `ready` if needed). Every request is audited and
+  the manager is notified; there is no refinement cap on this path. The manager
+  corrects the content, then the assignee confirms.
+- `task decline --reason "<why>"` is terminal. It sets
+  `assignee_confirmation.state: declined`, cancels the task with the
+  `assignee_declined` reason in the audit, notifies the manager privately, and
+  makes `task assign` refuse the same content for that assignee in that sprint
+  with `ASSIGNMENT_DECLINED`.
 
-Confirmation is not manager consent: it never opens a review batch, sends a
-report, or writes Jira.
+**Two confirmation outcomes.** A task seeded from an admin template that already
+carries `manager_consent: approved` reaches `ready` on confirm and still goes
+through the normal review batch. A task created with `task assign`
+(`manager_consent: pending`, `self_consented: true`) is approved by the
+assignee's confirmation alone: `task confirm` completes the manager's
+self-consent (`manager_consent: approved`, `consent_source: self_consent`),
+moves it to `approved`, and asks the writer to write immediately when the sprint
+is active and has a Jira sprint. If the plan is over capacity without consent
+for the current plan version, the task stays approved but gated on
+`overload_consent_required`; the developer may `consent overload` or the manager
+may reduce hours. Never say a gated task is in Jira or on the board.
 
 ## Peer requests
 
@@ -581,6 +597,8 @@ Every command returns exactly one envelope:
 - `TASK_INCOMPLETE` — a manager-seeded task still needs fields. Relay
   `details.missing_fields` and ask the first one; the task stays `drafting` and
   is not confirmed until it is complete.
+- `ASSIGNMENT_DECLINED` — this assignee declined this exact content in this
+  sprint. Do not re-create it; offer different content or another assignee.
 - `TEMPLATE_NOT_COLLECTING` — only a collecting template buffer can be reset.
 - `REQUEST_NOT_FOUND` — the request id is malformed or is not in the creator's
   Draft for that sprint. Run `request status` with the id from the DM; never

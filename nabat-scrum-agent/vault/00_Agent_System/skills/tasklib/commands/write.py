@@ -397,6 +397,10 @@ def post_approve(
         previous = task.get(field)
         parsed = _post_value(field, value, task_id=task_id)
         task[field] = parsed
+        if task.get("consent_source") in ("self_consent", "peer_override", "previous_sprint"):
+            # A non-review consent is bound to the material content; the admin
+            # edit re-issues that consent for the new content.
+            task["consent_hash"] = plan_engine.task_hash(task)
         jira["pending_action"] = "update"
         jira["gate_reason"] = None
         capture.audit(

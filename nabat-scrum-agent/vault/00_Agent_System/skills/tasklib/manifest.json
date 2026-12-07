@@ -100,6 +100,14 @@
       "supports_dry_run": true
     },
     {
+      "name": "task assign",
+      "skill": "task-approval",
+      "summary": "An admin creates a complete task directly in a mapped developer's Draft with origin manager-assigned, self-consent pending the assignee's confirmation, refresh the capacity snapshot, and send one assignment DM plus a manager notice; self-assignment is its own confirmation and writes immediately when the sprint is active.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "task list",
       "skill": "task-intake",
       "summary": "Read the tasks, their states, their missing fields, the open question, capacity, and the plan summary for one Draft.",
@@ -135,6 +143,14 @@
       "name": "task request-change",
       "skill": "task-intake",
       "summary": "The assignee records a change request on a manager-seeded task and leaves it drafting for correction.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "task decline",
+      "skill": "task-intake",
+      "summary": "The named assignee declines a manager-assigned task: it is cancelled with assignee_declined and the same content cannot be re-created for them in the sprint.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -578,6 +594,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "A manager-seeded task still needs fields before its assignee can confirm it."
+    },
+    "ASSIGNMENT_DECLINED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The assignee declined this content in this sprint; it cannot be re-created for them."
     },
     "NO_PENDING": {
       "ok": false,

@@ -1946,6 +1946,7 @@ def _build_override_task(
         }
     )
     task.update(peer.dedup_fields(request))
+    task["consent_hash"] = plan_engine.task_hash(task)
     task["updated_by"] = admin
     tasks.append(task)
     return task
