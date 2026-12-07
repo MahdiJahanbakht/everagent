@@ -76,6 +76,10 @@ class ManifestTest(CliTestCase):
             "CARRY_AMBIGUOUS",
             "CARRY_REPLY_INVALID",
             "CARRY_JIRA_UNAVAILABLE",
+            "STALE_PROPOSAL",
+            "CARRY_NOT_ESTIMATE",
+            "CARRY_SELF_DECISION",
+            "CARRY_DEADLOCK",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -114,7 +118,10 @@ class ManifestTest(CliTestCase):
                 "capacity compute",
                 "capacity declare",
                 "capacity remove",
+                "carry apply",
                 "carry collect",
+                "carry decide",
+                "carry import",
                 "carry open",
                 "carry propose",
                 "consent overload",

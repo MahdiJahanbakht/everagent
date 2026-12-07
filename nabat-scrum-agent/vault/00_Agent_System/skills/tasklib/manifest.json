@@ -492,6 +492,30 @@
       "supports_dry_run": false
     },
     {
+      "name": "carry decide",
+      "skill": "task-approval",
+      "summary": "Admin-only per-task carry-over decision: approve the proposal, modify its remaining hours, reject it, or cancel the work through the post-approval cancellation path. First valid decision wins; self-decisions and stale proposal versions are refused.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry apply",
+      "skill": "task-approval",
+      "summary": "Re-read each approved carry-over issue, rewrite only the managed estimate block (original, approved remaining, reviewed-by), add one Nabat-Carry comment adopted on retry, verify by read-back, and keep Jira authoritative when the vault write is split.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "carry import",
+      "skill": "task-scheduler",
+      "summary": "Import carried tasks into the successor sprint's Drafts as pre-approved (consent_source: previous_sprint) written carryover tasks, recompute capacity without reopening an open batch, defer as awaiting_next_sprint when no successor exists, and never duplicate a task or overview row.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -841,6 +865,26 @@
       "ok": false,
       "exit_code": 2,
       "description": "Jira could not be read, so no carry-over candidates were recorded and no report was sent."
+    },
+    "STALE_PROPOSAL": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The carry-over proposal changed after the admin read it; the base proposal_version no longer matches and nothing was decided."
+    },
+    "CARRY_NOT_ESTIMATE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A blocked or scope-changed proposal is a report, not an estimate edit; approve and modify are refused."
+    },
+    "CARRY_SELF_DECISION": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The admin is the task's assignee and cannot decide their own estimate change; another admin must decide."
+    },
+    "CARRY_DEADLOCK": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The assignee is the only admin, so the self-decision exclusion cannot be satisfied; report the deadlock and never auto-approve."
     }
   }
 }

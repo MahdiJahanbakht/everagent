@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, and `carry status`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open`, `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, `carry status`, per-task `carry decide`, `carry apply`, and the scheduler-owned `carry import`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -12,14 +12,12 @@ is admin-only except the scheduler-owned `review expire`. The deterministic
 `tasklib` helper owns the Draft, the dedup log, the state, and every write; you
 recognize the admin, relay one envelope, and never decide with prose alone.
 
-This ticket installs two decision surfaces: `dedup decide` and the manager
-review (`review open`, `review accept`, `review accept-all`, `review edit`,
-`review send-back`, `review cancel-task`, `review show`, `review status`,
-`review exempt`, and the scheduler's `review expire`). It also installs the
-opening of the carry-over review (`carry open`, `carry propose`, `carry
-status`). It also owns the peer escalation decision (`request override`,
-`request extend`, `request cancel`). Carry-over **decisions** and
-metrics/faults are later tickets; do not invent their commands.
+This skill owns the dedup decision, the batched manager review, the peer
+escalation decision (`request override`, `request extend`, `request cancel`),
+the whole carry-over flow (`carry open`, `carry collect` for the developer,
+`carry propose`, `carry status`, `carry decide`, `carry apply`), and the
+scheduler-owned `carry import` that lands the carried tasks in the successor
+Draft. Metrics/faults belong to a later ticket; do not invent those commands.
 
 The review flow owns the batched manager report. It computes the active set and
 what "ready" means, sends the report at the right moment, opens primary and
@@ -73,6 +71,9 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Open the closing sprint's carry-over review | `carry open --sprint "<Sprint name>" [--now <ISO>] [--send\|--no-send]` |
 | Supply a proposal for an absent developer | `carry propose --sprint "<Sprint name>" --admin <admin> --developer <dev> --task-id <id> --kind <valid\|reduced\|extend\|blocked\|scope_changed> [--hours <n>] [--note "<reason>"]` |
 | Read the carry-over review | `carry status --sprint "<Sprint name>" [--now <ISO>]` |
+| Decide one task's carry-over estimate | `carry decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --decision <approve\|modify\|reject\|cancel> [--hours <n>] [--reason "<why>"] [--base-revision <proposal_version>]` |
+| Apply approved estimates to Jira | `carry apply --sprint "<Sprint name>" --actor <admin> [--task-id <id>] [--now <ISO>] [--dry-run]` |
+| Import carried tasks into the successor | `carry import --sprint "<Sprint name>" [--successor <name-or-number>] [--actor <admin>] [--now <ISO>] [--dry-run]` |
 
 ## Manager review
 
@@ -300,10 +301,52 @@ still unclarified. After the reply deadline, a task with no proposal is
 unclarified: the last known remaining is kept and no Draft or Jira write is
 made. Silence never means done, blocked, or changed.
 
-**Not here.** This skill opens the review and records proposals only. Decisions
-(`approve`, `modify`, `reject`, `cancel`), the Jira description update, the late
-carry edit, and the successor import belong to the carry decision ticket; do not
-invent those commands or edit the record by hand.
+**Decisions.** `carry decide` is per task: `approve` accepts the proposed
+remaining, `modify --hours <n>` replaces it, `reject` keeps the last known
+remaining and writes nothing, and `cancel` uses the post-approval cancellation
+path (a `Nabat-Cancel:` transition or comment, never an estimate edit). The
+first valid decision wins: a later decision returns `ALREADY_DECIDED` with
+`details.winner`. A `--base-revision` that no longer matches the proposal
+returns `STALE_PROPOSAL`; re-read with `carry status` and decide the current
+version. `blocked` and `scope_changed` are reports, not estimate edits:
+`approve`/`modify` return `CARRY_NOT_ESTIMATE`, while `cancel` is the way to
+retire the work. An admin who is the task's assignee never decides their own
+estimate change: with another admin present the command returns
+`CARRY_SELF_DECISION`; if they are the only admin it returns `CARRY_DEADLOCK`
+and reports the deadlock, never an approval.
+
+**Jira apply.** `carry apply` re-reads each issue with `jira_get_issue` before
+rewriting it. It updates only the managed description block: `Nabat-Estimate`
+stays the immutable original, `Nabat-Remaining` becomes the approved remaining,
+and `Nabat-Reviewed` records who decided and when. It adds exactly one comment
+beginning `Nabat-Carry: <proposal_version>` with the old -> new hours and the
+approver; a retry adopts an existing comment instead of adding a second. There
+is no worklog, status transition, or sprint move. A closed, moved, deleted, or
+marker-less issue is skipped with `data.skipped[].reason` and is never
+recreated. A Jira success followed by a vault failure keeps the Jira value,
+sets `vault_sync: pending`, and reports the split to the manager and the
+developer only. `carry apply` is idempotent and retries a `failed` decision.
+
+**Late and missed.** A decision after the 00:05 close tick is a **late carry
+edit**: `data.late_carry_edit` is true, the proposal is flagged `late`, and the
+change applies immediately to the issue now in the successor sprint. The
+successor Draft task's `hours_needed` is updated, its capacity recomputed, and
+`review.late_consent` / `consent_at` / `sprint_started_at` record the timing.
+Never carry the task again and never duplicate it. Two working days after the
+successor sprint starts, a still-undecided review is recorded
+`carry.review_missed` with `decision: not_approved` and no estimate change; a
+later decision returns `CARRY_CLOSED`.
+
+**Import.** `carry import` creates each unfinished carried task in the
+successor Draft with `origin: carried`, `phase: carryover`, `state: written`,
+`manager_consent: approved`, `consent_source: previous_sprint`, the Jira key,
+and `hours_needed` from the approved remaining (else the last known remaining).
+It updates the successor overview row without duplicating it, recomputes
+planned/capacity/utilization/gap, and never touches an open batch's plan
+version, capacity snapshot hash, task hashes, or consent. A zero-capacity
+successor with carried tasks still blocks its review. With no successor the
+import is recorded `awaiting_next_sprint` and nothing is written. Running it
+again skips an already-imported key.
 
 ## Dedup decisions
 
@@ -387,6 +430,14 @@ is never written, and is not carried over.
   developer has no candidate. Relay `details.errors` and the accepted form.
 - `CARRY_JIRA_UNAVAILABLE` — Jira could not be read. No candidate and no report
   was recorded; retry on the next run, do not invent candidates.
+- `STALE_PROPOSAL` — the proposal changed after the admin read it. Re-read
+  `carry status` and decide the current `proposal_version`; nothing changed.
+- `CARRY_NOT_ESTIMATE` — a blocked or scope-changed proposal is report-only.
+  Do not approve or modify it; cancel it if the work should not carry.
+- `CARRY_SELF_DECISION` — the admin is the assignee. Ask another admin from
+  `details.other_admins` to decide; do not route around the exclusion.
+- `CARRY_DEADLOCK` — the assignee is the only admin. Report the deadlock to the
+  management channel and add another admin; never auto-approve.
 
 ## Rules
 

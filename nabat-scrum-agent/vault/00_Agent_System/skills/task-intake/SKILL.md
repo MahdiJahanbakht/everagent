@@ -325,11 +325,15 @@ no Jira: silence never means done, blocked, or changed. Never invent a reply for
 a developer and never send an admin-supplied proposal from this skill; that is
 `carry propose` in `task-approval`.
 
-**The record.** The helper writes
+**The record and the result.** The helper writes
 `01_Sprints/<Closing_Sprint>/planning/carry-over-review.md`, append-only at entry
 level, under its own lock. It is admin-only and is never posted to the team
-channel. Decisions, the Jira apply, and the successor import belong to the next
-ticket: this skill only collects the developer's answer.
+channel. This skill only collects the developer's answer; the admin decides and
+applies it. An approved or last-known remaining later appears as a
+pre-approved, `carried` task in the successor Draft (`consent_source:
+previous_sprint`), and a rejected or undecided review keeps the last known
+remaining with no estimate change. Never tell the developer their estimate
+changed before `carry status` reports `apply_status: applied`.
 
 ## Assignee confirmation of seeded tasks
 
