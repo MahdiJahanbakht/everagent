@@ -183,6 +183,14 @@ def next_question(task: Mapping[str, Any], developer: str) -> tuple[str, str] | 
     return missing[0], QUESTION[missing[0]]
 
 
+def awaiting_assignee_confirmation(task: Mapping[str, Any]) -> bool:
+    """A manager-seeded task is not ready until its assignee confirms content."""
+    confirmation = task.get("assignee_confirmation")
+    if not isinstance(confirmation, Mapping):
+        return False
+    return confirmation.get("state") in ("pending", "change_requested")
+
+
 def draft_missing_fields(metadata: Mapping[str, Any]) -> dict[str, list[str]]:
     developer = str(metadata.get("developer") or "")
     result: dict[str, list[str]] = {}
@@ -530,6 +538,7 @@ __all__ = (
     "new_pending",
     "missing_fields",
     "next_question",
+    "awaiting_assignee_confirmation",
     "draft_missing_fields",
     "task_order",
     "ordered_tasks",
