@@ -112,6 +112,7 @@ logs are on stderr.
 | Withdraw my request | `request withdraw --sprint "<Sprint name>" --request-id <id> [--reason "<why>"] --actor <sender>` |
 | Read one request | `request status --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
 | Answer a carry-over DM | `carry collect --sprint "<Sprint name>" --developer <sender> --reply "<text>" [--confirm] --actor <sender>` |
+| Read my own process record | `my metrics --actor <sender> [--last 3] [--json]` |
 
 `draft init` is idempotent: an existing Draft is returned unchanged with
 `created: false`. `task add` also creates the Draft when capture starts first.
@@ -536,6 +537,24 @@ Every command returns exactly one envelope:
 {"ok": true, "code": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
 ```
 
+## My metrics
+
+`my metrics` is the developer's private self-view. It returns only the caller's
+own current-sprint counters, up to the last three sprints, and any recorded
+faults with the path to correct them. It never returns another developer,
+a comparison, a dismissed proposal, or an open proposal about the caller.
+
+Run it only with the sender as `--actor`; `--developer` exists so the helper can
+refuse a mismatch. If a developer asks about someone else, or for a ranking,
+reply once that the self-view is private and stop; an admin uses
+`metrics show` from `task-approval`. Recorded faults show their correction
+path; a proposal that was not recorded never appears.
+
+Every workflow transition appends one enum-only event to
+`02_Daily_Reports/team-metrics/<username>.yaml`. Titles, notes, blocker
+reasons, and raw errors are never stored. Nothing from this log is ever posted
+to a team channel.
+
 ## Handling the common envelopes
 
 - `created: true` — say the Draft is ready, name the sprint, the revision, and
@@ -551,6 +570,8 @@ Every command returns exactly one envelope:
   - `details.reason: not_the_assignee` — only the assignee may confirm or
     request a change to a manager-seeded task; an admin may seed but does not
     confirm on the assignee's behalf.
+- `NOT_AUTHORIZED` — `my metrics` was asked for another developer. Say the
+  self-view is private and point an admin to `metrics show`; do not retry.
 - `FEATURE_DISABLED` — say the task flow is not enabled yet and no file was
   written; do not retry in a loop.
 - `ADHOC_NOT_OPEN` — the sprint is still inside the day-1 23:59:59 sprint-start

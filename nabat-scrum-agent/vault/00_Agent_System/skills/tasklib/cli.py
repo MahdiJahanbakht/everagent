@@ -29,6 +29,7 @@ from tasklib.commands import consent as consent_commands
 from tasklib.commands import dedup as dedup_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
+from tasklib.commands import metrics as metrics_commands
 from tasklib.commands import peer as peer_commands
 from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
@@ -916,6 +917,54 @@ def build_parser() -> Parser:
     carry_import.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     carry_import.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    my = root.add_parser("my", help="read your own private process record")
+    my_verbs = my.add_subparsers(dest="verb", required=True)
+
+    my_metrics = my_verbs.add_parser(
+        "metrics", help="your own counters, recent sprints, and recorded faults"
+    )
+    my_metrics.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    my_metrics.add_argument("--actor", required=True, help="Mattermost username of the caller")
+    my_metrics.add_argument(
+        "--developer", default=None, help="must be the caller; another user needs metrics show"
+    )
+    my_metrics.add_argument(
+        "--last", type=int, default=3, help="how many previous sprints to include (default: 3)"
+    )
+    my_metrics.add_argument("--sprint", default=None, help="read one specific sprint")
+    my_metrics.add_argument(
+        "--json", dest="as_json", action="store_true", help="include the raw event list"
+    )
+
+    metrics_group = root.add_parser(
+        "metrics", help="scheduler-owned replay and admin-only per-user view"
+    )
+    metrics_verbs = metrics_group.add_subparsers(dest="verb", required=True)
+
+    metrics_sync = metrics_verbs.add_parser(
+        "sync", help="replay missing metrics events from audits and records exactly once"
+    )
+    metrics_sync.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_sync.add_argument("--sprint", default=None, help="one sprint name; default all")
+    metrics_sync.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_sync.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    metrics_show = metrics_verbs.add_parser(
+        "show", help="admin-only view of one developer's metrics log"
+    )
+    metrics_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_show.add_argument("--user", required=True, help="Mattermost username to read")
+    metrics_show.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    metrics_show.add_argument("--sprint", default=None, help="read one sprint")
+    metrics_show.add_argument(
+        "--last", type=int, default=3, help="how many recent sprints to include (default: 3)"
+    )
+    metrics_show.add_argument(
+        "--json", dest="as_json", action="store_true", help="include the raw event list"
+    )
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -1664,6 +1713,34 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
+        )
+
+    if args.group == "my" and args.verb == "metrics":
+        return metrics_commands.my_metrics(
+            vault,
+            actor=args.actor,
+            developer=args.developer,
+            last=args.last,
+            include_events=args.as_json,
+            sprint=args.sprint,
+        )
+
+    if args.group == "metrics" and args.verb == "sync":
+        return metrics_commands.sync(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "metrics" and args.verb == "show":
+        return metrics_commands.show(
+            vault,
+            actor=args.actor,
+            user=args.user,
+            sprint=args.sprint,
+            last=args.last,
+            include_events=args.as_json,
         )
 
     if args.group == "sample":

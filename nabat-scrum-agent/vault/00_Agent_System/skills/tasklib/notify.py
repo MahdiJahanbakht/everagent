@@ -266,6 +266,20 @@ class NotificationLedger:
             self._save(entries)
             return dict(target)
 
+    def _emit(self, entry: Mapping[str, Any]) -> None:
+        """Record the outcome in the private metrics log; never block the send."""
+        try:
+            from . import metrics as metrics_engine
+
+            metrics_engine.emit_for_notify(
+                self.vault,
+                entry,
+                sprint=self.sprint,
+                sprint_number=metrics_engine.sprint_number(self.vault, self.sprint),
+            )
+        except Exception:  # noqa: BLE001 - metrics never rolls back the ledger
+            pass
+
     def ensure(self, reminder: Reminder) -> dict[str, Any]:
         """Append a ``pending`` entry when the reminder has never been recorded."""
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -324,7 +338,9 @@ class NotificationLedger:
             entry["last_error"] = None
             entry["skip_reason"] = None
 
-        return self._mutate(key, change)
+        entry = self._mutate(key, change)
+        self._emit(entry)
+        return entry
 
     def adopt(
         self,
@@ -345,7 +361,9 @@ class NotificationLedger:
             entry["message_id"] = None
             entry["channel_id"] = None
 
-        return self._mutate(key, change)
+        entry = self._mutate(key, change)
+        self._emit(entry)
+        return entry
 
     def mark_skipped(self, key: str, *, reason: str, at: datetime) -> dict[str, Any]:
         def change(entry: dict[str, Any]) -> None:
@@ -353,7 +371,9 @@ class NotificationLedger:
             entry["skip_reason"] = str(reason)
             entry["last_error"] = None
 
-        return self._mutate(key, change)
+        entry = self._mutate(key, change)
+        self._emit(entry)
+        return entry
 
 
 def is_stale_sending(entry: Mapping[str, Any], now: datetime) -> bool:

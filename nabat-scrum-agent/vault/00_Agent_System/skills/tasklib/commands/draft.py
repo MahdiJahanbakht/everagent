@@ -379,14 +379,35 @@ def _document_text(metadata: Mapping[str, Any], body: str) -> str:
     return f"---\n{front}---\n\n{body}"
 
 
+def _audit_length(path: Path) -> int:
+    if not path.is_file():
+        return 0
+    try:
+        document = frontmatter.loads(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return 0
+    audit = document.metadata.get("audit") if isinstance(document.metadata, dict) else None
+    return len(audit) if isinstance(audit, list) else 0
+
+
 def save_draft(path: Path, metadata: Mapping[str, Any]) -> str:
     """Render the body from frontmatter and replace the Draft atomically.
 
     Every mutation command goes through this one writer, so the generated body
-    can never drift from the canonical frontmatter.
+    can never drift from the canonical frontmatter. After the transition is
+    committed, the new audit entries are turned into metrics events. A metrics
+    failure is swallowed: the Draft is already saved and ``metrics sync``
+    replays the event from the audit.
     """
     body = model.render_body(metadata)
+    previous_audit = _audit_length(path)
     atomic.atomic_write_text(path, _document_text(metadata, body))
+    try:
+        from .. import metrics as metrics_engine
+
+        metrics_engine.emit_for_draft(path.parents[3], metadata, from_seq=previous_audit + 1)
+    except Exception:  # noqa: BLE001 - metrics never rolls back the transition
+        pass
     return body
 
 
@@ -646,6 +667,12 @@ def init(
             )
         body = model.render_body(metadata)
         atomic.atomic_write_text(target, _document_text(metadata, body))
+        try:
+            from .. import metrics as metrics_engine
+
+            metrics_engine.emit_for_draft(vault, metadata, from_seq=1)
+        except Exception:  # noqa: BLE001 - metrics never rolls back the transition
+            pass
 
     diagnostics.log(
         "draft.init.created",

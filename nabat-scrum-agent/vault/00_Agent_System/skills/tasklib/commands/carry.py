@@ -80,8 +80,26 @@ def load_record(path: Path) -> dict[str, Any] | None:
 
 def save_record(vault: Path, sprint: str, record: Mapping[str, Any]) -> None:
     path = carry_path(vault, sprint)
+    previous = _audit_length(path)
     with locking.FileLock(path, path=lock_path(vault, sprint)):
         atomic.atomic_write_text(path, carry.render_document(record))
+    try:
+        from .. import metrics as metrics_engine
+
+        metrics_engine.emit_for_carry(vault, record, from_seq=previous + 1)
+    except Exception:  # noqa: BLE001 - metrics never rolls back the transition
+        pass
+
+
+def _audit_length(path: Path) -> int:
+    if not Path(path).is_file():
+        return 0
+    try:
+        document = frontmatter.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return 0
+    audit = document.metadata.get("audit") if isinstance(document.metadata, dict) else None
+    return len(audit) if isinstance(audit, list) else 0
 
 
 def _context(vault: Path, sprint: str, config_path: str | None) -> dict[str, Any]:
