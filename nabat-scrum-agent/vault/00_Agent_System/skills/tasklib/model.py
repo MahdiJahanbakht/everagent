@@ -920,13 +920,14 @@ def validate_draft(draft: Any) -> ValidationReport:
         else:
             open_batch = [str(item) for item in batch]
         if isinstance(consent, Mapping) and consent.get("consented") is True:
-            if review.get("plan_version") is None:
+            bound = consent.get("plan_version")
+            if not isinstance(bound, str) or not bound:
                 report.error(
                     "CONSENT_WITHOUT_PLAN",
                     "overload_consent.plan_version",
-                    "overload consent requires a review.plan_version",
+                    "overload consent must be bound to the plan version it was given for",
                 )
-            elif consent.get("plan_version") != review.get("plan_version"):
+            elif review.get("plan_version") is not None and bound != review.get("plan_version"):
                 report.error(
                     "CONSENT_STALE",
                     "overload_consent.plan_version",

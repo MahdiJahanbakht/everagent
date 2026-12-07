@@ -59,6 +59,38 @@ Warnings are machine codes in the helper result (`zero_capacity`,
 `declared_day_on_non_working_day`, `duplicate_declaration`,
 `team_holiday_on_non_working_day`) with a human message in the envelope.
 
+## Plan version and consent
+
+`plan` hashes the material content of one developer's plan into a
+`sha256:<hex>` version: the sprint, the developer, the capacity snapshot, the
+declared days off, and each non-cancelled task's id, title, assignee, cause,
+solution, acceptance criteria, hours, origin, phase, and dedup decision. State,
+manager consent, review, Jira, carry, peer, audit, pending, deferred, revision,
+and timestamps are excluded, so a status change or a new Jira key never
+invalidates a consent. A batch variant hashes only the tasks passed to it, so a
+task added later cannot invalidate an earlier batch consent.
+
+```bash
+python3 .../cli.py plan show  --sprint Sprint-12 --developer jane.doe --actor jane.doe
+python3 .../cli.py plan check --sprint Sprint-12 --developer jane.doe --actor jane.doe
+python3 .../cli.py consent overload --sprint Sprint-12 --developer jane.doe --note "accepted" --actor jane.doe
+```
+
+`plan show` returns the version, the consent bundle (plan version, capacity
+snapshot hash, one hash per task), the overload-consent status, and the review
+gate. `plan check` returns only the gate. The gate opens when capacity is
+`computed`, the planned hours fit the capacity or a current overload consent
+covers the gap, and the plan is not zero-capacity with tasks; otherwise it
+returns machine reasons (`capacity_pending`, `capacity_stale`, `no_tasks`,
+`zero_capacity_with_tasks`, `overload_unconsented`, `consent_stale`).
+
+`consent overload` refuses a plan with no real gap (`NO_OVERLOAD_GAP`) or a
+zero-capacity plan with tasks (`REVIEW_BLOCKED`), then stores the current plan
+version in `overload_consent`. A later material task, capacity, or declaration
+change makes that version stale; the gate reports `consent_stale` until the
+developer consents again. `verify_bundle` raises `CONSENT_STALE` on any mismatch
+for the review flow to call before writing.
+
 ## The envelope
 
 Exactly one JSON document on stdout, nothing else:

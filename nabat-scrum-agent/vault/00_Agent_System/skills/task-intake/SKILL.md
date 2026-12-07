@@ -1,6 +1,6 @@
 ---
 name: task-intake
-description: Create, read, and validate a developer's Draft for one sprint, and compute their capacity with declared days off. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
+description: Create, read, and validate a developer's Draft for one sprint, compute their capacity with declared days off, report the plan version and review gate, and record overload consent against the current plan version. The first step is an identity guard; a mapped developer opens their own Draft, and an admin in MM_ADMIN_USERS may inspect another developer's. Unknown senders get one refusal and no file. All writes go through the deterministic tasklib helper.
 trigger: all-users
 schedule: manual
 ---
@@ -13,10 +13,18 @@ hours, state, or hashes, and you never edit a Draft or `team-mapping.yaml`
 yourself: the deterministic helper owns truth and every file write. Your job is
 to recognize the sender, call one helper command, and relay its envelope.
 
-This ticket installs `draft init`, `draft show`, `draft validate`, and the
-capacity commands `capacity compute`, `capacity declare`, and `capacity
-remove`. Task capture, deduplication, submit, and review are later commands; do
-not invent them or write their values by hand.
+This ticket installs `draft init`, `draft show`, `draft validate`, the capacity
+commands `capacity compute`, `capacity declare`, and `capacity remove`, the
+read-only `plan show` and `plan check`, and `consent overload`. Task capture,
+deduplication, submit, and review are later commands; do not invent them or
+write their values by hand.
+
+A **plan version** is the helper's hash of the material plan: the sprint, the
+developer, the capacity snapshot, the declared days off, and each task's
+content and estimate. Jira keys, review state, manager consent, carry-over,
+audit, and timestamps are excluded. Overload consent is bound to that version;
+when the helper reports a different version, the old consent is stale and the
+developer must consent again.
 
 ## Step 0 — identity guard (always first)
 
@@ -60,6 +68,9 @@ logs are on stderr.
 | Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD [--hours 4.5] [--kind full\|partial] --actor <sender>` |
 | Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD --actor <sender>` |
+| Show my plan version and review gate | `plan show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
+| Check whether review can open | `plan check --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
+| Consent to overload | `consent overload --sprint "<Sprint name>" --developer <sender> [--note "<why>"] --actor <sender>` |
 
 `draft init` is idempotent: an existing Draft is returned unchanged with
 `created: false`. Never delete or rewrite it to "start over".
@@ -80,6 +91,9 @@ logs are on stderr.
    - compute capacity → `capacity compute`
    - declare a day off → `capacity declare`
    - remove a day off → `capacity remove`
+   - see my plan version and gate → `plan show`
+   - ask whether review can open → `plan check`
+   - accept an over-capacity gap → `consent overload`
 4. **Relay the envelope.** Use `message` and the facts in `data`; never show raw
    JSON unless the sender asks. On `ok: false`, relay the message and the next
    action in `details`. Capacity warnings are in `warnings`; relay them in plain
@@ -119,6 +133,18 @@ Every command returns exactly one envelope:
   `INVALID_CALENDAR` / `INVALID_DECLARATION` — relay the configuration problem
   in plain language; never edit `config.yaml`, `calendar.yaml`, or the Draft by
   hand to work around it.
+- `STALE_CAPACITY` — the capacity snapshot is pending or stale. Say the plan
+  changed since the number was computed and run `capacity compute` before
+  consenting or reviewing; never consent against a stale number.
+- `NO_OVERLOAD_GAP` — the plan fits within capacity, so there is nothing to
+  consent to. Say so plainly and do not record a consent.
+- `REVIEW_BLOCKED` — the gate refuses for a reason consent cannot fix, such as
+  zero capacity with tasks. Relay `details.reasons` and point back to changing
+  the plan or the calendar; do not retry `consent overload`.
+- `CONSENT_STALE` — a consent or bundle is bound to a different plan version.
+  Say the plan changed after the consent, show the new `plan show` version, and
+  ask whether the developer still accepts the gap before running `consent
+  overload` again.
 - `DRAFT_INVALID` / `TEMPLATE_OUTDATED` / `TEMPLATE_TOO_NEW` — relay
   `details.errors` in plain language and point to the next action. Never edit
   the frontmatter or body by hand to make validation pass.
@@ -137,8 +163,12 @@ Every command returns exactly one envelope:
   once, then act on the answer.
 - **Never expose another developer's Draft** to a non-admin sender. Do not echo
   task titles or capacity from a Draft the sender may not read.
-- **No review talk yet.** This ticket computes capacity and declares days off;
-  do not promise a manager approval or a Jira issue, and never consent to
-  overload on the developer's behalf.
+- **No manager review yet.** `plan check` reports whether review *could* open;
+  it never opens a batch, sends a report, or promises a manager approval or a
+  Jira issue. Do not invent a review command.
+- **Consent is the developer's word.** Run `consent overload` only after the
+  developer explicitly accepts the reported gap. Never infer consent from
+  silence, from a manager's request, or from the fact that the plan is
+  over capacity; never consent on their behalf.
 - **No Git commit per command.** A Draft write is one atomic file write; Git
   checkpoints arrive with the later capture flow.

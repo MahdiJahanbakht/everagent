@@ -22,6 +22,7 @@ import yaml
 
 from .. import atomic, diagnostics, envelope, feature, locking, model, paths, rbac
 from .. import capacity as capacity_engine
+from .. import plan as plan_engine
 from ..errors import TaskError, Unauthorized, UsageError
 
 SKILL = "task-intake"
@@ -469,6 +470,7 @@ def _draft_data(
 ) -> dict[str, Any]:
     stored_state = metadata.get("state")
     derived_state, derived_reason = model.derive_state(metadata.get("tasks") or [])
+    gate = plan_engine.review_gate(metadata)
     data: dict[str, Any] = {
         "path": str(path),
         "schema_version": metadata.get("schema_version"),
@@ -482,6 +484,13 @@ def _draft_data(
         "derived_state": derived_state,
         "derived_reason": derived_reason,
         "capacity": capacity_engine.draft_view(metadata),
+        "plan_version": gate.plan_version,
+        "plan": {
+            "version": gate.plan_version,
+            "task_count": gate.task_count,
+            "overload_consent": plan_engine.consent_status(metadata),
+            "gate": gate.to_dict(),
+        },
         "draft": dict(metadata),
     }
     if created is not None:

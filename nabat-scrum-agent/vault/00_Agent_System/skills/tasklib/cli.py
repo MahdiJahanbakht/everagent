@@ -23,8 +23,10 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
 
 from tasklib import diagnostics, envelope, manifest, paths
 from tasklib.commands import capacity as capacity_commands
+from tasklib.commands import consent as consent_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
+from tasklib.commands import plan as plan_commands
 from tasklib.commands import sample as sample_commands
 from tasklib.errors import TaskError, UsageError
 
@@ -138,6 +140,35 @@ def build_parser() -> Parser:
     capacity_remove.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     capacity_remove.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    consent = root.add_parser("consent", help="record a developer's consent for one plan version")
+    consent_verbs = consent.add_subparsers(dest="verb", required=True)
+
+    consent_overload = consent_verbs.add_parser(
+        "overload", help="consent to the current plan's over-capacity gap"
+    )
+    consent_overload.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    consent_overload.add_argument("--sprint", required=True, help="registry sprint name or number")
+    consent_overload.add_argument("--developer", required=True, help="developer whose Draft to change")
+    consent_overload.add_argument("--actor", default=None, help="Mattermost username of the sender")
+    consent_overload.add_argument("--note", default=None, help="why the gap is accepted")
+    consent_overload.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    consent_overload.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    plan = root.add_parser("plan", help="read the plan version, consent bundle, and review gate")
+    plan_verbs = plan.add_subparsers(dest="verb", required=True)
+
+    plan_show = plan_verbs.add_parser("show", help="show the plan version, bundle, and gate")
+    plan_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    plan_show.add_argument("--sprint", required=True, help="sprint name")
+    plan_show.add_argument("--developer", required=True, help="developer whose Draft to read")
+    plan_show.add_argument("--actor", required=True, help="Mattermost username of the reader")
+
+    plan_check = plan_verbs.add_parser("check", help="report only the review gate")
+    plan_check.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    plan_check.add_argument("--sprint", required=True, help="sprint name")
+    plan_check.add_argument("--developer", required=True, help="developer whose Draft to read")
+    plan_check.add_argument("--actor", required=True, help="Mattermost username of the reader")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -236,6 +267,33 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             config_path=args.config_path,
             base_revision=args.base_revision,
             dry_run=args.dry_run,
+        )
+
+    if args.group == "consent" and args.verb == "overload":
+        return consent_commands.overload(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+            note=args.note,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "plan" and args.verb == "show":
+        return plan_commands.show(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
+        )
+
+    if args.group == "plan" and args.verb == "check":
+        return plan_commands.check(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
         )
 
     if args.group == "sample":
