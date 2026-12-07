@@ -29,6 +29,7 @@ from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
 from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
+from tasklib.commands import review as review_commands
 from tasklib.commands import sample as sample_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
@@ -376,6 +377,71 @@ def build_parser() -> Parser:
     submit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     submit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    review = root.add_parser("review", help="manager review batches, the report, and consent")
+    review_verbs = review.add_subparsers(dest="verb", required=True)
+
+    review_open = review_verbs.add_parser(
+        "open", help="evaluate the readiness gate and send the primary or supplemental report"
+    )
+    review_open.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_open.add_argument("--sprint", required=True, help="sprint name or number")
+    review_open.add_argument(
+        "--actor", "--admin", dest="actor", default=None, help="Mattermost username of the admin"
+    )
+    review_open.add_argument(
+        "--developer", default=None, help="open a supplemental batch for one developer"
+    )
+    review_open.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    review_open.add_argument(
+        "--send", dest="send", action="store_true", default=True, help="post the report (default)"
+    )
+    review_open.add_argument(
+        "--no-send", dest="send", action="store_false", help="store the report without posting"
+    )
+    review_open.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_open.add_argument("--dry-run", action="store_true", help="plan only; write and send nothing")
+
+    review_accept = review_verbs.add_parser(
+        "accept", help="admin-only consent for one developer's open batch"
+    )
+    review_accept.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_accept.add_argument("--sprint", required=True, help="sprint name or number")
+    review_accept.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_accept.add_argument("--developer", required=True, help="developer whose batch is accepted")
+    review_accept.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_accept.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_accept.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_accept_all = review_verbs.add_parser(
+        "accept-all", help="admin-only consent for every open batch in the sprint"
+    )
+    review_accept_all.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_accept_all.add_argument("--sprint", required=True, help="sprint name or number")
+    review_accept_all.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_accept_all.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    review_accept_all.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    review_show = review_verbs.add_parser("show", help="read the review record and readiness")
+    review_show.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_show.add_argument("--sprint", required=True, help="sprint name or number")
+    review_show.add_argument("--developer", default=None, help="show one developer only")
+    review_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
+
+    review_status = review_verbs.add_parser("status", help="read batch and exception counts")
+    review_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_status.add_argument("--sprint", required=True, help="sprint name or number")
+    review_status.add_argument("--actor", default=None, help="Mattermost username of the reader")
+
+    review_exempt = review_verbs.add_parser(
+        "exempt", help="admin-only exemption from the review gate, with a reason"
+    )
+    review_exempt.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    review_exempt.add_argument("--sprint", required=True, help="sprint name or number")
+    review_exempt.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_exempt.add_argument("--developer", required=True, help="developer to exempt")
+    review_exempt.add_argument("--reason", required=True, help="why the developer is exempt")
+    review_exempt.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -687,6 +753,63 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             developer=args.developer,
             actor=args.actor,
             base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "review" and args.verb == "open":
+        return review_commands.open_review(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            developer=args.developer,
+            now_value=args.now,
+            send=args.send,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "accept":
+        return review_commands.accept(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            developer=args.developer,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "accept-all":
+        return review_commands.accept_all(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            dry_run=args.dry_run,
+            config_path=args.config_path,
+        )
+
+    if args.group == "review" and args.verb == "show":
+        return review_commands.show(
+            vault,
+            sprint=args.sprint,
+            developer=args.developer,
+            actor=args.actor,
+        )
+
+    if args.group == "review" and args.verb == "status":
+        return review_commands.status(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+        )
+
+    if args.group == "review" and args.verb == "exempt":
+        return review_commands.exempt(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            developer=args.developer,
+            reason=args.reason,
             dry_run=args.dry_run,
         )
 

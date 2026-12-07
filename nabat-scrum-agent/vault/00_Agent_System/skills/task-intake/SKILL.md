@@ -159,8 +159,10 @@ returns `DRAFT_FROZEN` and records the requested change in `deferred`. Never
 tell the sender it was applied.
 
 **Submit.** `submit` validates the whole Draft, clears the open question,
-records `intake.submitted`, and returns `ready` plus `outstanding` issues. It
-never opens a review batch and never sends a report. Relay the outstanding
+records `intake.submitted`, and returns `ready` plus `outstanding` issues. It is
+the readiness signal for the review gate: it never opens a review batch and
+never sends a report. The review flow sends the manager report when the last
+active developer is ready, or at the T-1 12:00 fallback. Relay the outstanding
 issues and the next action; do not promise a manager decision or a Jira issue.
 
 **Checkpoints.** The helper commits the vault (best effort) when a task becomes
@@ -439,9 +441,11 @@ Every command returns exactly one envelope:
   guessed match. A hard collision or a cross-developer Draft match escalates;
   a developer has no `update` choice there, only `dedup escalate` and a manager
   `dedup decide`.
-- **No manager review yet.** `plan check` reports whether review *could* open,
-  and `submit` records readiness; neither opens a batch, sends a report, or
-  promises a manager approval or a Jira issue. Do not invent a review command.
+- **Submit is a readiness signal, not a review.** `plan check` reports whether
+  review *could* open, and `submit` tells the review gate the Draft is ready.
+  Neither opens a batch, sends a report, or promises a manager approval or a
+  Jira issue. The admin-owned `review open`, `accept`, and `accept all`
+  commands live in `task-approval`; do not run or invent them here.
 - **Consent is the developer's word.** Run `consent overload` only after the
   developer explicitly accepts the reported gap. Never infer consent from
   silence, from a manager's request, or from the fact that the plan is
