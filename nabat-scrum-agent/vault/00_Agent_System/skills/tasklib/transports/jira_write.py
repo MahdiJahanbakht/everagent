@@ -113,6 +113,61 @@ class JiraWriteTransport(JiraTransport):
             {"sprint_id": str(sprint_id), "issue_keys": [str(key)]},
         )
 
+    def list_boards(self) -> Sequence[Mapping[str, Any]]:
+        document = self._call_tool(
+            "jira_get_agile_boards", {"limit": 50}
+        )
+        values = document.get("boards")
+        if values is None:
+            values = document.get("values")
+        if not isinstance(values, list) or not all(
+            isinstance(item, dict) for item in values
+        ):
+            from .jira import JiraUnavailable
+
+            raise JiraUnavailable("Jira board list returned an unstructured result")
+        return values
+
+    def create_sprint(
+        self,
+        *,
+        board_id: str,
+        name: str,
+        start_date: str,
+        end_date: str,
+        goal: str = "",
+    ) -> dict[str, Any]:
+        return self._call_tool(
+            "jira_create_sprint",
+            {
+                "board_id": str(board_id),
+                "name": str(name),
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "goal": str(goal or ""),
+            },
+        )
+
+    def update_sprint(
+        self,
+        *,
+        sprint_id: str,
+        name: str,
+        start_date: str,
+        end_date: str,
+        state: str,
+    ) -> dict[str, Any]:
+        return self._call_tool(
+            "jira_update_sprint",
+            {
+                "sprint_id": str(sprint_id),
+                "name": str(name),
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "state": str(state),
+            },
+        )
+
     def list_sprints(self, board_id: str) -> Sequence[Mapping[str, Any]]:
         document = self._call_tool(
             "jira_get_sprints_from_board",

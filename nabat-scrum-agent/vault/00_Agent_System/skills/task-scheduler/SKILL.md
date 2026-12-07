@@ -6,13 +6,15 @@ description: >-
   Draft tasks into exactly one Jira Task each — preflight consent, dedup,
   sprint, project, identity, and content; marker search before create; attach
   only to the active sprint; verify by read-back; record the key, audit, and
-  sprint overview — and the single global reminder sweep (`scheduler sweep`,
-  `scheduler status`) that delivers due private DMs inside preferred hours and
-  records them in the per-sprint notification ledger. It never approves, sends
-  back, cancels, overrides, records consent, decides, or posts to a team
-  channel.
+  sprint overview — the deterministic 00:05 lifecycle tick (`scheduler tick`,
+  `scheduler catch-up`) that composes the registry transition, carry close, Jira
+  migration, writer, carry import, announcements, and one commit — and the
+  single global reminder sweep (`scheduler sweep`, `scheduler status`) that
+  delivers due private DMs inside preferred hours and records them in the
+  per-sprint notification ledger. It never approves, sends back, cancels,
+  overrides, records consent, decides, or posts a reminder to a team channel.
 trigger: cron-only
-schedule: "0 9,12,17 * * *"   # reminder sweep; the writer runs at sprint start
+schedule: "5 0 * * *; 0 9,12,17 * * *"   # lifecycle tick; reminder sweep
 ---
 
 # Task Scheduler
@@ -37,22 +39,28 @@ python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`. Read the one JSON envelope on stdout; logs are on stderr.
 
-The 00:05 lifecycle tick, catch-up, carry-over application, metrics, and faults
-are later tickets. Do not invent their commands, and do not run their work here.
-The writer's failure taxonomy, retry state, and per-deliverable reporting are
-**this** ticket and are described under Job 1.
+The 00:05 lifecycle tick and its catch-up share the `scheduler` command group and
+are described here so a cron run understands the composition; the
+`sprint-lifecycle` skill owns the tick cron job and the registry commands. The
+tick never decides consent. Carry application, metrics, and faults are later
+tickets. Do not invent their commands, and do not run their work here. The
+writer's failure taxonomy, retry state, and per-deliverable reporting are
+described under Job 1.
 
 ## Pick the job
 
 | Job | Command | When |
 |---|---|---|
-| Jira writer | `tasks write` | At sprint start, for the active sprint's approved tasks |
+| Lifecycle tick | `scheduler tick` | 00:05, once per day |
+| Lifecycle catch-up | `scheduler catch-up` | Container start, and a 09:00 sweep whose last tick is stale |
+| Jira writer | `tasks write` | On demand inside the tick, or a deliberate retry |
 | Write state | `tasks show` | Read-only, either job |
 | Reminder sweep | `scheduler sweep` | 09:00, 12:00, and 17:00, plus the 00:05 admin awaiting-consent nudge |
-| Ledger summary | `scheduler status` | Read-only, either job |
+| Tick + ledger summary | `scheduler status` | Read-only |
 
 If the cron prompt names one job, run only that job. Never run the writer from a
-reminder sweep, and never sweep from a write batch.
+reminder sweep, and never sweep from a write batch. The tick owns the writer;
+do not run `tasks write` separately for a sprint the tick already wrote.
 
 ## Step 0 — cron-only guard (always first)
 
@@ -166,7 +174,72 @@ not edit the Draft or Jira by hand. The next scheduled run picks up every
 approved task that still needs a write, adopts an existing marker instead of
 duplicating, and retries a partial attach.
 
-## Job 2 — the reminder sweep
+## Job 2 — the 00:05 lifecycle tick
+
+```bash
+python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py \
+  scheduler tick --vault /workspace/vault
+```
+
+| Intent | Command |
+|---|---|
+| Run the scheduled tick | `scheduler tick` |
+| Rehearse the whole boundary | `scheduler tick --dry-run` |
+| Tick at a fixed clock (tests/ops) | `scheduler tick --now 2026-12-03T00:05:00+03:30` |
+| Catch up a missed tick | `scheduler catch-up --reason startup` |
+| Read the tick state | `scheduler status` |
+
+One tick holds the one global scheduler lock, runs every step in this order, and
+makes one vault commit at the end:
+
+1. **Registry transition** — the helper runs `sprint_state.py tick` with the
+   fixed clock, `--timezone`, and `--actor scheduler`. It never re-implements a
+   transition rule. A failed registry step stops the tick and records the failure.
+2. **Carry close** — for each completed sprint, unanswered carry tasks become
+   `unclarified`, undecided proposals become `not_approved`, and undecided review
+   batches expire (`consent_expired`). Both are idempotent and resumable.
+3. **Jira migration** — for each planned/active scrum sprint without a Jira
+   sprint: resolve the board, create or reuse the Jira sprint, move the carried
+   issues, close the previous active Jira sprint, start the new one, and attach
+   the ID. A failure skips that sprint's writer, leaves tasks `approved`, and
+   stays queued for the next tick.
+4. **Writer** — every active scrum sprint with an attached Jira sprint is
+   written with the one deterministic writer (also retries an earlier partial
+   run). A kanban iteration is not written and no Jira sprint is created for it.
+   Nothing is ever written into a completed or planned sprint.
+5. **Carry import** — carried tasks land in the successor Draft, or are recorded
+   `awaiting_next_sprint`; the overview rows are updated.
+6. **Announcements and anomalies** — rollover/start/end posts go to the team
+   channel only after the sprint is migrated (or is kanban). A failed post keeps
+   the flag false for the next tick. Anomalies go to the management channel, not
+   the team channel, and are only re-posted when the set changes.
+7. **Commit/push** — one commit for the tick; a push failure is reported and
+   retried next tick, never force-pushed.
+
+`01_Sprints/.scheduler-state.yaml` records `last_tick_at`, `last_tick_result`,
+`last_sweep_at`, `last_sweep_result`, and `late_tick_minutes`. The container
+entrypoint runs `scheduler catch-up --reason startup` before the gateway: it ticks
+once when the last tick is missing or older than 25 hours. A 09:00 sweep also
+catches up a stale tick when a due sprint is still `planned`. Both are idempotent;
+a second catch-up is a no-op until the state is stale again.
+
+A migration failure is `partial`, not a rollback: the registry and vault state
+that succeeded stay, tasks remain `approved`, and the next tick retries. A writer
+failure keeps the failed task `approved` with `write_status: failed` and never
+blocks carry import or another sprint. A carry-import failure after the Jira
+carry keeps the Jira move, records `vault_sync: pending`, and retries next tick.
+
+Edge shapes: no active/planned sprint is a no-op plus an anomaly; a provisional
+draft only nudges admins; a kanban iteration uses the legacy path; overlapping
+non-completed sprints are `active_conflict` — write nothing and ask the admins;
+adjacent sprints close, start, migrate, write, import, and announce in one tick;
+a zero-task sprint has no writer and no reminders.
+
+`--dry-run` (and the `dry_run` switch) computes the whole tick, including the
+registry plan on a throwaway copy, and writes or sends nothing. Only
+`MM_ADMIN_USERS` changes the switch.
+
+## Job 3 — the reminder sweep
 
 | Intent | Command |
 |---|---|
@@ -273,7 +346,7 @@ error to escalate.
 
 ## Feature switch
 
-Both jobs are fail-closed behind `01_Sprints/.task-feature.yaml`. `off` refuses
+Every job is fail-closed behind `01_Sprints/.task-feature.yaml`. `off` refuses
 with `FEATURE_DISABLED`; `dry_run` (or `--dry-run`) reports the plan and sends,
 writes, and creates nothing. Only `MM_ADMIN_USERS` changes the switch.
 
@@ -282,6 +355,8 @@ writes, and creates nothing. Only `MM_ADMIN_USERS` changes the switch.
 Relay the one envelope in the requested channel. On a scheduled run there is no
 conversation, so keep the run log short:
 
+- tick success: "lifecycle tick: N transitions, M carry closes, K migrations, W written, I imported, A announcements, X anomalies";
+  a partial tick names the failed step and says the next tick retries it.
 - writer success: "jira writer: N written, M partial, K gated, B blocked, F failed, C cancelled";
   report the split from `deliverables`, never a team-channel post.
 - sweep success: "reminder sweep: N sent, M recovered, K failed, S skipped";

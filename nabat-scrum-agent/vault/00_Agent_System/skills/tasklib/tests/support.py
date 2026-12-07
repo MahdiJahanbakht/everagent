@@ -81,6 +81,10 @@ class CliTestCase(unittest.TestCase):
         return payload
 
     def fail(self, code, *args, env=None, exit_code=2) -> dict:
+        # ``unittest.TestCase.fail`` is shadowed by this CLI helper on purpose.
+        # A plain one-argument call is the assertion failure, not a command.
+        if not args and env is None and exit_code == 2:
+            raise self.failureException(code)
         payload = self.payload(self.vault_cli(*args, env=env), exit_code)
         self.assertIs(payload["ok"], False, payload)
         self.assertEqual(payload["code"], code, payload)

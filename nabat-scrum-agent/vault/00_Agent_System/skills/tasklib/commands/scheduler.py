@@ -22,6 +22,7 @@ from .. import capacity as capacity_engine
 from .. import envelope, feature, locking, model, notify, peer as peer_engine, rbac
 from .. import review as review_engine
 from .. import scheduler as calendar
+from .. import tick as tick_engine
 from ..errors import LockTimeout, TaskError
 from ..transports import mattermost
 from . import capacity as capacity_commands
@@ -31,7 +32,7 @@ from . import review as review_commands
 
 SKILL = "task-scheduler"
 SPRINT_ROOT = "01_Sprints"
-SWEEP_LOCK_RELATIVE = "01_Sprints/.locks/scheduler-sweep"
+SWEEP_LOCK_RELATIVE = tick_engine.GLOBAL_LOCK_RELATIVE
 PROVISIONAL_MAX_AGE = timedelta(days=7)
 
 
@@ -972,7 +973,43 @@ def sweep(
 
     results: list[dict[str, Any]] = []
     sprint_summaries: list[dict[str, Any]] = []
+    catch_up: dict[str, Any] | None = None
     try:
+        # The 09:00 slot catches up a missed tick when a due sprint is still
+        # planned. It re-enters the same global lock held above, runs once, and
+        # the tick's own state write makes a second sweep a no-op.
+        registry_file = tick_engine.registry_path(vault, config_path)
+        due, decision = tick_engine.catch_up_decision(
+            vault, now=now, registry=registry_file, from_sweep=True
+        )
+        if due:
+            try:
+                catch_up = tick_engine.run(
+                    vault,
+                    now=now,
+                    dry_run=effective_dry_run,
+                    config_path=config_path,
+                    env=source,
+                    registry=str(registry_file),
+                    catch_up=True,
+                )
+                catch_up["ran"] = not catch_up.get("locked")
+                catch_up["catch_up_decision"] = dict(decision)
+                warnings.extend(catch_up.get("warnings") or [])
+                contexts, reload_warnings = _load_contexts(
+                    vault, now=now, config_path=config_path
+                )
+                warnings.extend(reload_warnings)
+            except TaskError as exc:
+                warnings.append(f"catch-up tick failed ({exc.message}); the sweep continued")
+                catch_up = {
+                    "ran": False,
+                    "error": exc.message,
+                    "catch_up_decision": dict(decision),
+                }
+        else:
+            catch_up = {"ran": False, "catch_up_decision": dict(decision)}
+
         for context in contexts:
             local_now = now.astimezone(context["timezone"])
             reminders, escalated, build_warnings = _build_reminders(
@@ -1046,6 +1083,11 @@ def sweep(
             lock.release()
 
     counts = _summarise(results)
+    if not effective_dry_run:
+        try:
+            tick_engine.record_sweep(vault, now=now, result="ok")
+        except (TaskError, OSError) as exc:
+            warnings.append(f"the scheduler state file was not updated ({exc})")
     data = {
         "now": _iso(now),
         "mode": state.mode,
@@ -1053,6 +1095,7 @@ def sweep(
         "sprints": sprint_summaries,
         "counts": counts,
         "results": results,
+        "catch_up": catch_up,
     }
     if effective_dry_run:
         return envelope.ok(

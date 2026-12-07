@@ -476,9 +476,25 @@
       "supports_dry_run": true
     },
     {
+      "name": "scheduler tick",
+      "skill": "sprint-lifecycle",
+      "summary": "The deterministic 00:05 lifecycle tick: registry transition, carry close, Jira sprint migration, sprint-start writer, carry import, announcements/anomalies, and one commit. A failed step is recorded and skipped, never rolled back.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "scheduler catch-up",
+      "skill": "sprint-lifecycle",
+      "summary": "Run one lifecycle tick when the last tick is missing or older than 25 hours; a second call is a no-op. The sweep variant only catches up a due sprint that is still planned.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "scheduler status",
       "skill": "task-scheduler",
-      "summary": "Read the feature mode and every per-sprint notification ledger with its sent, failed, skipped, sending, and pending counts.",
+      "summary": "Read the feature mode, the lifecycle tick state, and every per-sprint notification ledger with its sent, failed, skipped, sending, and pending counts.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false
@@ -924,6 +940,16 @@
       "ok": false,
       "exit_code": 2,
       "description": "The fourth send-back for one developer in one sprint was applied as the escalation; the batch needs a final admin accept, edit, or cancel and cannot be reopened."
+    },
+    "REGISTRY_TICK_FAILED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint registry helper refused or crashed during the lifecycle tick; no downstream step ran."
+    },
+    "JIRA_MIGRATION_FAILED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A Jira sprint could not be resolved, created, moved, started, or attached; the sprint stays queued and its writer is skipped."
     }
   }
 }

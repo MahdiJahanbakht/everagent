@@ -40,6 +40,7 @@ def _config(env: Mapping[str, str] | None) -> dict[str, str]:
         "token": str(source.get("MATTERMOST_BOT_TOKEN") or "").strip(),
         "team": str(source.get("MM_TEAM_NAME") or "").strip(),
         "channel": management_channel(source),
+        "team_channel": str(source.get("MM_TEAM_CHANNEL") or "").strip(),
     }
 
 
@@ -74,6 +75,7 @@ class MattermostTransport:
         self._token = str(token if token is not None else configured["token"])
         self._team = str(team if team is not None else configured["team"])
         self._channel = str(channel if channel is not None else configured["channel"])
+        self._team_channel = str(configured["team_channel"])
         self._session = session if session is not None else requests.Session()
         self._timeout = timeout
         self._bot_user_id: str | None = None
@@ -121,6 +123,17 @@ class MattermostTransport:
             raise MattermostUnavailable(
                 f"the management channel {self._channel!r} has no id"
             )
+        return str(channel_id)
+
+    def resolve_named_channel(self, name: str) -> str:
+        self._require_config()
+        document = self._get_json(
+            f"/teams/name/{self._team}/channels/name/{name}",
+            what=f"the channel {name!r}",
+        )
+        channel_id = document.get("id") if isinstance(document, Mapping) else None
+        if not channel_id:
+            raise MattermostUnavailable(f"the channel {name!r} has no id")
         return str(channel_id)
 
     def resolve_user_id(self, username: str) -> str:
@@ -213,6 +226,18 @@ class MattermostTransport:
             raise MattermostUnavailable("the reminder is empty; nothing was sent")
         channel_id = self.resolve_dm_channel(username)
         return self.create_post(message, channel_id=channel_id)
+
+    def send_team(self, text: str) -> dict[str, Any]:
+        """Post a sprint announcement to the team channel, never a DM."""
+        message = str(text or "")
+        if not message.strip():
+            raise MattermostUnavailable("the announcement is empty; nothing was posted")
+        return self.create_post(message, channel_id=self.resolve_team_channel())
+
+    def resolve_team_channel(self) -> str:
+        if self._team_channel:
+            return self.resolve_named_channel(self._team_channel)
+        return self.resolve_channel()
 
     def find_dm_post(self, username: str, ref: str) -> dict[str, Any] | None:
         """Find an existing DM carrying ``ref: <ref>`` (crash recovery)."""
@@ -338,6 +363,18 @@ class FixtureTransport:
             "channel_id": record["channel_id"],
             "permalink": record["permalink"],
         }
+
+    def resolve_team_channel(self) -> str:
+        self._check()
+        return str(self.document.get("team_channel_id") or self.document.get("channel_id") or "fixture-team")
+
+    def send_team(self, text: str) -> dict[str, Any]:
+        self._check()
+        if not str(text or "").strip():
+            raise MattermostUnavailable("the announcement is empty; nothing was posted")
+        if self.document.get("fail_team"):
+            raise MattermostUnavailable("fixture: the team post failed")
+        return self.create_post(str(text), channel_id=self.resolve_team_channel())
 
     def find_dm_post(self, username: str, ref: str) -> dict[str, Any] | None:
         self._check()

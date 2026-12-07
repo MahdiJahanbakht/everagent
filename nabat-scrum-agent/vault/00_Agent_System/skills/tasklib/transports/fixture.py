@@ -136,6 +136,90 @@ class FixtureWriteTransport:
         self._record("jira_get_sprints_from_board", board_id=str(board_id))
         return copy.deepcopy(list(self.document.get("sprints") or []))
 
+    def list_boards(self) -> list[dict[str, Any]]:
+        if self._unavailable("boards_unavailable"):
+            raise JiraUnavailable("fixture: Jira board list is unavailable")
+        self._record("jira_get_agile_boards", limit=50)
+        return copy.deepcopy(list(self.document.get("boards") or []))
+
+    def create_sprint(
+        self,
+        *,
+        board_id: str,
+        name: str,
+        start_date: str,
+        end_date: str,
+        goal: str = "",
+    ) -> dict[str, Any]:
+        self._injected_failure("jira_create_sprint")
+        if self._unavailable("unavailable") or self._unavailable(
+            "create_sprint_unavailable"
+        ):
+            raise JiraUnavailable("fixture: jira_create_sprint failed")
+        self._record(
+            "jira_create_sprint",
+            board_id=str(board_id),
+            name=str(name),
+            start_date=str(start_date),
+            end_date=str(end_date),
+            goal=str(goal or ""),
+        )
+        existing = next(
+            (
+                sprint
+                for sprint in self.document.get("sprints") or []
+                if str(sprint.get("name")) == str(name)
+                and str(sprint.get("state")) != "closed"
+            ),
+            None,
+        )
+        if existing is not None:
+            return self._injected_result("jira_create_sprint", existing)
+        sprint_id = str(self.document.get("next_sprint") or (len(self.document.get("sprints") or []) + 1))
+        self.document["next_sprint"] = int(sprint_id) + 1
+        created = {
+            "id": sprint_id,
+            "name": str(name),
+            "state": "future",
+            "startDate": str(start_date),
+            "endDate": str(end_date),
+        }
+        self.document.setdefault("sprints", []).append(created)
+        self._save()
+        return self._injected_result("jira_create_sprint", created)
+
+    def update_sprint(
+        self,
+        *,
+        sprint_id: str,
+        name: str,
+        start_date: str,
+        end_date: str,
+        state: str,
+    ) -> dict[str, Any]:
+        self._injected_failure("jira_update_sprint")
+        if self._unavailable("unavailable") or self._unavailable(
+            "update_sprint_unavailable"
+        ):
+            raise JiraUnavailable("fixture: jira_update_sprint failed")
+        self._record(
+            "jira_update_sprint",
+            sprint_id=str(sprint_id),
+            name=str(name),
+            start_date=str(start_date),
+            end_date=str(end_date),
+            state=str(state),
+        )
+        sprint = self._sprint(sprint_id)
+        if sprint is None:
+            raise JiraUnavailable(f"fixture: sprint {sprint_id} is not found")
+        sprint["name"] = str(name)
+        sprint["startDate"] = str(start_date)
+        sprint["endDate"] = str(end_date)
+        sprint["state"] = str(state)
+        self._save()
+        return self._injected_result("jira_update_sprint", sprint)
+
     def get_transitions(self, key: str) -> list[dict[str, Any]]:
         self._injected_failure("jira_get_transitions")
         if self._unavailable("transitions_unavailable"):
