@@ -1,0 +1,52 @@
+# Offline build gate.
+#
+# Mirrors the contract gate that the Dockerfile runs before the image is
+# usable (`RUN cd .../tasklib && python3 -m unittest ... && cli.py templates
+# verify --all --strict`). That gate is the only thing that catches layout
+# drift between the repo checkout, where `config.yaml` sits next to `vault/`,
+# and the image, where the vault is at /workspace/vault and the config at
+# /app/config.yaml — the re-land in 583d929 reached main with a red gate
+# because nothing ran it outside `docker compose build`.
+#
+# The job stops at the suite rather than building the image: the build needs
+# the corporate base image (docker.arvancloud.ir) and the glab release, which
+# GitHub-hosted runners cannot reach. Everything the gate asserts is covered
+# by the units and the artifact contracts below.
+
+name: Build gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-suite:
+    name: Helper suite and template contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install --disable-pip-version-check pyyaml python-frontmatter requests
+
+      # The checkpoint, tick-commit and writer git-split scenarios drive a real
+      # `git` binary; without it they fail as seven unrelated-looking errors.
+      - name: Assert git is on PATH
+        run: git --version
+
+      - name: Unit suites and strict template verification
+        working-directory: nabat-scrum-agent/vault/00_Agent_System/skills/tasklib
+        run: |
+          python -m unittest discover -s . -p 'test_*.py'
+          cd ../sprint-lifecycle
+          python -m unittest discover -s . -p 'test_*.py'
+          cd ../tasklib
+          python cli.py templates verify --all --strict --vault "$PWD/../../.."

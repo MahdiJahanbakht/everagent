@@ -14,11 +14,10 @@ from pathlib import Path
 
 import yaml
 
-from .support import CLI
+from .support import CLI, CONFIG
 
 SYSTEM = CLI.parents[2]
 VAULT = CLI.parents[3]
-AGENT = CLI.parents[4]
 SKILLS = CLI.parent.parent
 
 
@@ -113,7 +112,7 @@ class CapabilitiesTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def setUp(self):
-        self.document = yaml.safe_load(read(AGENT / "config.yaml"))
+        self.document = yaml.safe_load(read(CONFIG))
 
     def test_rbac_lists_are_documentation_only(self):
         rbac = self.document["gateway"]["mattermost"]["rbac"]
@@ -129,7 +128,7 @@ class ConfigTest(unittest.TestCase):
         sweep = self.document["schedules"]["task-sweep"]
         self.assertEqual(sweep["cron"], "0 9,12,17 * * *")
         self.assertEqual(sweep["skill"], "task-scheduler")
-        self.assertIn("entrypoint.sh", read(AGENT / "config.yaml"))
+        self.assertIn("entrypoint.sh", read(CONFIG))
         self.assertIs(sweep.get("documentation_only"), True)
 
 
