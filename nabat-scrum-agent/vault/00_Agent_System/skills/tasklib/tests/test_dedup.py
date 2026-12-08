@@ -489,6 +489,38 @@ class DedupTestCase(DedupHarness):
         self.assertEqual(conflict["code"], "ALREADY_DECIDED")
         self.assertEqual(conflict["details"]["winner"]["choice"], "new")
 
+    def test_a_self_deciding_admin_is_excluded_or_reported_as_a_deadlock(self):
+        task_id = self.add_task("Add SSO callback validation")
+        self.fixture([self.issue()])
+        self.search_ok(task_id)
+
+        excluded = self.payload(
+            self.decide(
+                task_id,
+                "new",
+                admin=DEVELOPER,
+                env=self.admin_env(ADMIN, DEVELOPER),
+            ),
+            2,
+        )
+        self.assertEqual(excluded["code"], "SELF_DECISION_EXCLUDED")
+        self.assertEqual(excluded["details"]["role"], "creator")
+        self.assertEqual(excluded["details"]["available_admins"], [ADMIN])
+        self.assertEqual(self.task(task_id)["dedup_status"], "needs_clarification")
+
+        deadlock = self.payload(
+            self.decide(
+                task_id,
+                "new",
+                admin=DEVELOPER,
+                env=self.admin_env(DEVELOPER),
+            ),
+            2,
+        )
+        self.assertEqual(deadlock["code"], "ADMIN_DEADLOCK")
+        self.assertEqual(deadlock["details"]["admins"], [DEVELOPER])
+        self.assertEqual(self.task(task_id)["dedup_status"], "needs_clarification")
+
     def test_admin_override_is_required_to_accept_a_hard_collision_as_new(self):
         task_id = self.add_task("Add SSO callback validation")
         self.other_task_with_key()

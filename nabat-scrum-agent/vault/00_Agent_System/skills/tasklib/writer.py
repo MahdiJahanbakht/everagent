@@ -262,17 +262,9 @@ class SprintContext:
 
 def load_config(vault: Path, config_path: str | Path | None = None) -> WriterConfig:
     """Read only the Jira block and the Jira logins; absent means unconfigured."""
-    from . import capacity as capacity_engine
+    from . import configfile
 
-    path = capacity_engine.resolve_config_path(Path(vault), config_path)
-    raw: dict[str, Any] = {}
-    if path is not None:
-        try:
-            loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            loaded = {}
-        if isinstance(loaded, Mapping):
-            raw = dict(loaded)
+    _path, raw = configfile.load(Path(vault), config_path)
 
     jira = raw.get("jira") if isinstance(raw.get("jira"), Mapping) else {}
     keys_value = jira.get("project_keys")
@@ -476,8 +468,6 @@ def marker_of(description: Any) -> str | None:
     return None
 
 
-def marker_line(task_id: str) -> str:
-    return f"{MARKER_PREFIX} {task_id}"
 
 
 def block_present(description: Any, task: Mapping[str, Any]) -> bool:

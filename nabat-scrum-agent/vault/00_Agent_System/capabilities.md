@@ -22,8 +22,8 @@
 
 | Capability | Status | Description |
 |------------|--------|-------------|
-| Vault Git sync | active | Batch commit/push per skill execution |
-| RBAC enforcement | active | Helper-enforced via `MM_ADMIN_USERS`; the `gateway.mattermost.rbac` lists are documentation-only and grant nothing |
+| Vault Git sync | active | Checkpoint commits at task boundaries (task ready, cancelled, declarations confirmed, submitted, day boundary, stop); the 00:05 tick makes its own single commit |
+| RBAC enforcement | active | Helper-enforced: only `MM_ADMIN_USERS` grants admin power, and the `gateway.mattermost.rbac` lists in `config.yaml` are documentation only and grant nothing |
 | Cutover guard | active | `feature guard --sprint` names the owner of a sprint: the new task flow at or above the cutover, the legacy path below it or when the feature is off, or neither when no sprint can be named |
 | Single-writer gate | active | Only `tasks write` may create, update, or attach a Scrum Jira task; post-approval edits, cancellations, ad-hoc, peer, and carry changes all become a `pending_action` for that one writer, and `verify.sh` fails on any other reference |
 | Feature switch | active | `off` / `dry_run` / `live` in `01_Sprints/.task-feature.yaml`, fail-closed on a missing, unreadable, or unknown value; removing both cron jobs is the emergency stop |

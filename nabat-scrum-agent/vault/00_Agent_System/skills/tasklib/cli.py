@@ -12,6 +12,7 @@ neither.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -35,13 +36,12 @@ from tasklib.commands import peer as peer_commands
 from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
 from tasklib.commands import review as review_commands
-from tasklib.commands import sample as sample_commands
 from tasklib.commands import scheduler as scheduler_commands
 from tasklib.commands import tick as tick_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
-from tasklib.commands import template as template_commands
-from tasklib.commands import templates as templates_commands
+from tasklib.commands import template_ingest as template_commands
+from tasklib.commands import template_verify as templates_commands
 from tasklib.commands import write as write_commands
 from tasklib.errors import TaskError, UsageError
 
@@ -676,6 +676,22 @@ def build_parser(skill: str | None = None) -> Parser:
     tasks_show.add_argument("--sprint", required=True, help="registry sprint name or number")
     tasks_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
 
+    tasks_audit = tasks_verbs.add_parser(
+        "audit",
+        help="read-only reconciliation of consent, Jira markers, and write state",
+    )
+    tasks_audit.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    tasks_audit.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_audit.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    tasks_audit.add_argument(
+        "--since",
+        default=None,
+        help="only tasks touched at/after this ISO date or date-time",
+    )
+    tasks_audit.add_argument(
+        "--config", dest="config_path", default=None, help="path to config.yaml"
+    )
+
     template = root.add_parser("template", help="admin bulk intake from a pasted sprint template")
     template_verbs = template.add_subparsers(dest="verb", required=True)
     template_ingest = template_verbs.add_parser(
@@ -1211,19 +1227,6 @@ def build_parser(skill: str | None = None) -> Parser:
     faults_correct.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     faults_correct.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
-    sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
-    sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
-    sample.add_argument("--record", default=None, help="record path inside the vault")
-    sample.add_argument("--actor", default="unknown", help="who triggered the write")
-    sample.add_argument("--hold-ms", type=int, default=0, help="hold the lock before writing")
-    sample.add_argument(
-        "--lock-timeout",
-        type=float,
-        default=None,
-        help="seconds to wait for the record lock (default: manifest)",
-    )
-    sample.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
-
     if skill is not None:
         _restrict_parser(parser, _allowed_commands(skill))
     return parser
@@ -1728,6 +1731,16 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             actor=args.actor,
         )
 
+    if args.group == "tasks" and args.verb == "audit":
+        return write_commands.audit(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            since=args.since,
+            config_path=args.config_path,
+            env=dict(os.environ),
+        )
+
     if args.group == "template" and args.verb == "ingest":
         return template_commands.ingest(
             vault,
@@ -2133,16 +2146,6 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             reason_code=args.reason_code,
             now_value=args.now,
             dry_run=args.dry_run,
-        )
-
-    if args.group == "sample":
-        return sample_commands.run(
-            vault,
-            record=Path(args.record) if args.record else None,
-            actor=args.actor,
-            dry_run=args.dry_run,
-            hold_ms=args.hold_ms,
-            lock_timeout=args.lock_timeout,
         )
 
     raise UsageError(f"unknown command {args.group!r}")

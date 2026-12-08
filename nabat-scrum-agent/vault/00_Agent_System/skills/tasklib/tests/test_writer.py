@@ -248,6 +248,23 @@ class WriterHarness(CliTestCase):
         self.assertIs(payload["ok"], True, payload)
         return payload
 
+    def audit(self, *extra, env=None):
+        return self.vault_cli(
+            "tasks",
+            "audit",
+            "--sprint",
+            SPRINT,
+            "--actor",
+            ADMIN,
+            *extra,
+            env=env or {**self.env(), **self.admin_env(ADMIN)},
+        )
+
+    def audit_ok(self, *extra, env=None):
+        payload = self.payload(self.audit(*extra, env=env), 0)
+        self.assertIs(payload["ok"], True, payload)
+        return payload
+
     def result(self, payload, task_id=None):
         wanted = task_id or f"{DEVELOPER}-T1"
         for item in payload["data"]["results"]:
@@ -1010,3 +1027,50 @@ class TransportShapeTest(unittest.TestCase):
         self.assertNotIn("reporter", arguments)
         self.assertNotIn("sprint", arguments)
         self.assertEqual(arguments["issue_type"], "Task")
+
+
+class AuditTest(WriterHarness):
+    def test_audit_reports_consent_marker_and_write_state(self):
+        self.seed([self.task(hours=6)])
+        self.activate()
+        self.write_ok()
+
+        payload = self.audit_ok()
+        rows = payload["data"]["tasks"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["task_id"], f"{DEVELOPER}-T1")
+        self.assertEqual(row["draft_state"], "written")
+        self.assertIsNotNone(row["plan_version"])
+        self.assertIs(row["consent_match"], True)
+        self.assertEqual(row["jira_key"], "PROJ-201")
+        self.assertIs(row["marker_match"], True)
+        self.assertEqual(row["write_status"], "written")
+        self.assertIsNone(row["last_error"])
+        self.assertEqual(payload["data"]["counts"]["consent_mismatch"], 0)
+        self.assertEqual(payload["data"]["counts"]["marker_mismatch"], 0)
+
+    def test_audit_reports_a_marker_mismatch(self):
+        self.seed([self.task(hours=6)])
+        self.activate()
+        self.write_ok()
+        document = self.fixture_document()
+        document["issues"][0]["fields"]["description"] = "Nabat-Draft-ID: someone.else-T9"
+        self.fixture_path.write_text(json.dumps(document), encoding="utf-8")
+
+        payload = self.audit_ok()
+
+        row = payload["data"]["tasks"][0]
+        self.assertIs(row["marker_match"], False)
+        self.assertEqual(payload["data"]["counts"]["marker_mismatch"], 1)
+
+    def test_since_filters_by_task_or_audit_timestamp(self):
+        self.seed([self.task(hours=6)])
+        self.activate()
+        self.write_ok()
+
+        included = self.audit_ok("--since", "2000-01-01")
+        self.assertEqual(len(included["data"]["tasks"]), 1)
+
+        excluded = self.audit_ok("--since", "2999-01-01")
+        self.assertEqual(excluded["data"]["tasks"], [])

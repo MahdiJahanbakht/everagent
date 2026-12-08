@@ -27,7 +27,7 @@ from .. import (
     model,
     paths,
     rbac,
-    template as template_engine,
+    template_ingest as template_engine,
 )
 from ..errors import TaskError, UsageError
 from . import capture

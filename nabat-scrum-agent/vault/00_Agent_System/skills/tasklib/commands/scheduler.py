@@ -19,14 +19,17 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .. import capacity as capacity_engine
+from .. import carry as carry_engine
 from .. import envelope, feature, locking, model, notify, peer as peer_engine, rbac
 from .. import review as review_engine
 from .. import scheduler as calendar
 from .. import tick as tick_engine
 from ..errors import LockTimeout, TaskError
+from ..model import iso_moment as _iso
 from ..transports import mattermost
 from . import capacity as capacity_commands
 from . import capture as capture_commands
+from . import carry as carry_commands
 from . import draft as draft_commands
 from . import review as review_commands
 
@@ -97,10 +100,6 @@ def _intake_tasks(metadata: Mapping[str, Any]) -> list[Mapping[str, Any]]:
         for task in _non_cancelled(metadata)
         if task.get("state") in INTAKE_TASK_STATES
     ]
-
-
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
 
 
 # ── Reminder catalogue ──────────────────────────────────────────────────────
@@ -370,6 +369,159 @@ def _provisional_reminders(
     return reminders
 
 
+def _carry_open_if_due(
+    vault: Path,
+    context: Mapping[str, Any],
+    *,
+    now: datetime,
+    dry_run: bool,
+    config_path: str | None,
+    env: Mapping[str, str] | None,
+    warnings: list[str],
+) -> dict[str, Any] | None:
+    """Open the carry review at its 09:00 moment; idempotent on every sweep.
+
+    The sweep is offline sometimes, so a missed sweep may open the review later
+    the same day. Nothing opens after the reply deadline or the close tick, and
+    an already-open review is resumed (which retries an unsent DM through the
+    ledger) rather than reopened.
+    """
+    sprint = str(context["name"])
+    schedule = carry_engine.schedule_from_context(context)
+    if schedule.status != "ok" or schedule.open_at is None:
+        return None
+    if now < schedule.open_at:
+        return None
+    if schedule.reply_deadline is not None and now > schedule.reply_deadline:
+        return None
+    if now >= schedule.close_tick:
+        return None
+    path = carry_commands.carry_path(vault, sprint)
+    existing = carry_commands.load_record(path)
+    if existing is not None and existing.get("closed_at"):
+        return None
+    try:
+        result = carry_commands.open_review(
+            vault,
+            sprint=sprint,
+            now_value=_iso(now),
+            actor="scheduler",
+            send=not dry_run,
+            dry_run=dry_run,
+            config_path=config_path,
+            env=env,
+            defer_outside_window=True,
+        )
+    except TaskError as exc:
+        warnings.append(f"{sprint}: carry open failed ({exc.message})")
+        return {"sprint": sprint, "status": "error", "error": exc.message}
+    data = result.data or {}
+    return {
+        "sprint": sprint,
+        "status": data.get("status"),
+        "open_at": data.get("open_at"),
+        "reply_deadline": data.get("reply_deadline"),
+        "candidates": len(data.get("candidates") or []),
+        "developers": data.get("developers") or [],
+    }
+
+
+def _carry_reminders(
+    context: Mapping[str, Any],
+    record: Mapping[str, Any] | None,
+    mapping: Mapping[str, Mapping[str, Any]],
+    admins: Sequence[str],
+    *,
+    now: datetime,
+) -> list[notify.Reminder]:
+    """The last-working-day reply and decision-open reminders."""
+    if not record or record.get("closed_at"):
+        return []
+    schedule = carry_engine.schedule_from_context(context)
+    if schedule.status != "ok" or schedule.decision_open_at is None:
+        return []
+    if now < schedule.decision_open_at or now >= schedule.close_tick:
+        return []
+    sprint = str(context["name"])
+    due_at = schedule.decision_open_at
+    reminders: list[notify.Reminder] = []
+    proposed = carry_engine.proposed_task_ids(record)
+    unanswered: dict[str, list[Mapping[str, Any]]] = {}
+    for candidate in record.get("candidates") or []:
+        if not isinstance(candidate, Mapping):
+            continue
+        if str(candidate.get("task_id")) in proposed:
+            continue
+        unanswered.setdefault(str(candidate.get("assignee")), []).append(candidate)
+    reply_deadline = schedule.reply_deadline or schedule.close_tick
+    if now <= reply_deadline:
+        for developer in sorted(unanswered):
+            reminders.append(
+                notify.Reminder(
+                    sprint=sprint,
+                    flow="carry",
+                    kind="carry_reply",
+                    recipient=developer,
+                    due_at=due_at,
+                    deadline=reply_deadline,
+                    window=_preferred_window(mapping, developer),
+                    sequence="1",
+                    payload={
+                        "action": "carry_reply",
+                        "deadline": carry_engine.isoformat(reply_deadline),
+                        "tasks": [
+                            {
+                                "task_id": item.get("task_id"),
+                                "jira_key": item.get("jira_key"),
+                                "title": item.get("title"),
+                            }
+                            for item in sorted(
+                                unanswered[developer],
+                                key=lambda item: str(item.get("task_id")),
+                            )
+                        ],
+                    },
+                )
+            )
+    undecided = [
+        proposal
+        for proposal in record.get("proposals") or []
+        if isinstance(proposal, Mapping)
+        and str(proposal.get("decision") or "none") == "none"
+        and str(proposal.get("kind")) in carry_engine.DECIDABLE_KINDS
+    ]
+    if undecided and admins:
+        payload = {
+            "action": "carry_decision_open",
+            "close_tick": carry_engine.isoformat(schedule.close_tick),
+            "proposals": [
+                {
+                    "task_id": item.get("task_id"),
+                    "kind": item.get("kind"),
+                    "proposed_remaining": item.get("proposed_remaining"),
+                }
+                for item in sorted(
+                    undecided, key=lambda item: str(item.get("task_id"))
+                )
+            ],
+        }
+        for admin in admins:
+            reminders.append(
+                notify.Reminder(
+                    sprint=sprint,
+                    flow="carry",
+                    kind="carry_decision_open",
+                    recipient=admin,
+                    due_at=due_at,
+                    deadline=schedule.close_tick,
+                    window=_preferred_window(mapping, admin),
+                    sequence="1",
+                    payload=payload,
+                )
+            )
+    return reminders
+
+
 def _escalate_overdue(
     vault: Path,
     context: Mapping[str, Any],
@@ -612,6 +764,10 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
         lines.append(f"Nabat · {sprint} peer escalation")
     elif "provisional_sprint" in actions:
         lines.append(f"Nabat · provisional sprint {sprint}")
+    elif "carry_reply" in actions:
+        lines.append(f"Nabat · {sprint} carry-over reply due")
+    elif "carry_decision_open" in actions:
+        lines.append(f"Nabat · {sprint} carry-over decisions waiting")
     else:  # pragma: no cover - catalogue guard
         lines.append(f"Nabat · {sprint} reminder")
 
@@ -677,6 +833,33 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
             lines.append(
                 f"Sprint {head.payload.get('provisional_sprint')} is not registered yet, "
                 f"but these Drafts exist: {developers}. Register it or move the Drafts."
+            )
+        elif action == "carry_reply":
+            lines.append(
+                f"You still owe a carry-over reply by {head.payload.get('deadline')}:"
+            )
+            for item in head.payload.get("tasks") or []:
+                lines.append(
+                    f"- {item.get('task_id')} · {item.get('jira_key')} · "
+                    f"{item.get('title')}"
+                )
+            lines.append(
+                f"Reply with `{carry_engine.REPLY_FORM}`. Silence keeps the last known "
+                "remaining and writes nothing."
+            )
+        elif action == "carry_decision_open":
+            lines.append(
+                "Carry-over proposals wait for a manager decision before the close tick "
+                f"({head.payload.get('close_tick')}):"
+            )
+            for item in head.payload.get("proposals") or []:
+                lines.append(
+                    f"- {item.get('task_id')} · {item.get('kind')} · "
+                    f"proposed {_hours_text(item.get('proposed_remaining'))}"
+                )
+            lines.append(
+                "Decide per task with `carry decide --task-id <id> --decision "
+                "approve|modify|reject|cancel`. Jira carry itself is automatic."
             )
         elif action == "peer_deadline":
             lines.append("Peer requests that still wait on you:")
@@ -916,6 +1099,9 @@ def _build_reminders(
         for developer, metadata in drafts.items()
     }
     record = review_commands.load_review(review_commands.review_path(vault, str(context["name"])))
+    carry_record = carry_commands.load_record(
+        carry_commands.carry_path(vault, str(context["name"]))
+    )
 
     reminders = _intake_reminders(context, drafts, readiness, mapping)
     reminders += _pending_reminders(context, drafts, mapping)
@@ -924,6 +1110,7 @@ def _build_reminders(
     )
     reminders += _escalation_reminders(context, readiness, record, admins, mapping)
     reminders += _peer_reminders(context, drafts, mapping, admins, now=now)
+    reminders += _carry_reminders(context, carry_record, mapping, admins, now=now)
     return reminders, escalated, warnings
 
 
@@ -1059,6 +1246,15 @@ def sweep(
 
         for context in contexts:
             local_now = now.astimezone(context["timezone"])
+            carry_open = _carry_open_if_due(
+                vault,
+                context,
+                now=local_now,
+                dry_run=effective_dry_run,
+                config_path=config_path,
+                env=source,
+                warnings=warnings,
+            )
             reminders, escalated, build_warnings = _build_reminders(
                 vault,
                 context,
@@ -1083,6 +1279,7 @@ def sweep(
                     "sprint": str(context["name"]),
                     "reminders": len(reminders),
                     "escalated": escalated,
+                    "carry_open": carry_open,
                     "counts": _summarise(processed),
                 }
             )

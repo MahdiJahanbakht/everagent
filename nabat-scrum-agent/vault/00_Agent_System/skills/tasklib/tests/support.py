@@ -1,8 +1,11 @@
 """Shared harness for the tasklib CLI suite.
 
-Every test drives the public CLI as a subprocess against a throwaway vault and
-asserts the JSON envelope, the exit code, and the files on disk — never a
-private function.
+Every CLI test drives the public CLI as a subprocess against a throwaway vault
+and asserts the JSON envelope, the exit code, and the files on disk. The pure
+model and writer unit tests (``test_*_model``, ``test_writer_failures``) are the
+documented exception: they call the module seam directly to pin table-driven
+rules and injected failures that no single CLI invocation can reach. No test
+calls an underscore-prefixed helper.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import yaml
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 TEMPLATES_DIR = Path(__file__).resolve().parents[4] / "99_Templates"
+VAULT_DIR = TEMPLATES_DIR.parent
 
 ENVELOPE_FIELDS = [
     "ok",

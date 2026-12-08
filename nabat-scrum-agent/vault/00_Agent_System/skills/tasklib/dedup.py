@@ -192,25 +192,9 @@ def config_from_mapping(block: Any) -> DedupConfig:
 
 def load_config(vault: Path, config_path: str | Path | None = None) -> DedupConfig:
     """Read ``dedup:`` from the same ``config.yaml`` the capacity helper uses."""
-    from . import capacity as capacity_engine
+    from . import configfile
 
-    path = capacity_engine.resolve_config_path(vault, config_path)
-    if path is None:
-        return DEFAULT_CONFIG
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        raise TaskError(
-            f"cannot read dedup config {path}: {exc}",
-            code="INVALID_CONFIG",
-            details={"path": str(path)},
-        ) from exc
-    if not isinstance(raw, Mapping):
-        raise TaskError(
-            f"dedup config {path} must be a mapping",
-            code="INVALID_CONFIG",
-            details={"path": str(path)},
-        )
+    _path, raw = configfile.load(Path(vault), config_path)
     return config_from_mapping(raw.get("dedup"))
 
 

@@ -290,6 +290,36 @@ class SendMomentTest(ReviewHarness):
         self.assertTrue(payload["data"]["sent"])
         self.assertEqual(payload["data"]["message_id"], "post-abc")
 
+    def test_the_primary_report_dms_each_admin_a_short_nudge(self):
+        self.seed(DEVELOPER, [self.task(DEVELOPER)])
+
+        self.open_ok(now="2026-12-02T10:00:00+03:30")
+
+        history = json.loads(
+            self.fixture_path.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        management = [
+            item for item in history if item.get("channel_id") == "channel-management"
+        ]
+        self.assertEqual(len(management), 1)
+        admin_dms = [item for item in history if item.get("recipient") == ADMIN]
+        self.assertEqual(len(admin_dms), 1)
+        message = admin_dms[0]["message"]
+        self.assertIn("primary report", message)
+        self.assertIn("accept <developer>", message)
+        self.assertNotIn("##", message)
+        self.assertIn(
+            f"ref: nabat-reminder/{SPRINT}:{ADMIN}:report_nudge:", message
+        )
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        entries = [item for item in ledger["entries"] if item["kind"] == "report_nudge"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["state"], "sent")
+
     def test_send_is_scheduled_next_day_outside_hours(self):
         self.seed(DEVELOPER, [self.task(DEVELOPER)])
 

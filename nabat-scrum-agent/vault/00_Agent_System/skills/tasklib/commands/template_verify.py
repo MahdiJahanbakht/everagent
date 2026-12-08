@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import atomic, envelope, rbac
-from .. import templates as templates_engine
+from .. import template_verify as templates_engine
 
 SKILL_VERIFY = "sprint-lifecycle"
 SKILL_MIGRATE = "task-approval"

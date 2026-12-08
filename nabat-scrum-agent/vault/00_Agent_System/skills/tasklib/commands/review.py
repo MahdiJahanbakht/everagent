@@ -26,12 +26,15 @@ from .. import (
     locking,
     metrics as metrics_engine,
     model,
+    notify,
     plan as plan_engine,
     rbac,
     review as review_engine,
     writer,
 )
+from .. import scheduler as calendar
 from ..errors import TaskError, Unauthorized, UsageError
+from ..model import iso_moment as _iso
 from ..transports import mattermost
 from . import capacity as capacity_commands
 from . import capture as capture_commands
@@ -196,10 +199,6 @@ def parse_now(value: str | None, timezone: Any) -> datetime:
     return parsed
 
 
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
-
-
 # ── Drafts and the active set ───────────────────────────────────────────────
 
 
@@ -285,16 +284,6 @@ def _developers_in_batches(record: Mapping[str, Any] | None) -> set[str]:
 # ── Report data helpers ─────────────────────────────────────────────────────
 
 
-def _display_blocks(
-    readiness: Sequence[review_engine.Readiness],
-    batches_by_developer: Mapping[str, Mapping[str, Any]],
-) -> list[tuple[review_engine.Readiness, Mapping[str, Any] | None]]:
-    blocks: list[tuple[review_engine.Readiness, Mapping[str, Any] | None]] = []
-    for item in readiness:
-        if item.status == "exception" or item.status == "exempt":
-            continue
-        blocks.append((item, batches_by_developer.get(item.developer)))
-    return blocks
 
 
 def _exceptions(readiness: Sequence[review_engine.Readiness]) -> list[dict[str, Any]]:
@@ -347,6 +336,108 @@ def _record_data(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
 def _post_report(vault: Path, text: str, env: Mapping[str, str] | None) -> dict[str, Any]:
     transport = mattermost.transport_for(dict(env) if env is not None else None)
     return transport.send_report(text)
+
+
+def _post_and_record(
+    vault: Path,
+    path: Path,
+    record: dict[str, Any],
+    text: str,
+    *,
+    env: Mapping[str, str] | None,
+    primary: bool,
+    failure_note: str,
+    batches: Sequence[dict[str, Any]] = (),
+) -> tuple[str, dict[str, Any] | None, list[str]]:
+    """Post one stored report and record its id; a failure stays partial.
+
+    The record was already saved before this call, so a transport failure loses
+    nothing and a retry can repost the same stored text.
+    """
+    warnings: list[str] = []
+    try:
+        posted = _post_report(vault, text, env)
+    except mattermost.MattermostUnavailable as exc:
+        warnings.append(f"{failure_note}: {exc}")
+        return "partial", None, warnings
+    _record_message(record, posted, primary=primary, batches=batches)
+    record["updated_at"] = model.now_iso()
+    with locking.lock_for(path):
+        save_review(path, record)
+    return "sent", posted, warnings
+
+
+def _nudge_admins(
+    vault: Path,
+    sprint: str,
+    *,
+    now: datetime,
+    deadline: datetime,
+    text: str,
+    admins: Sequence[str],
+    env: Mapping[str, str] | None,
+) -> list[dict[str, Any]]:
+    """DM each admin a short nudge, never the full report, through the ledger."""
+    if not admins:
+        return []
+    mapping = draft_commands.load_team_mapping(vault)
+    transport = mattermost.transport_for(dict(env) if env is not None else None)
+    results: list[dict[str, Any]] = []
+    for admin in admins:
+        results.append(
+            notify.deliver_dm(
+                vault,
+                sprint=sprint,
+                recipient=admin,
+                kind="report_nudge",
+                body=text,
+                now=now,
+                deadline=deadline,
+                transport=transport,
+                window=calendar.preferred_window(mapping.get(admin)),
+                payload={"action": "report_nudge", "sprint": sprint},
+            )
+        )
+    return results
+
+
+def _primary_nudge_text(sprint: str) -> str:
+    return (
+        f"Nabat · {sprint} manager review\n"
+        "The primary report is posted in the management channel. Decide per "
+        "developer: accept <developer>, edit <task-id> <field> <value>, or "
+        "send-back <developer> <note>."
+    )
+
+
+def _nudge_primary_admins(
+    vault: Path,
+    sprint: str,
+    *,
+    now: datetime,
+    context: Mapping[str, Any],
+    env: Mapping[str, str] | None,
+) -> list[str]:
+    admins = rbac.admins(dict(env) if env is not None else None)
+    if not admins:
+        return []
+    results = _nudge_admins(
+        vault,
+        sprint,
+        now=now,
+        deadline=calendar.deadline_end(now.date(), context["timezone"]),
+        text=_primary_nudge_text(sprint),
+        admins=admins,
+        env=env,
+    )
+    warnings: list[str] = []
+    for result in results:
+        if result.get("status") == "failed":
+            warnings.append(
+                f"the primary-report nudge to {result.get('recipient')} failed: "
+                f"{result.get('error')}"
+            )
+    return warnings
 
 
 # ── open ────────────────────────────────────────────────────────────────────
@@ -536,20 +627,25 @@ def _open_core(
         if send and not primary.get("message_id"):
             text = _stored_report_text(record, "primary_report")
             if text:
-                warnings: list[str] = []
-                try:
-                    posted = _post_report(vault, text, env)
-                except mattermost.MattermostUnavailable as exc:
-                    warnings.append(f"the report was stored but not sent: {exc}")
+                transport_status, posted, warnings = _post_and_record(
+                    vault,
+                    path,
+                    record,
+                    text,
+                    env=env,
+                    primary=True,
+                    failure_note="the report was stored but not sent",
+                )
+                if transport_status == "partial":
                     return envelope.ok(
                         f"Manager review for {sprint_name} is stored; the management post failed",
                         data={**base_data, "status": "partial", "transport_status": "partial", "sent": False},
                         warnings=warnings,
                     )
-                _record_message(record, posted, primary=True)
-                record["updated_at"] = model.now_iso()
-                with locking.lock_for(path):
-                    save_review(path, record)
+                nudge_warnings = _nudge_primary_admins(
+                    vault, sprint_name, now=now, context=context, env=env
+                )
+                warnings.extend(nudge_warnings)
                 return envelope.ok(
                     f"Manager review for {sprint_name} was posted",
                     data={
@@ -561,6 +657,7 @@ def _open_core(
                         "permalink": posted.get("permalink"),
                         "review_path": str(path),
                     },
+                    warnings=warnings,
                 )
         raise TaskError(
             "a primary report already exists for this sprint; open a supplemental batch with "
@@ -722,22 +819,25 @@ def _open_core(
     transport_status = "not_sent"
     posted: dict[str, Any] | None = None
     if send:
-        try:
-            posted = _post_report(vault, text, env)
-            transport_status = "sent"
-            _record_message(record, posted, primary=(kind == "primary"), batches=batches)
-            record["updated_at"] = model.now_iso()
-            with locking.lock_for(path):
-                save_review(path, record)
-            for batch in batches:
-                batch.setdefault("report", {})
-                batch["report"]["message_id"] = posted.get("id")
-                batch["report"]["permalink"] = posted.get("permalink")
-        except mattermost.MattermostUnavailable as exc:
-            transport_status = "partial"
-            warnings.append(
+        transport_status, posted, post_warnings = _post_and_record(
+            vault,
+            path,
+            record,
+            text,
+            env=env,
+            primary=(kind == "primary"),
+            failure_note=(
                 "the review record and batch were stored, but the management post failed; "
-                f"retry the report: {exc}"
+                "retry the report"
+            ),
+            batches=batches,
+        )
+        warnings.extend(post_warnings)
+        if transport_status == "sent" and kind == "primary":
+            warnings.extend(
+                _nudge_primary_admins(
+                    vault, sprint_name, now=now, context=context, env=env
+                )
             )
 
     data = {
@@ -1141,6 +1241,30 @@ def _build_adhoc(
     return batch, text
 
 
+def _adhoc_dm_text(
+    sprint: str, developer: str, batch: Mapping[str, Any]
+) -> str:
+    lines = [
+        f"Nabat · {sprint} ad-hoc review",
+        f"{developer} added work during the active sprint:",
+    ]
+    for item in batch.get("tasks") or []:
+        lines.append(f"- {item.get('id')} · {_hours_text(item.get('hours'))}")
+    lines.append(
+        "Decide privately: review accept --developer "
+        f"{developer} | review edit | review send-back | review cancel-task. "
+        "Never posted to a team channel."
+    )
+    return "\n".join(lines)
+
+
+def _hours_text(value: Any) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "—"
+    number = float(value)
+    return f"{int(number)}h" if number.is_integer() else f"{number}h"
+
+
 def open_adhoc(
     vault: Path,
     *,
@@ -1223,7 +1347,10 @@ def open_adhoc(
         "review_id": batch["review_id"],
         "developer": developer_name,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
-        "would_post": {"channel": mattermost.management_channel(env), "text": text},
+        "would_dm": {
+            "recipients": rbac.admins(dict(env) if env is not None else None),
+            "text": _adhoc_dm_text(sprint_name, developer_name, batch),
+        },
     }
     base_data = {
         "sprint": sprint_name,
@@ -1295,20 +1422,48 @@ def open_adhoc(
     warnings: list[str] = []
     transport_status = "not_sent"
     posted: dict[str, Any] | None = None
-    if send:
-        try:
-            posted = _post_report(vault, text, env)
+    recipients = rbac.admins(dict(env) if env is not None else None)
+    dm_text = _adhoc_dm_text(sprint_name, developer_name, batch)
+    if send and recipients:
+        transport = mattermost.transport_for(dict(env) if env is not None else None)
+        delivered = 0
+        failed = 0
+        for admin in recipients:
+            result = notify.deliver_dm(
+                vault,
+                sprint=sprint_name,
+                recipient=admin,
+                kind="adhoc_consent",
+                body=dm_text,
+                now=moment,
+                deadline=calendar.deadline_end(moment.date(), context["timezone"]),
+                transport=transport,
+                window=calendar.preferred_window(
+                    draft_commands.load_team_mapping(vault).get(admin)
+                ),
+                payload={"action": "adhoc_consent", "developer": developer_name},
+            )
+            status = result.get("status")
+            if status in ("sent", "recovered", "already_sent"):
+                delivered += 1
+                posted = posted or result.get("post")
+            elif status in ("failed", "ledger_error"):
+                failed += 1
+                warnings.append(
+                    f"the ad-hoc review DM to {admin} failed: {result.get('error')}"
+                )
+        if delivered and not failed:
             transport_status = "sent"
-            _record_message(record, posted, primary=False, batches=[batch])
+        elif delivered or failed:
+            transport_status = "partial"
+        if posted is not None:
+            batch.setdefault("report", {})
+            batch["report"]["message_id"] = posted.get("id")
+            batch["report"]["permalink"] = posted.get("permalink")
+            batch["report"]["channel_id"] = posted.get("channel_id")
             record["updated_at"] = model.now_iso()
             with locking.lock_for(path):
                 save_review(path, record)
-        except mattermost.MattermostUnavailable as exc:
-            transport_status = "partial"
-            warnings.append(
-                "the ad-hoc batch and report are stored, but the management post failed; "
-                f"retry the report: {exc}"
-            )
 
     diagnostics.log(
         "review.adhoc_opened",
@@ -1335,7 +1490,7 @@ def open_adhoc(
         f"{len(planned['task_ids'])} task(s)"
     )
     if transport_status == "partial":
-        message += "; the report is stored but the management post is retrying"
+        message += "; one or more admin DMs failed and will be retried"
     return envelope.ok(message, data=data, warnings=warnings)
 
 

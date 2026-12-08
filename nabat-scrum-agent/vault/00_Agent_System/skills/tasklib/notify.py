@@ -26,6 +26,7 @@ import yaml
 
 from . import atomic, locking
 from .errors import TaskError
+from .model import iso_moment as _iso
 
 SCHEMA_VERSION = 1
 LEDGER_RELATIVE = "01_Sprints/{sprint}/planning/notifications.yaml"
@@ -92,6 +93,16 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     "carry_decision_open": {
         "flow": "carry",
         "due": "09:00 on the last working day",
+        "audience": "admin",
+    },
+    "report_nudge": {
+        "flow": "review",
+        "due": "when the primary report is posted",
+        "audience": "admin",
+    },
+    "adhoc_consent": {
+        "flow": "adhoc",
+        "due": "when an ad-hoc batch opens",
         "audience": "admin",
     },
 }
@@ -165,10 +176,6 @@ def ledger_path(vault: Path, sprint: str) -> Path:
 
 def lock_path(vault: Path, sprint: str) -> Path:
     return Path(vault) / LOCK_RELATIVE.format(sprint=sprint)
-
-
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
 
 
 class NotificationLedger:
@@ -390,3 +397,128 @@ def is_stale_sending(entry: Mapping[str, Any], now: datetime) -> bool:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=now.tzinfo)
     return now - moment > SENDING_STALE_AFTER
+
+
+def deliver_dm(
+    vault: Path,
+    *,
+    sprint: str,
+    recipient: str,
+    kind: str,
+    body: str,
+    now: datetime,
+    deadline: datetime,
+    transport: Any,
+    due_at: datetime | None = None,
+    window: str = "any",
+    sequence: str = "1",
+    allowed_outside_window: bool = False,
+    defer_outside_window: bool = False,
+    payload: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Send one ledger-guarded DM, recovering an accepted post by its ``ref``.
+
+    This is the one helper for commands that need to DM outside the reminder
+    sweep (carry open, the primary-report nudge, an ad-hoc batch). It keeps the
+    same contract as the sweep: the ledger entry moves to ``sending`` *before*
+    the transport call, the text carries ``ref: <ref>``, a failed send stays
+    ``failed`` for a retry, and a stale or failed entry first adopts an existing
+    post instead of resending. No ledger write means no send.
+
+    ``defer_outside_window`` lets a scheduled caller wait for the recipient's
+    preferred hours: it returns ``deferred`` without touching the ledger, and
+    the next sweep calls again.
+    """
+    from . import scheduler as calendar
+    from .transports import mattermost
+
+    entry = CATALOGUE.get(kind)
+    if entry is None:
+        raise NotificationError(
+            f"{kind!r} is not a catalogued reminder kind",
+            details={"kind": kind, "catalogue": sorted(CATALOGUE)},
+        )
+    if not str(body or "").strip():
+        raise NotificationError(
+            f"the {kind} reminder for {recipient} is empty; nothing was sent",
+            details={"kind": kind, "recipient": recipient},
+        )
+    reminder = Reminder(
+        sprint=sprint,
+        flow=str(entry["flow"]),
+        kind=kind,
+        recipient=recipient,
+        due_at=due_at or now,
+        deadline=deadline,
+        window=window,
+        sequence=sequence,
+        allowed_outside_window=allowed_outside_window,
+        payload=dict(payload or {}),
+        body=str(body),
+    )
+    if (
+        defer_outside_window
+        and not allowed_outside_window
+        and not calendar.window_contains(window, now)
+    ):
+        return {
+            "status": "deferred",
+            "key": reminder.key,
+            "ref": reminder.ref,
+            "window": window,
+        }
+
+    ledger = NotificationLedger(vault, sprint)
+    existing = ledger.find(reminder.key)
+    if existing is not None and existing.get("state") in ("sent", "skipped"):
+        return {"status": "already_sent", "key": reminder.key, "entry": existing}
+    if (
+        existing is not None
+        and existing.get("state") == "sending"
+        and not is_stale_sending(existing, now)
+    ):
+        return {"status": "in_flight", "key": reminder.key, "entry": existing}
+
+    if existing is not None and (
+        existing.get("state") == "failed" or is_stale_sending(existing, now)
+    ):
+        try:
+            found = transport.find_dm_post(recipient, reminder.ref)
+        except mattermost.MattermostUnavailable:
+            found = None
+        if found is not None:
+            adopted = ledger.adopt(
+                reminder.key,
+                message_id=str(found.get("id") or ""),
+                channel_id=str(found.get("channel_id") or ""),
+                at=now,
+            )
+            return {"status": "recovered", "key": reminder.key, "entry": adopted}
+
+    try:
+        ledger.begin(reminder, at=now)
+    except NotificationError as exc:
+        return {
+            "status": "ledger_error",
+            "key": reminder.key,
+            "error": exc.message,
+        }
+
+    message = str(body).rstrip() + f"\n\nref: {reminder.ref}"
+    try:
+        post = transport.send_dm(recipient, message)
+    except mattermost.MattermostUnavailable as exc:
+        failed = ledger.mark_failed(reminder.key, error=str(exc), at=now)
+        return {
+            "status": "failed",
+            "key": reminder.key,
+            "error": str(exc),
+            "entry": failed,
+        }
+    sent = ledger.mark_sent(
+        reminder.key,
+        message_id=str(post.get("id") or ""),
+        channel_id=str(post.get("channel_id") or ""),
+        at=now,
+    )
+    return {"status": "sent", "key": reminder.key, "entry": sent, "post": dict(post)}

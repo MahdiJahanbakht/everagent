@@ -21,7 +21,7 @@ from . import carry as carry_engine
 from . import dedup as dedup_engine
 from . import metrics as metrics_engine
 from . import model, review as review_engine
-from .templates import (
+from .template_verify import (
     CARRY_HEADINGS,
     DEDUP_HEADINGS,
     DRAFT_HEADINGS,

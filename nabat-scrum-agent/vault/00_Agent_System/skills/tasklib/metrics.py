@@ -219,8 +219,8 @@ CATALOGUE = frozenset(
 )
 
 # Audit action -> catalogue event. The audit is the replay source; an action
-# that is not a workflow transition (template plumbing, the sample command) is
-# deliberately absent so it never reaches a private log.
+# that is not a workflow transition (template plumbing) is deliberately absent
+# so it never reaches a private log.
 AUDIT_EVENTS: dict[str, str] = {
     "intake.started": "intake.started",
     "intake.submitted": "intake.submitted",
@@ -1819,52 +1819,6 @@ def self_view(
     return data
 
 
-def admin_view(
-    vault: Path,
-    *,
-    user: str,
-    sprint: str | None = None,
-    last: int = 3,
-    include_events: bool = False,
-) -> dict[str, Any]:
-    username = _safe_user(user)
-    resolved = _resolve_log(vault, username)
-    if resolved is None:
-        raise MetricsError(
-            f"no metrics log exists for {username}",
-            code="METRICS_NOT_FOUND",
-            details={"user": username, "path": str(log_path(vault, username))},
-        )
-    developer, path = resolved
-    document = load_log(path, developer=developer)
-    all_events = _events_for(document, None)
-    if sprint is not None:
-        selected = [item for item in _sprints_in(document) if item[0] == sprint]
-    else:
-        selected = _sprints_in(document)[: max(0, int(last))]
-    sprints: list[dict[str, Any]] = []
-    for sprint_name, number in selected:
-        events = _events_for(document, sprint_name)
-        summary = summarize(events)
-        sprints.append(
-            {
-                "sprint": sprint_name,
-                "sprint_number": number,
-                "events": len(events),
-                **summary,
-            }
-        )
-    data: dict[str, Any] = {
-        "developer": document.get("developer") or developer,
-        "display_name": document.get("display_name"),
-        "aliases": list(document.get("aliases") or []),
-        "sprints": sprints,
-        "faults": _faults(all_events),
-        "event_count": len(all_events),
-    }
-    if include_events:
-        data["events"] = all_events
-    return data
 
 
 # ── Sprint snapshot ─────────────────────────────────────────────────────────

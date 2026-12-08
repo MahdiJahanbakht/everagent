@@ -35,7 +35,7 @@ nabat-scrum-agent/
 ├── Dockerfile                    # Container image with glab, git, CA trust
 ├── entrypoint.sh                 # Startup: CA, git auth, vault clone, hermes
 ├── docker-compose.yml            # PoC orchestration
-├── config.yaml                   # Hermes: LLM, MCP, RBAC, cron, thresholds
+├── config.yaml                   # Hermes: LLM, MCP, documentation-only RBAC notes, cron
 ├── .env.example                  # Required environment variables
 ├── verify.sh                     # Automated smoke tests
 ├── VERIFICATION.md               # Manual verification checklist

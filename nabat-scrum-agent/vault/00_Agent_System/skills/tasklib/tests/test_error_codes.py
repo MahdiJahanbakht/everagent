@@ -12,7 +12,7 @@ import json
 
 import yaml
 
-from . import test_peer, test_tick
+from . import test_dedup, test_peer, test_tick
 from .support import CliTestCase
 
 SPRINT = "Sprint-12"
@@ -40,6 +40,31 @@ class InvalidConfigTest(CliTestCase):
             DEVELOPER,
             "--actor",
             DEVELOPER,
+        )
+        self.assertEqual(payload["code"], "INVALID_CONFIG")
+
+
+class UnreadableConfigTest(CliTestCase):
+    def test_an_unreadable_config_is_invalid_config_for_a_reader(self):
+        harness = test_dedup.DedupHarness("runTest")
+        harness.setUp()
+        self.addCleanup(harness.doCleanups)
+        task_id = harness.add_task("Add SSO callback validation")
+        (harness.root / "config.yaml").write_text("\x00\x01 not yaml", encoding="utf-8")
+
+        payload = harness.fail(
+            "INVALID_CONFIG",
+            "dedup",
+            "search",
+            "--sprint",
+            SPRINT,
+            "--developer",
+            DEVELOPER,
+            "--task-id",
+            task_id,
+            "--actor",
+            DEVELOPER,
+            env=harness.env(),
         )
         self.assertEqual(payload["code"], "INVALID_CONFIG")
 

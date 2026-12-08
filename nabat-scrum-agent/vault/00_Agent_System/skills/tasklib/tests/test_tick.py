@@ -17,7 +17,7 @@ from pathlib import Path
 import frontmatter
 import yaml
 
-from .support import CliTestCase, ready_task
+from .support import VAULT_DIR, CliTestCase, ready_task
 
 DEVELOPER = "jane.doe"
 OTHER = "john.smith"
@@ -1185,6 +1185,34 @@ class CommitTest(TickHarness):
         self.assertEqual(commit["push"], "no_upstream")
         self.assertEqual(len(self.commits()), 2)
         self.assertTrue(self.commits()[0].startswith("Sprint lifecycle: tick 2026-12-03"))
+
+    def test_the_tick_commit_never_stages_runtime_state_or_temp_files(self):
+        self.write_registry(self.adjacent_registry())
+        self.seed_approved(NEW)
+        (self.vault / ".gitignore").write_text(
+            (VAULT_DIR / ".gitignore").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        self.make_git_repo()
+        (self.sprint_root / ".scheduler-state.yaml").write_text(
+            "schema_version: 1\n", encoding="utf-8"
+        )
+        (self.sprint_root / ".jane.doe.md.1234.tmp").write_text(
+            "half-written\n", encoding="utf-8"
+        )
+
+        self.tick_ok()
+
+        result = subprocess.run(
+            ["git", "-C", str(self.vault), "show", "--name-only", "--format="],
+            capture_output=True,
+            text=True,
+        )
+        committed = [line for line in result.stdout.splitlines() if line.strip()]
+        self.assertNotIn("01_Sprints/.scheduler-state.yaml", committed)
+        self.assertFalse(
+            [name for name in committed if name.endswith(".tmp")], committed
+        )
 
 
 class StatusTest(TickHarness):

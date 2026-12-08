@@ -34,9 +34,11 @@ from . import (
     feature,
     locking,
     metrics as metrics_engine,
+    model,
     rbac,
     writer,
 )
+from .model import iso_moment as _iso
 from .commands import capacity as capacity_commands
 from .commands import carry as carry_commands
 from .commands import review as review_commands
@@ -128,10 +130,6 @@ def is_stale(state: Mapping[str, Any], now: datetime) -> bool:
     if previous is None:
         return True
     return now - previous > STALE_AFTER
-
-
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
 
 
 # ── Timezone, config, and the registry helper ───────────────────────────────
@@ -258,11 +256,6 @@ def all_sprints(registry: Path) -> list[dict[str, Any]]:
     ]
 
 
-def sprint_by_name(registry: Path, name: str) -> dict[str, Any] | None:
-    return next(
-        (sprint for sprint in all_sprints(registry) if str(sprint.get("name")) == str(name)),
-        None,
-    )
 
 
 def _sprint_date(value: Any) -> date | None:

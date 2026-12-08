@@ -254,6 +254,26 @@ class CarryHarness(CliTestCase):
         args += list(extra)
         return self.payload(self.vault_cli(*args, env=env or self.env()), 0)
 
+    def sweep(self, now, *extra, env=None):
+        return self.vault_cli(
+            "scheduler", "sweep", "--now", now, *extra, env=env or self.env()
+        )
+
+    def sweep_ok(self, now, *extra, env=None):
+        payload = self.payload(self.sweep(now, *extra, env=env), 0)
+        self.assertIs(payload["ok"], True, payload)
+        return payload
+
+    def ledger(self):
+        path = self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def ledger_entries(self, kind=None):
+        entries = (self.ledger() or {}).get("entries") or []
+        if kind is None:
+            return entries
+        return [entry for entry in entries if entry.get("kind") == kind]
+
     # ── Reads ───────────────────────────────────────────────────────────────
 
     def record_path(self, sprint=SPRINT) -> Path:
@@ -270,7 +290,20 @@ class CarryHarness(CliTestCase):
         return json.loads(path.read_text(encoding="utf-8"))
 
     def dms(self) -> list[dict]:
-        return [entry for entry in self.sent() if entry.get("channel_id", "").startswith("dm-")]
+        return [
+            entry
+            for entry in self.sent()
+            if entry.get("channel_id", "").startswith("dm-")
+            and entry.get("recipient") != ADMIN
+        ]
+
+    def admin_dms(self) -> list[dict]:
+        return [
+            entry
+            for entry in self.sent()
+            if entry.get("channel_id", "").startswith("dm-")
+            and entry.get("recipient") == ADMIN
+        ]
 
     def reports(self) -> list[dict]:
         return [
@@ -815,3 +848,158 @@ class CarryReportTest(CarryHarness):
 
         self.assertEqual(payload["code"], "FEATURE_DISABLED")
         self.assertFalse(self.record_path().exists())
+
+
+class CarrySweepTest(CarryHarness):
+    def test_the_ten_working_day_sweep_opens_the_review_at_0900_once(self):
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+
+        self.sweep_ok("2026-11-30T09:00:00+03:30")
+        self.assertFalse(self.record_path().exists())
+
+        opened = self.sweep_ok(TEN_OPEN)
+        carry_open = opened["data"]["sprints"][0]["carry_open"]
+        self.assertEqual(carry_open["status"], "opened")
+        self.assertEqual(len(self.reports()), 1)
+        developer_dms = self.dms()
+        self.assertEqual(len(developer_dms), 1)
+        self.assertIn("carry-over review", developer_dms[0]["message"].lower())
+        self.assertIn(f"ref: nabat-reminder/{SPRINT}:{DEVELOPER}:carry_open:", developer_dms[0]["message"])
+        self.assertEqual(len(self.admin_dms()), 1)
+        entries = self.ledger_entries("carry_open")
+        self.assertEqual(len(entries), 2)
+        self.assertEqual({entry["state"] for entry in entries}, {"sent"})
+
+        # A second sweep at the same moment resumes; the ledger prevents a resend.
+        self.sweep_ok(TEN_OPEN)
+        self.assertEqual(len(self.reports()), 1)
+        self.assertEqual(len(self.dms()), 1)
+        self.assertEqual(len(self.ledger_entries("carry_open")), 2)
+
+    def test_the_seven_day_sweep_sends_the_last_working_day_reply_reminder(self):
+        self.write_registry(self.registry(start=SEVEN_START, end=SEVEN_END))
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+        self.sweep_ok(SEVEN_OPEN)
+
+        self.sweep_ok("2026-11-25T09:00:00+03:30")
+
+        reminders = self.ledger_entries("carry_reply")
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["recipient"], DEVELOPER)
+        self.assertEqual(reminders[0]["state"], "sent")
+        reply_dms = [
+            item
+            for item in self.dms()
+            if "carry-over reply" in item["message"].lower()
+        ]
+        self.assertEqual(len(reply_dms), 1)
+        self.assertIn(f"{DEVELOPER}-T1", reply_dms[0]["message"])
+
+    def test_the_ten_working_day_sweep_sends_the_decision_open_reminder(self):
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+        self.sweep_ok(TEN_OPEN)
+        self.collect_ok(
+            DEVELOPER,
+            f"{DEVELOPER}-T1: remain 6 valid",
+            now="2026-12-01T10:00:00+03:30",
+        )
+
+        self.sweep_ok(TEN_DECISION_OPEN)
+
+        reminders = self.ledger_entries("carry_decision_open")
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["recipient"], ADMIN)
+        self.assertEqual(reminders[0]["state"], "sent")
+        self.assertEqual(self.ledger_entries("carry_reply"), [])
+        admin_messages = [item["message"] for item in self.admin_dms()]
+        self.assertTrue(
+            any("Carry-over proposals wait" in message for message in admin_messages),
+            admin_messages,
+        )
+
+    def test_a_deferred_window_writes_no_ledger_entry_and_sends_no_dm(self):
+        self.write_team_mapping(
+            [
+                {
+                    "name": "Jane Doe",
+                    "jira_username": "jane.doe",
+                    "gitlab_username": "jdoe",
+                    "mattermost_username": DEVELOPER,
+                    "preferred_dm_hours": "10:00-18:00",
+                    "role": "developer",
+                },
+                {
+                    "name": "Alice Admin",
+                    "jira_username": "alice.admin",
+                    "gitlab_username": "aalice",
+                    "mattermost_username": ADMIN,
+                    "preferred_dm_hours": "08:00-19:00",
+                    "role": "admin",
+                },
+            ]
+        )
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+
+        self.sweep_ok(TEN_OPEN)
+
+        self.assertEqual(self.dms(), [])
+        admin_entries = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == ADMIN
+        ]
+        self.assertEqual(len(admin_entries), 1)
+        self.assertEqual(admin_entries[0]["state"], "sent")
+        self.assertEqual(
+            [entry for entry in self.ledger_entries("carry_open") if entry["recipient"] == DEVELOPER],
+            [],
+        )
+
+        self.sweep_ok("2026-12-01T10:00:00+03:30")
+        developer_dms = self.dms()
+        self.assertEqual(len(developer_dms), 1)
+        self.assertTrue(
+            any(
+                entry["recipient"] == DEVELOPER and entry["state"] == "sent"
+                for entry in self.ledger_entries("carry_open")
+            )
+        )
+
+    def test_a_failed_carry_open_dm_is_retried_on_the_next_sweep(self):
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+        self.mattermost(fail_dm_users=[DEVELOPER])
+
+        self.sweep_ok(TEN_OPEN)
+        failed = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["state"], "failed")
+        self.assertEqual(self.dms(), [])
+
+        self.mattermost()  # the DM path is healthy again
+        self.sweep_ok("2026-12-01T10:00:00+03:30")
+        sent = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["state"], "sent")
+        self.assertEqual(len(self.dms()), 1)
+
+    def test_no_backfill_after_the_reply_deadline(self):
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+
+        self.sweep_ok("2026-12-02T18:00:00+03:30")
+
+        self.assertFalse(self.record_path().exists())
+        self.assertEqual(self.ledger_entries("carry_open"), [])

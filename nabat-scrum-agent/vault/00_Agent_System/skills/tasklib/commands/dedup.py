@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
-from ..errors import TaskError, UsageError
+from ..errors import TaskError, Unauthorized, UsageError
 from . import capture
 from . import draft as draft_commands
 
@@ -35,6 +35,47 @@ def _task_or_error(metadata: Mapping[str, Any], task_id: str, path: Path) -> Map
             details={"task_id": task_id, "path": str(path)},
         )
     return task
+
+
+def _require_no_self_decision(
+    admin: str,
+    task: Mapping[str, Any],
+    *,
+    task_id: str,
+    env: dict[str, str] | None,
+) -> None:
+    """D17: an admin never decides their own dedup matter; report a deadlock."""
+    roles: list[str] = []
+    if admin and admin == rbac.normalize(task.get("creator")):
+        roles.append("creator")
+    if admin and admin == rbac.normalize(task.get("assignee")):
+        roles.append("assignee")
+    if not roles:
+        return
+    role = roles[0]
+    others = [
+        name
+        for name in rbac.admins(dict(env) if env is not None else None)
+        if name != admin
+    ]
+    details = {
+        "actor": admin,
+        "role": role,
+        "roles": roles,
+        "task_id": task_id,
+    }
+    if others:
+        raise Unauthorized(
+            f"{admin} is the {role} of {task_id}, so another admin must decide it",
+            code="SELF_DECISION_EXCLUDED",
+            details={**details, "available_admins": others},
+        )
+    raise TaskError(
+        "self-decision is excluded and no second admin exists; the dedup question "
+        "stays open and nothing is approved automatically",
+        code="ADMIN_DEADLOCK",
+        details={**details, "admins": [admin]},
+    )
 
 
 def _require_open(task: Mapping[str, Any], *, task_id: str, path: Path) -> None:
@@ -1016,6 +1057,7 @@ def decide(
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": "cancelled"},
             )
+        _require_no_self_decision(admin_name, task, task_id=task_id, env=env)
         existing = task.get("dedup_resolution")
         existing_key = task.get("dedup_resolution_key")
         desired = "update_existing" if choice == "update" else choice

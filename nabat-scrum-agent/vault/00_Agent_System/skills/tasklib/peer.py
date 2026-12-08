@@ -18,6 +18,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from . import capacity as capacity_engine
 from . import intake, model, scheduler as calendar
+from .model import iso_moment as _iso
 
 OPEN_STATES = (
     "pending_target",
@@ -387,10 +388,6 @@ def response_deadline(
         full_offs=full_offs,
     )
     return datetime.combine(day, end, tzinfo=now.tzinfo)
-
-
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
 
 
 def phase_for(now: datetime, *, start_date: date) -> str:

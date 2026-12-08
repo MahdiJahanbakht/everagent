@@ -46,9 +46,11 @@ and fails the suite on any red check:
   references, and `template_version` compatibility are all enforced. A warning
   is a failure under `--strict`.
 - Single-writer: no runtime file outside `tasklib/writer.py` and
-  `transports/jira_write.py` names a Jira task-write tool, and nothing outside
-  `transports/mattermost.py` posts to the Mattermost REST API. `verify.sh
-  --self-test` plants one of each and proves the check catches it.
+  `transports/jira_write.py` names a Jira task-write tool (the read-only
+  `transports/jira.py` may mention read tools only), and nothing outside
+  `transports/mattermost.py` posts to the Mattermost REST API. The same section
+  runs `verify.sh --self-test`, which plants a violation in each place and proves
+  the check catches it.
 - Feature switch: the effective mode must parse to `off`, `dry_run`, or `live`;
   a temp-vault probe proves unknown and unreadable both read as `off`.
 - Writer dry-run: `tasks write --all --dry-run` plans every registered sprint
@@ -57,7 +59,7 @@ and fails the suite on any red check:
   that is off makes the smoke a no-op.
 
 ```bash
-# Prove the static check itself
+# Prove the static check itself (also run at the end of --section tasks)
 ./verify.sh --self-test
 
 # Just the task gate

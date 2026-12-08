@@ -123,11 +123,6 @@ class TransitionTest(unittest.TestCase):
     def test_same_state_is_a_no_op(self):
         self.assertTrue(model.transition_allowed("drafting", "drafting", "developer")[0])
 
-    def test_validate_transition_raises_a_manifest_code(self):
-        with self.assertRaises(model.DraftModelError) as caught:
-            model.validate_transition("drafting", "written", "developer")
-        self.assertEqual(caught.exception.code, "DRAFT_INVALID")
-
 
 class FreezeTest(unittest.TestCase):
     def setUp(self):
@@ -176,19 +171,6 @@ class FreezeTest(unittest.TestCase):
             by="alice.admin",
         )
         self.assertTrue(decision.allowed)
-
-    def test_require_task_editable_raises(self):
-        with self.assertRaises(model.DraftModelError) as caught:
-            model.require_task_editable(
-                self.draft,
-                "jane.doe-T1",
-                role="developer",
-                field_name="title",
-                value="Nope",
-                at="2026-12-07T10:00:00+00:00",
-                by="jane.doe",
-            )
-        self.assertEqual(caught.exception.code, "DRAFT_FROZEN")
 
 
 class ValidationTest(unittest.TestCase):

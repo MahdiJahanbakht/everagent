@@ -2,5 +2,7 @@
 __pycache__/
 *.pyc
 *.lock
+*.tmp
 01_Sprints/.task-*.yaml
 01_Sprints/.task-*.json
+01_Sprints/.scheduler-state.yaml

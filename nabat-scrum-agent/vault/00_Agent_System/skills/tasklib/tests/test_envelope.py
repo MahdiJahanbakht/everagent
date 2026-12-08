@@ -31,7 +31,7 @@ class EnvelopeTest(CliTestCase):
         self.assertNotIn("tasklib", result.stdout)
 
     def test_usage_error_exits_4_with_envelope(self):
-        result = self.cli("sample", "--no-such-flag", "--vault", str(self.vault))
+        result = self.cli("feature", "show", "--no-such-flag", "--vault", str(self.vault))
         payload = self.payload(result, 4)
 
         self.assertIs(payload["ok"], False)
@@ -72,8 +72,16 @@ class EnvelopeTest(CliTestCase):
     def test_code_and_exit_code_come_from_one_contract(self):
         # A handled error is exit 2; usage is 4; an unexpected exception is 3;
         # success is 0. No command invents its own exit code.
+        self.write_team_mapping()
         handled = self.cli(
-            "sample", "--vault", str(self.vault), env={"MM_ADMIN_USERS": "admin"}
+            "draft",
+            "init",
+            "--sprint",
+            "Sprint-12",
+            "--actor",
+            "jane.doe",
+            "--vault",
+            str(self.vault),
         )
         self.payload(handled, 2)
         self.assertEqual(json.loads(handled.stdout)["code"], "FEATURE_DISABLED")

@@ -1246,7 +1246,3 @@ def render_record_body(record: Mapping[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
-
-
-def record_matches(record: Mapping[str, Any], body: str) -> bool:
-    return render_record_body(record).rstrip("\n") == str(body or "").rstrip("\n")

@@ -74,7 +74,7 @@ backfill and no sprint migration.
 |---|---|---|---|
 | 0 — inert deploy | `off` | one deploy | image, container, vault synced; `verify.sh` 0 failed |
 | 1 — dry-run cycle | `dry_run` | one full sprint cycle | zero DMs, Jira calls, vault mutations; admin accepts the rollout report; kill-switch drill passed |
-| 2 — live pilot | `live`, cutover set | one full team sprint | one sprint with zero duplicate issues, zero unconseted writes, zero closed-sprint writes, zero duplicate reminders; every write read-back verified; no `write_stuck` without an admin decision |
+| 2 — live pilot | `live`, cutover set | one full team sprint | one sprint with zero duplicate issues, zero unconsented writes, zero closed-sprint writes, zero duplicate reminders; every write read-back verified; no `write_stuck` without an admin decision |
 | 3 — close-out | `live` | — | six production-ready conditions met; admin sign-off recorded below |
 
 ### Stage 0 — inert deploy
@@ -129,8 +129,9 @@ Exit: admin acceptance + passed drill + zero sends/writes.
       writer, and carry import each report separately in the envelope.
 - [ ] Daily: run `tasks show --sprint <sprint>` and `scheduler status`; confirm
       no `write_stuck`, no gated write older than 24h, no duplicate reminders.
-- [ ] At close: confirm the snapshot is written once, carry opened, and the
-      pilot metrics match the review/carry records.
+- [ ] At close: confirm the snapshot is written once, carry opened (the 09:00
+      sweep opens it on the second-to-last working day), and the pilot metrics
+      match the review/carry records.
 - [ ] Record the pilot result in the sign-off table. Any rollback trigger (§7)
       stops the stage immediately.
 
@@ -244,7 +245,8 @@ explicit admin decision to keep retrying.
 4. **Leave Jira untouched.** Never delete issues, bulk-edit descriptions, or
    move sprints by hand. Reconcile read-only:
 
-       python3 …/task-scheduler/helper.py tasks audit --since <iso>   # read-only
+       python3 …/task-approval/helper.py tasks audit --sprint <sprint> \
+         --actor <admin> --since <iso>   # read-only, owner task-approval
 
    Report the exact keys and the expected-vs-actual state; Jira is the source
    of truth and the next writer adopts existing issues by marker.
@@ -307,7 +309,7 @@ explicit admin decision to keep retrying.
 | | 1 | dry-run cycle zero sends/writes | | | |
 | | 1 | kill-switch drill passed | | | |
 | | 2 | cutover number set for the first post-Stage-2 sprint | | | |
-| | 2 | pilot sprint: no duplicate issues / unconseted writes / closed-sprint writes / duplicate reminders | | | |
+| | 2 | pilot sprint: no duplicate issues / unconsented writes / closed-sprint writes / duplicate reminders | | | |
 | | 2 | every write read-back verified; no open `write_stuck` | | | |
 | | 3 | six production-ready conditions met | | | |
 | | 3 | mode stays `live`; flow owned by the task skills | | | |
@@ -363,10 +365,11 @@ These are recorded so they are not silently ignored; none blocks the rollout.
   target to choose an outcome before clarifying scope.
 - **#42 admin sign-off stays pending.** The Stage 3 sign-off row is a human
   decision with real pilot evidence; an agent must not fill it in.
-- **Naming `template` vs `templates`.** The singular `task template` command
-  and the plural `templates verify` command cover different nouns (one template
-  versus the contract set). Renaming is cosmetic and touches the manifest,
-  docs, and tests; deferred.
+- **Naming `template` vs `templates`.** The user-facing commands stay
+  `task template` (one pasted template) and `templates verify` (the contract
+  set); the internal modules are now `template_ingest.py` and
+  `template_verify.py` so the code is unambiguous. The CLI verbs were not
+  renamed because they are the documented user surface.
 - **Duplicated cron strings.** The 09/12/17 sweep string appears in
   `config.yaml`, `capabilities.md`, and the manifest as documentation pointers;
   the runtime entry point is the only executor. Centralising it is a follow-up.

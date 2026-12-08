@@ -387,6 +387,35 @@ class AdhocBatchTest(AdhocHarness):
         ids = [task["id"] for task in self.draft()["tasks"]]
         self.assertEqual(ids, [f"{DEVELOPER}-T1"])
 
+    def test_an_adhoc_review_dms_each_admin_and_never_posts_to_management(self):
+        payload = self.adhoc_ok()
+
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [item for item in history if item.get("channel_id") == "channel-management"],
+            [],
+        )
+        admin_dms = [
+            item for item in history if item.get("recipient") == ADMIN
+        ]
+        self.assertEqual(len(admin_dms), 1)
+        self.assertIn("ad-hoc review", admin_dms[0]["message"])
+        self.assertIn(f"ref: nabat-reminder/{SPRINT}:{ADMIN}:adhoc_consent:", admin_dms[0]["message"])
+
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        entries = [entry for entry in ledger["entries"] if entry["kind"] == "adhoc_consent"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["state"], "sent")
+        self.assertTrue(entries[0]["message_id"])
+        self.assertEqual(payload["data"]["transport_status"], "sent")
+        self.assertEqual(payload["data"]["sent"], True)
+
     def test_two_adhoc_batches_do_not_collide(self):
         self.adhoc_ok("--no-send")
         first = self.batch(kind="adhoc")

@@ -124,14 +124,10 @@ def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, An
 
 def load_config(vault: Path) -> dict[str, Any]:
     """Read the ``faults`` block; an absent block or file means the defaults."""
-    path = capacity.resolve_config_path(Path(vault))
-    if path is None or not Path(path).is_file():
-        return dict(DEFAULT_CONFIG)
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return dict(DEFAULT_CONFIG)
-    block = raw.get("faults") if isinstance(raw, Mapping) else None
+    from . import configfile
+
+    _path, raw = configfile.load(Path(vault))
+    block = raw.get("faults") if isinstance(raw.get("faults"), Mapping) else None
     if not isinstance(block, Mapping):
         return dict(DEFAULT_CONFIG)
     return _merge(DEFAULT_CONFIG, dict(block))

@@ -120,3 +120,67 @@ _Avoid_: approval log, sign-off
 **Manager**:
 A person authorized to consent to plans; in this system the manager and admin roles are the same people.
 _Avoid_: approver, reviewer
+
+**Carry-over review**:
+The closing sprint's per-developer review of unfinished work, collecting remaining hours and a validity signal before the successor sprint.
+_Avoid_: rollover, backlog review
+
+**Carry proposal**:
+One developer's structured reply about one carried task (`valid`, `reduced`, `extend`, `blocked`, or `scope changed`), and the manager decision it awaits.
+_Avoid_: carry note, status update
+
+**Remaining hours**:
+The last known estimate left on a carried task, never inferred from Jira; silence keeps this value.
+_Avoid_: leftover, burn-down
+
+**Consent bundle**:
+The plan version, capacity snapshot hash, and per-task hashes that together prove what a manager approved.
+_Avoid_: approval package, snapshot
+
+**Overload consent**:
+A developer's explicit agreement to plan more hours than their capacity, bound to one plan version.
+_Avoid_: approval, waiver
+
+**Write marker**:
+The `Nabat-Draft-ID` line at the start of a Nabat-managed Jira description; it is the idempotency key the writer searches before creating.
+_Avoid_: tag, label
+
+**Pending action**:
+A queued writer operation recorded in the Draft (`attach`, `update`, `verify`, `cancel`) for the single writer to perform later.
+_Avoid_: retry, TODO
+
+**Notification ledger**:
+The per-sprint append-only record of every reminder and its delivery state; `sent` means Mattermost returned a post id.
+_Avoid_: send log, outbox
+
+**Feature switch**:
+The vault file that sets `off`, `dry_run`, or `live`, read by every mutation and fail-closed on a missing or unreadable value.
+_Avoid_: flag, toggle
+
+**Cutover**:
+The first sprint number owned by the new task flow; earlier or already-active sprints keep the legacy `sprint-kickoff` path.
+_Avoid_: migration, switchover
+
+**Exemption**:
+An admin's recorded decision that a developer is outside the active review set for one sprint, with a reason.
+_Avoid_: opt-out, skip
+
+**Provisional Draft**:
+A Draft opened for a sprint that is not registered yet; it becomes canonical when the sprint is registered.
+_Avoid_: temporary plan, unlinked draft
+
+**Sprint snapshot**:
+The immutable close-time record of one sprint's counts and sums, including the single Jira done-read.
+_Avoid_: report, summary
+
+**Metrics log**:
+The private per-developer append-only event log at `02_Daily_Reports/team-metrics/<username>.yaml`.
+_Avoid_: analytics, dashboard
+
+**Fault**:
+A repeated process pattern proposed privately to managers and recorded only with their decision; never a public call-out.
+_Avoid_: warning, strike
+
+**Deadlock**:
+The reported outcome when self-decision exclusion leaves no eligible admin; nothing is approved automatically.
+_Avoid_: impasse, timeout

@@ -12,13 +12,14 @@ attach, read-back, overview) lives in :mod:`tasklib.writer`.
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import envelope, feature, intake, locking, rbac
-from .. import plan as plan_engine
-from .. import writer
+from .. import envelope, feature, intake, locking, plan as plan_engine, rbac, writer
 from ..errors import TaskError, UsageError
+from ..transports.jira import JiraUnavailable
+from ..transports.jira_write import JiraWriteFailure
 from . import capture
 from . import draft as draft_commands
 from . import review as review_commands
@@ -424,8 +425,197 @@ def show(
     )
 
 
-# ── Post-approval edit and cancel (admin only, same writer) ──────────────────
+def _parse_since(value: str | None, timezone: Any) -> datetime | None:
+    if value is None or not str(value).strip():
+        return None
+    text = str(value).strip()
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise UsageError(
+            "--since must be an ISO date or date-time, for example 2026-12-02",
+            details={"since": value},
+        ) from exc
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone)
+    return moment
 
+
+def _moment(value: Any, timezone: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone)
+    return moment
+
+
+def _batch_for_task(
+    record: Mapping[str, Any] | None, task_id: str
+) -> Mapping[str, Any] | None:
+    found: Mapping[str, Any] | None = None
+    for batch in (record or {}).get("batches") or []:
+        if not isinstance(batch, Mapping):
+            continue
+        if any(
+            isinstance(item, Mapping) and str(item.get("id")) == str(task_id)
+            for item in batch.get("tasks") or []
+        ):
+            found = batch
+    return found
+
+
+def _consent_match(
+    metadata: Mapping[str, Any], batch: Mapping[str, Any]
+) -> bool | None:
+    ids = {
+        str(item.get("id"))
+        for item in batch.get("tasks") or []
+        if isinstance(item, Mapping)
+        and item.get("decision") not in ("cancelled", "expired")
+    }
+    live = [
+        task
+        for task in metadata.get("tasks") or []
+        if isinstance(task, Mapping)
+        and str(task.get("id")) in ids
+        and task.get("state") != "cancelled"
+    ]
+    if not live:
+        return None
+    bundle = plan_engine.consent_bundle(metadata, live)
+    expected = {item["id"]: item["hash"] for item in bundle["tasks"]}
+    actual = {
+        str(item.get("id")): item.get("task_hash")
+        for item in batch.get("tasks") or []
+        if isinstance(item, Mapping) and str(item.get("id")) in ids
+    }
+    return (
+        batch.get("plan_version") == bundle["plan_version"]
+        and batch.get("capacity_snapshot_hash") == bundle["capacity_hash"]
+        and actual == expected
+    )
+
+
+def _marker_match(transport: Any, task_id: str, key: str) -> tuple[bool | None, str | None]:
+    try:
+        issue = transport.get_issue(key)
+    except (JiraUnavailable, JiraWriteFailure) as exc:
+        return None, str(exc)
+    except Exception as exc:  # noqa: BLE001 - the audit must survive any read failure
+        return None, str(exc)
+    fields = issue.get("fields") if isinstance(issue.get("fields"), Mapping) else {}
+    description = str(fields.get("description") or "")
+    return f"Nabat-Draft-ID: {task_id}" in description, None
+
+
+def audit(
+    vault: Path,
+    *,
+    sprint: str,
+    actor: str,
+    since: str | None = None,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Read-only reconciliation: what consent, marker, and write state each task has.
+
+    D19 rollback reconciles Jira read-only through this command. It never writes
+    and never mutates Jira; an unavailable read degrades to ``null`` plus a
+    warning instead of failing the rollback audit.
+    """
+    admin = rbac.require_admin(actor, env)
+    context = review_commands.sprint_context(vault, sprint, config_path=config_path)
+    record = _record(vault, context["name"])
+    since_moment = _parse_since(since, context["timezone"])
+    transport = writer.transport_for(env)
+    marker_unavailable: str | None = None
+    rows: list[dict[str, Any]] = []
+    for path in _draft_files(vault, context["name"]):
+        metadata, _body = draft_commands.load_draft(path)
+        developer = rbac.normalize(metadata.get("developer")) or path.stem
+        audits = [
+            entry
+            for entry in metadata.get("audit") or []
+            if isinstance(entry, Mapping)
+        ]
+        for task in _ordered_tasks(metadata.get("tasks")):
+            task_id = str(task.get("id"))
+            jira = task.get("jira") if isinstance(task.get("jira"), Mapping) else {}
+            key = str(jira.get("key") or "").strip()
+            batch = _batch_for_task(record, task_id)
+            task_moments = [
+                moment
+                for moment in (
+                    _moment(task.get("updated_at"), context["timezone"]),
+                    *(
+                        _moment(entry.get("at"), context["timezone"])
+                        for entry in audits
+                        if str(entry.get("task_id") or "") == task_id
+                    ),
+                )
+                if moment is not None
+            ]
+            latest = max(task_moments) if task_moments else None
+            if since_moment is not None and (
+                latest is None or latest < since_moment
+            ):
+                continue
+            marker: bool | None = None
+            if key:
+                marker, error = _marker_match(transport, task_id, key)
+                if error and marker_unavailable is None:
+                    marker_unavailable = error
+            rows.append(
+                {
+                    "developer": developer,
+                    "task_id": task_id,
+                    "title": task.get("title"),
+                    "draft_state": metadata.get("state"),
+                    "state": task.get("state"),
+                    "hours_needed": task.get("hours_needed"),
+                    "plan_version": batch.get("plan_version") if batch else None,
+                    "consent_match": _consent_match(metadata, batch) if batch else None,
+                    "jira_key": key or None,
+                    "marker_match": marker,
+                    "write_status": jira.get("write_status"),
+                    "pending_action": jira.get("pending_action"),
+                    "last_error": jira.get("last_error"),
+                    "last_activity_at": latest.isoformat() if latest else None,
+                }
+            )
+    rows.sort(key=lambda row: str(row["task_id"]))
+    warnings: list[str] = []
+    if marker_unavailable is not None:
+        warnings.append(
+            f"Jira marker check was unavailable, so marker_match is null: {marker_unavailable}"
+        )
+    data = {
+        "sprint": context["name"],
+        "sprint_number": context.get("number"),
+        "since": since_moment.isoformat() if since_moment else None,
+        "actor": admin,
+        "tasks": rows,
+        "counts": {
+            "tasks": len(rows),
+            "consent_mismatch": sum(1 for row in rows if row["consent_match"] is False),
+            "marker_mismatch": sum(1 for row in rows if row["marker_match"] is False),
+            "with_jira_key": sum(1 for row in rows if row["jira_key"]),
+        },
+    }
+    return envelope.ok(
+        f"task audit for {context['name']}: {len(rows)} task(s), "
+        f"{data['counts']['consent_mismatch']} consent mismatch(es), "
+        f"{data['counts']['marker_mismatch']} marker mismatch(es)",
+        data=data,
+        warnings=warnings,
+    )
+
+
+# ── Post-approval edit and cancel (admin only, same writer) ──────────────────
 POST_APPROVAL_FIELDS = (
     "title",
     "cause",

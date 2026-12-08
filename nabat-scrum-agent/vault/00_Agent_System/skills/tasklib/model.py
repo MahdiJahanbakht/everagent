@@ -391,10 +391,15 @@ class DraftModelError(Exception):
 # ── Timestamps and serialisation ────────────────────────────────────────────
 
 
+def iso_moment(value: datetime) -> str:
+    """One timestamp shape for every record: ISO 8601, microseconds dropped."""
+    return value.replace(microsecond=0).isoformat()
+
+
 def isoformat(value: Any) -> Any:
     """Render a date or datetime as an ISO string; leave other values alone."""
     if isinstance(value, datetime):
-        return value.replace(microsecond=0).isoformat()
+        return iso_moment(value)
     if isinstance(value, date):
         return value.isoformat()
     return value
@@ -512,17 +517,6 @@ def transition_allowed(current: str, new: str, role: str) -> tuple[bool, str | N
     return True, None
 
 
-def validate_transition(current: str, new: str, role: str) -> None:
-    allowed, reason = transition_allowed(current, new, role)
-    if not allowed:
-        raise DraftModelError(
-            "DRAFT_INVALID",
-            reason or "illegal task transition",
-            field_name="state",
-            details={"from": current, "to": new, "role": role},
-        )
-
-
 # ── Freeze and deferred changes ─────────────────────────────────────────────
 
 
@@ -595,17 +589,6 @@ def check_task_editable(
         ),
         deferred=entry,
     )
-
-
-def require_task_editable(draft: Mapping[str, Any], task_id: str, **kwargs: Any) -> None:
-    decision = check_task_editable(draft, task_id, **kwargs)
-    if not decision.allowed:
-        raise DraftModelError(
-            decision.code or "DRAFT_FROZEN",
-            decision.message or "the draft is frozen",
-            field_name=kwargs.get("field_name"),
-            details={"task_id": task_id, "deferred": decision.deferred},
-        )
 
 
 # ── Validation ──────────────────────────────────────────────────────────────

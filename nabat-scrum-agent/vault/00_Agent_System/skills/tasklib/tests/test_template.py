@@ -551,7 +551,7 @@ class TemplateGuardTest(TemplateTestCase):
         self.assertEqual(task["jira"]["write_status"], "pending")
         self.assertIsNone(task["jira"]["pending_action"])
         self.assertIsNone(task["jira"]["sprint_id"])
-        source = (CLI.parent / "template.py").read_text(encoding="utf-8")
+        source = (CLI.parent / "template_ingest.py").read_text(encoding="utf-8")
         self.assertNotIn("jira_create_issue", source)
         self.assertNotIn("jira_update_issue", source)
 

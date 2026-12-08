@@ -237,26 +237,9 @@ def load_config(path: Path | None) -> CapacityConfig:
     """Read the ``capacity`` block; an absent block or file means the defaults."""
     if path is None:
         return CapacityConfig()
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except OSError as exc:
-        raise CapacityError(
-            f"cannot read capacity config {path}: {exc}",
-            code="INVALID_CONFIG",
-            details={"path": str(path)},
-        ) from exc
-    except yaml.YAMLError as exc:
-        raise CapacityError(
-            f"capacity config {path} is not valid YAML: {exc}",
-            code="INVALID_CONFIG",
-            details={"path": str(path)},
-        ) from exc
-    if not isinstance(raw, Mapping):
-        raise CapacityError(
-            f"capacity config {path} must be a mapping",
-            code="INVALID_CONFIG",
-            details={"path": str(path)},
-        )
+    from . import configfile
+
+    raw = configfile.read_document(path)
     return config_from_mapping(raw.get("capacity"))
 
 

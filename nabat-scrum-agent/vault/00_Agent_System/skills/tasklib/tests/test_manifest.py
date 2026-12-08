@@ -186,7 +186,6 @@ class ManifestTest(CliTestCase):
                 "review expire",
                 "review open",
                 "review send-back",
-                "sample",
                 "scheduler catch-up",
                 "scheduler sweep",
                 "scheduler tick",
@@ -205,7 +204,6 @@ class ManifestTest(CliTestCase):
                 "template reset",
             ],
         )
-        self.fail("FEATURE_DISABLED", "sample")
         self.ok("feature", "show")
 
     def test_undeclared_command_is_a_usage_error(self):
@@ -238,6 +236,10 @@ class OwnershipAndReachabilityTest(CliTestCase):
             self.assertTrue((SKILLS_DIR / entrypoint.ENTRY_POINTS[skill]).is_file(), skill)
 
     def test_each_entry_point_registers_exactly_its_owners_commands(self):
+        # Meta-test, not a behavior test: argparse exposes no public way to
+        # enumerate subcommands, so this reads ``_actions`` to prove the pruned
+        # parser and the manifest agree. Every command is also invoked for real
+        # in ``test_every_declared_command_is_registered_in_the_cli``.
         for skill in entrypoint.known_skills():
             owned = {
                 command["name"]

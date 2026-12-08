@@ -38,7 +38,7 @@ single_writer_scan() {
         --exclude-dir=__pycache__ --exclude-dir=tests --exclude='fixture.py' \
         '(jira_create_issue|jira_update_issue|jira_add_issues_to_sprint|jira_transition_issue)' \
         "${root}" 2>/dev/null \
-        | grep -vE '/(tasklib/)?writer\.py:|/transports/jira_write\.py:|/transports/jira\.py:' || true)
+        | grep -vE '/(tasklib/)?writer\.py:|/transports/jira_write\.py:' || true)
     violations+=$(grep -RIn --include='*.py' \
         --exclude-dir=__pycache__ --exclude-dir=tests --exclude='mattermost.py' \
         '/api/v4' "${root}" 2>/dev/null || true)
@@ -53,6 +53,7 @@ if [[ "${SECTION}" == "--self-test" ]]; then
 
     mkdir -p "${tmp_root}/clean/tasklib/transports" "${tmp_root}/clean/tasklib/tests"
     printf 'transport = "jira_create_issue"\n' > "${tmp_root}/clean/tasklib/transports/jira_write.py"
+    printf 'read_transport = "jira_search"\n' > "${tmp_root}/clean/tasklib/transports/jira.py"
     printf 'writer = "jira_update_issue"\n' > "${tmp_root}/clean/tasklib/writer.py"
     printf 'fake = "jira_add_issues_to_sprint"\n' > "${tmp_root}/clean/tasklib/transports/fixture.py"
     printf 'test = "jira_transition_issue"\n' > "${tmp_root}/clean/tasklib/tests/test_writer.py"
@@ -70,6 +71,15 @@ if [[ "${SECTION}" == "--self-test" ]]; then
         pass "self-test: a planted Jira task-write reference outside the writer fails"
     else
         fail "self-test: a planted Jira task-write reference was not caught"
+    fi
+
+    mkdir -p "${tmp_root}/jira_read/tasklib/transports"
+    printf 'read = "jira_search"\ncall = "jira_update_issue"\n' \
+        > "${tmp_root}/jira_read/tasklib/transports/jira.py"
+    if [[ -n "$(single_writer_scan "${tmp_root}/jira_read")" ]]; then
+        pass "self-test: a task-write reference inside the read transport fails"
+    else
+        fail "self-test: the read transport was wrongly exempted from the task-write check"
     fi
 
     mkdir -p "${tmp_root}/mm/tasklib"
@@ -605,6 +615,15 @@ print(f"blocked={blocked} unavailable={gated} other={other_gated}")
         warn "Writer dry run: Jira MCP unreachable; planned calls were not verified (${smoke_verdict})"
     else
         pass "Writer dry run planned the sprint and wrote nothing (${smoke_verdict})"
+    fi
+
+    # VERIFICATION.md uses --self-test as proof of the static check. Run it here
+    # so the tasks gate proves the checker still catches a planted violation.
+    if self_output=$(bash "${BASH_SOURCE[0]}" --self-test 2>&1); then
+        pass "verify.sh --self-test passed (clean tree, planted Jira and Mattermost violations)"
+    else
+        fail "verify.sh --self-test failed"
+        printf '%s\n' "${self_output}" | tail -n 8
     fi
 fi
 

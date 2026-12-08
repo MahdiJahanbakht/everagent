@@ -316,6 +316,14 @@
       "supports_dry_run": false
     },
     {
+      "name": "tasks audit",
+      "skill": "task-approval",
+      "summary": "Read-only reconciliation for rollout and rollback: per task, the Draft state, plan version, consent match, Jira key, marker match, write status, and last error, optionally filtered by task or audit timestamp.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "tasks post-approve",
       "skill": "task-approval",
       "summary": "Admin-only post-approval edit: update only the summary and the managed description block through the same writer, never the reporter, issue type, status, project, sprint, or assignee; a Done or missing target blocks without creating.",
@@ -666,15 +674,6 @@
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
-    },
-    {
-      "name": "sample",
-      "skill": "task-approval",
-      "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
-      "mutates": true,
-      "requires_feature": true,
-      "supports_dry_run": true,
-      "demo": true
     },
     {
       "name": "templates verify",

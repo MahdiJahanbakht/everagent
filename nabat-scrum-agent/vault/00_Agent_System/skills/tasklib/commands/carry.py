@@ -22,9 +22,11 @@ from typing import Any, Mapping
 import frontmatter
 import yaml
 
-from .. import atomic, carry, envelope, feature, locking, model, rbac, writer
+from .. import atomic, carry, envelope, feature, locking, model, notify, rbac, writer
 from .. import plan as plan_engine
+from .. import scheduler as calendar
 from ..errors import TaskError, UsageError
+from ..model import iso_moment as _iso
 from ..transports import mattermost
 from ..transports.fixture import FixtureWriteTransport
 from ..transports.jira import JiraTransport, JiraUnavailable
@@ -113,11 +115,9 @@ def _raw_sprint(vault: Path, name: str) -> Mapping[str, Any]:
     return {}
 
 
-def _iso(moment: datetime) -> str:
-    return moment.replace(microsecond=0).isoformat()
-
-
 def _role(actor: str, env: Mapping[str, str] | None) -> str:
+    if rbac.normalize(actor) == "scheduler":
+        return "scheduler"
     return "manager" if rbac.is_admin(actor, dict(env) if env else None) else "agent"
 
 
@@ -165,6 +165,126 @@ def _summary_data(
 # ── open ────────────────────────────────────────────────────────────────────
 
 
+def _preferred_window(
+    mapping: Mapping[str, Mapping[str, Any]], recipient: str
+) -> str:
+    return calendar.preferred_window(mapping.get(recipient))
+
+
+def _deliver_open_messages(
+    vault: Path,
+    *,
+    sprint: str,
+    record: Mapping[str, Any],
+    schedule: carry.Schedule,
+    now: datetime,
+    env: Mapping[str, str] | None,
+    defer_outside_window: bool,
+) -> list[dict[str, Any]]:
+    """Send the carry-open DMs and the admin nudge through the ledger.
+
+    Idempotent: a sent or skipped entry is left alone, a failed or stale
+    ``sending`` entry is recovered by its ``ref`` before any resend. The report
+    itself is a management-channel post and stays with ``open_review``.
+    """
+    if schedule.reply_deadline is not None and now > schedule.reply_deadline:
+        return []
+    developers = carry.developers_of(record.get("candidates") or [])
+    if not developers:
+        return []
+    mapping = draft_commands.load_team_mapping(vault)
+    transport = _transport(env)
+    results: list[dict[str, Any]] = []
+    deadline = schedule.reply_deadline or schedule.close_tick
+    for developer in developers:
+        message = carry.render_dm(
+            developer,
+            carry.candidates_for(record.get("candidates") or [], developer),
+            sprint=sprint,
+            reply_deadline=schedule.reply_deadline,
+        )
+        results.append(
+            {
+                "audience": "developer",
+                "recipient": developer,
+                **notify.deliver_dm(
+                    vault,
+                    sprint=sprint,
+                    recipient=developer,
+                    kind="carry_open",
+                    body=message,
+                    now=now,
+                    due_at=schedule.open_at,
+                    deadline=deadline,
+                    transport=transport,
+                    window=_preferred_window(mapping, developer),
+                    defer_outside_window=defer_outside_window,
+                    payload={"action": "carry_open", "sprint": sprint},
+                ),
+            }
+        )
+    admins = rbac.admins(dict(env) if env is not None else None)
+    nudge = (
+        f"Carry-over review for {sprint} is open: "
+        f"{len(record.get('candidates') or [])} candidate(s), "
+        f"{len(developers)} developer(s). "
+        f"Replies are due {carry.isoformat(schedule.reply_deadline) or 'before close'}; "
+        "decide per task with `carry decide`."
+    )
+    for admin in admins:
+        results.append(
+            {
+                "audience": "admin",
+                "recipient": admin,
+                **notify.deliver_dm(
+                    vault,
+                    sprint=sprint,
+                    recipient=admin,
+                    kind="carry_open",
+                    body=nudge,
+                    now=now,
+                    due_at=schedule.open_at,
+                    deadline=schedule.close_tick,
+                    transport=transport,
+                    window=_preferred_window(mapping, admin),
+                    defer_outside_window=defer_outside_window,
+                    payload={"action": "carry_open", "sprint": sprint},
+                ),
+            }
+        )
+    return results
+
+
+def _audit_deliveries(
+    record: dict[str, Any],
+    results: list[dict[str, Any]],
+    *,
+    at: str,
+    actor: str,
+    role: str,
+) -> bool:
+    changed = False
+    for result in results:
+        if result.get("status") not in ("sent", "recovered"):
+            continue
+        entry = result.get("entry") or {}
+        record["audit"].append(
+            carry.audit_entry(
+                record,
+                at=at,
+                by=actor,
+                role=role,
+                action="carry.dm_sent",
+                detail=(
+                    f"{result.get('audience')}={result.get('recipient')}; "
+                    f"message_id={entry.get('message_id')}"
+                ),
+            )
+        )
+        changed = True
+    return changed
+
+
 def open_review(
     vault: Path,
     *,
@@ -175,6 +295,7 @@ def open_review(
     dry_run: bool = False,
     config_path: str | None = None,
     env: Mapping[str, str] | None = None,
+    defer_outside_window: bool = False,
 ) -> envelope.Envelope:
     state, effective_dry_run = feature.gate(vault, dry_run)
     context = _context(vault, sprint, config_path)
@@ -275,6 +396,7 @@ def open_review(
             send=send,
             effective_dry_run=effective_dry_run,
             env=env,
+            defer_outside_window=defer_outside_window,
         )
 
     raw = _raw_sprint(vault, sprint_name)
@@ -383,25 +505,26 @@ def open_review(
                 f"it can be retried: {exc}"
             )
 
-    for developer in sorted(dms):
-        try:
-            sent = _transport(env).send_dm(developer, dms[developer])
-        except mattermost.MattermostUnavailable as exc:
-            warnings.append(f"the clarification DM to {developer} failed: {exc}")
-            continue
-        record["audit"].append(
-            carry.audit_entry(
-                record,
-                at=at,
-                by=actor_name,
-                role=role,
-                action="carry.dm_sent",
-                detail=f"developer={developer}; message_id={sent.get('id')}",
-            )
+    deliveries: list[dict[str, Any]] = []
+    if send:
+        deliveries = _deliver_open_messages(
+            vault,
+            sprint=sprint_name,
+            record=record,
+            schedule=schedule,
+            now=now,
+            env=env,
+            defer_outside_window=defer_outside_window,
         )
-    if dms:
-        record["updated_at"] = _iso(now)
-        save_record(vault, sprint_name, record)
+        for result in deliveries:
+            if result.get("status") == "failed":
+                warnings.append(
+                    f"the carry-open DM to {result.get('recipient')} failed: "
+                    f"{result.get('error')}"
+                )
+        if _audit_deliveries(record, deliveries, at=at, actor=actor_name, role=role):
+            record["updated_at"] = _iso(now)
+            save_record(vault, sprint_name, record)
 
     data["report"] = {
         "text": text,
@@ -427,6 +550,7 @@ def _resume(
     send: bool,
     effective_dry_run: bool,
     env: Mapping[str, str] | None,
+    defer_outside_window: bool = False,
 ) -> envelope.Envelope:
     """Idempotent re-entry: never reopen, never resend, refresh unclarified."""
     warnings: list[str] = []
@@ -493,6 +617,25 @@ def _resume(
                 changed = True
             except mattermost.MattermostUnavailable as exc:
                 warnings.append(f"the stored carry-over report could not be posted: {exc}")
+
+    if send and not effective_dry_run:
+        deliveries = _deliver_open_messages(
+            vault,
+            sprint=sprint,
+            record=record,
+            schedule=schedule,
+            now=now,
+            env=env,
+            defer_outside_window=defer_outside_window,
+        )
+        if _audit_deliveries(record, deliveries, at=at, actor=actor, role=role):
+            changed = True
+        for result in deliveries:
+            if result.get("status") == "failed":
+                warnings.append(
+                    f"the carry-open DM to {result.get('recipient')} failed: "
+                    f"{result.get('error')}"
+                )
 
     if changed:
         record["updated_at"] = at

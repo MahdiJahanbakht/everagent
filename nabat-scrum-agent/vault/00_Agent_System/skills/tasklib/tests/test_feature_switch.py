@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import json
-
 import yaml
 
 from .support import CliTestCase
 
 
 class FeatureSwitchTest(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.write_team_mapping()
+
     def test_missing_switch_resolves_to_off(self):
         payload = self.ok("feature", "show")
         self.assertEqual(payload["data"]["mode"], "off")
@@ -153,32 +155,42 @@ class FeatureSwitchTest(CliTestCase):
         self.assertEqual(payload["data"]["source"], "unreadable")
         self.assertTrue(payload["warnings"])
 
-    def test_sample_fails_closed_when_the_switch_is_off(self):
-        payload = self.fail("FEATURE_DISABLED", "sample")
-        self.assertIn("off", payload["message"])
-        self.assertFalse(self.record().exists())
-        self.assertFalse((self.sprint_root / ".task-sample.json.lock").exists())
+    def init_draft(self, *extra):
+        return self.vault_cli(
+            "draft", "init", "--sprint", "Sprint-12", "--actor", "jane.doe", *extra
+        )
 
-    def test_sample_fails_closed_on_an_unknown_mode(self):
+    def draft_path(self):
+        return self.sprint_root / "Sprint-12" / "drafts" / "jane.doe.md"
+
+    def test_a_mutation_fails_closed_when_the_switch_is_off(self):
+        payload = self.fail("FEATURE_DISABLED", *self.init_args())
+        self.assertIn("off", payload["message"])
+        self.assertFalse(self.draft_path().exists())
+
+    def test_a_mutation_fails_closed_on_an_unknown_mode(self):
         self.write_feature("mode: live-ish\n")
-        self.fail("FEATURE_DISABLED", "sample")
+        self.fail("FEATURE_DISABLED", *self.init_args())
 
     def test_dry_run_switch_writes_nothing(self):
+        self.write_registry()
         self.feature_mode("dry_run")
-        payload = self.ok("sample")
+        payload = self.ok(*self.init_args())
         self.assertEqual(payload["code"], "DRY_RUN")
         self.assertIs(payload["dry_run"], True)
-        self.assertEqual(payload["details"]["planned"][0]["action"], "write")
-        self.assertFalse(self.record().exists())
-        self.assertFalse((self.sprint_root / ".task-sample.json.lock").exists())
+        self.assertEqual(payload["details"]["planned"][0]["action"], "create")
+        self.assertFalse(self.draft_path().exists())
 
     def test_live_switch_allows_the_write(self):
+        self.write_registry()
         self.make_live()
-        payload = self.ok("sample")
+        payload = self.ok(*self.init_args())
         self.assertIs(payload["dry_run"], False)
         self.assertIsNone(payload["code"])
-        self.assertEqual(payload["data"]["mode"], "live")
-        self.assertEqual(json.loads(self.record().read_text())["counter"], 1)
+        self.assertTrue(self.draft_path().is_file())
+
+    def init_args(self):
+        return ("draft", "init", "--sprint", "Sprint-12", "--actor", "jane.doe")
 
     def test_admin_can_repair_an_unreadable_switch(self):
         self.write_feature("mode: [unclosed\n")

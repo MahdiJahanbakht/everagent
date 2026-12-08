@@ -1,8 +1,10 @@
 # =============================================================================
 # Nabat-Scrum-Agent — Hermes Configuration
 # =============================================================================
-# This file defines the agent's LLM backend, integrations, RBAC, scheduling,
-# and operational parameters. Environment variables are interpolated at startup.
+# This file defines the agent's LLM backend, integrations, documentation-only
+# RBAC notes, scheduling, and operational parameters. Only ``MM_ADMIN_USERS``
+# grants admin power; the ``gateway.mattermost.rbac`` lists below are inert.
+# Environment variables are interpolated at startup.
 # =============================================================================
 
 # ── Agent Identity ───────────────────────────────────────────────────────────
