@@ -326,9 +326,9 @@ Jira, or Mattermost.
 | Strict artifacts | `templates verify --all --strict --vault <copy>` | passed: 5 contracts, 3 live artifacts (Draft, manager review, metrics log), 0 errors |
 | Dry-run tick | `sprint-lifecycle/tick.py tick --vault <copy> --now 2026-12-05T00:05:00+03:30` | `DRY_RUN`; `commit: skipped (dry_run)`; anomaly post `planned`, not sent; no file changed |
 | Dry-run sweep | `scheduler sweep --vault <copy> --now 2026-12-05T09:00:00+03:30` | `DRY_RUN`; `details.planned: []`; no DM, no ledger, no file changed |
-| No-mutation proof | `find` before/after + `diff` | identical file lists; the Draft hash was unchanged by the whole cycle |
+| No-mutation proof | `find` before/after + `diff` | identical file lists: no Draft, review, carry, dedup, metrics, lock, or temp file appeared |
 | Writer smoke, Jira down | `tasks write --all --dry-run` with no `JIRA_MCP_URL` | `DRY_RUN`; one task `gated` with `search_unavailable`; zero write calls; the gate classifies this as a warning |
-| Kill-switch drill | disable → `task add` / `tick` → enable → `task add` | disable and enable succeeded; both commands returned `FEATURE_DISABLED` (exit 2) while off; Draft byte-identical; the post-enable add succeeded |
+| Kill-switch drill | disable → `task add` / `tick` → enable → `task add` | disable and enable succeeded; both commands returned `FEATURE_DISABLED` (exit 2) while off; the Draft hash was byte-identical; the post-enable add succeeded |
 | Fail-closed probe | `feature show` on unknown and unreadable switch files | both resolved to `off` |
 | Surgical restore | `git checkout <tag> -- 01_Sprints/.task-feature.yaml` + commit | only that file restored; an unrelated good edit in another file survived; no `reset --hard`, no force-push |
 
