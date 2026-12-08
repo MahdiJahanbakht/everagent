@@ -137,7 +137,7 @@ async def _nabat_handle_command(adapter, post, sender_name):
         await _nabat_reply(
             adapter,
             channel_id,
-            "⛔ Only Mattermost admins (MM_ADMIN_USERS) can change the allowlist.",
+            "⛔ فقط ادمین‌های Mattermost (MM_ADMIN_USERS) می‌توانند فهرست مجاز را تغییر دهند.",
         )
         return True
 
@@ -192,13 +192,14 @@ async def _nabat_handle_command(adapter, post, sender_name):
 
     parts = []
     verb = "added" if add else "removed"
+    label = "افزوده شد" if add else "حذف شد"
     if changed:
-        parts.append(f"✅ {verb}: " + ", ".join(f"@{n}" for n in changed))
+        parts.append(f"✅ {label}: " + ", ".join(f"@{n}" for n in changed))
     if unchanged:
-        parts.append(f"ℹ️ already {('allowed' if add else 'denied')}: " + ", ".join(f"@{n}" for n in unchanged))
+        parts.append(f"ℹ️ از قبل {('مجاز' if add else 'غیرمجاز')}: " + ", ".join(f"@{n}" for n in unchanged))
     if unknown:
-        parts.append(f"⚠️ unknown user(s): " + ", ".join(f"@{n}" for n in unknown))
-    parts.append(f"Effective allowlist: {len(effective)} user(s).")
+        parts.append(f"⚠️ کاربر ناشناخته: " + ", ".join(f"@{n}" for n in unknown))
+    parts.append(f"فهرست مجاز مؤثر: {len(effective)} کاربر.")
 
     logger.info(
         "Mattermost scope: @%s %s %s (effective allowlist=%d)",

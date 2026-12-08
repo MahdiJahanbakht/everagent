@@ -33,7 +33,7 @@ from typing import Any, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, capacity, locking, metrics, rbac, scheduler
+from . import atomic, capacity, language, locking, metrics, rbac, scheduler
 from .transports import mattermost
 from .errors import TaskError
 
@@ -843,30 +843,30 @@ def proposal_dm(
     reminder_keys = evidence.get("reminder_keys") or []
     peer_ids = evidence.get("peer_request_ids") or []
     lines = [
-        "# Nabat · fault proposal",
+        "# Nabat · پیشنهاد ایراد",
         "",
-        f"Proposal: `{proposal['proposal_id']}`",
-        f"Subject: {proposal['subject']}",
-        f"Type: {proposal['type']}",
-        f"Suggested severity: {proposal['current_severity']}",
-        f"Evidence: {evidence.get('consecutive_sprints', 0)} sprint(s), "
-        f"{evidence.get('occurrence_count', 0)} occurrence(s)",
+        f"پیشنهاد: `{proposal['proposal_id']}`",
+        f"موضوع: {proposal['subject']}",
+        f"نوع: {proposal['type']}",
+        f"شدت پیشنهادی: {proposal['current_severity']}",
+        f"شواهد: {evidence.get('consecutive_sprints', 0)} اسپرینت، "
+        f"{evidence.get('occurrence_count', 0)} رخداد",
     ]
     if task_ids:
-        lines.append("Tasks: " + ", ".join(str(item) for item in task_ids))
+        lines.append("تسک‌ها: " + ", ".join(str(item) for item in task_ids))
     if reminder_keys:
-        lines.append("Reminders: " + ", ".join(str(item) for item in reminder_keys))
+        lines.append("یادآورها: " + ", ".join(str(item) for item in reminder_keys))
     if peer_ids:
-        lines.append("Peer requests: " + ", ".join(str(item) for item in peer_ids))
+        lines.append("درخواست‌های همتا: " + ", ".join(str(item) for item in peer_ids))
     lines.extend(
         [
-            f"Deadline: {deadline_at}",
+            f"مهلت: {language.format_moment(deadline_at)}",
             "",
-            "Record or dismiss it with "
+            "با "
             f"`faults decide --proposal {proposal['proposal_id']} "
-            "--decision record|dismiss`.",
-            "Silence past the deadline records nothing. This message is private to "
-            "admins and is never posted to a team channel.",
+            "--decision record|dismiss` ثبت یا ردش کن.",
+            "سکوت تا پس از مهلت چیزی ثبت نمی‌کند. این پیام خصوصی ادمین‌هاست "
+            "و هرگز در کانال تیم منتشر نمی‌شود.",
         ]
     )
     return "\n".join(lines)
@@ -875,26 +875,26 @@ def proposal_dm(
 def recorded_dm(proposal: Mapping[str, Any]) -> str:
     evidence = proposal.get("evidence") or {}
     lines = [
-        "# Nabat · fault recorded",
+        "# Nabat · ایراد ثبت شد",
         "",
-        f"{proposal['subject']}, one repeated pattern was recorded in your private "
-        "process record.",
+        f"{proposal['subject']}، یک الگوی تکرارشونده در سوابق فرایند خصوصی تو "
+        "ثبت شد.",
         "",
-        f"- Type: {proposal['type']}",
-        f"- Severity: {proposal['current_severity']}",
-        f"- Evidence: {evidence.get('consecutive_sprints', 0)} sprint(s), "
-        f"{evidence.get('occurrence_count', 0)} occurrence(s)",
+        f"- نوع: {proposal['type']}",
+        f"- شدت: {proposal['current_severity']}",
+        f"- شواهد: {evidence.get('consecutive_sprints', 0)} اسپرینت، "
+        f"{evidence.get('occurrence_count', 0)} رخداد",
     ]
     task_ids = evidence.get("task_ids") or []
     if task_ids:
-        lines.append("- Tasks: " + ", ".join(str(item) for item in task_ids))
+        lines.append("- تسک‌ها: " + ", ".join(str(item) for item in task_ids))
     lines.extend(
         [
             "",
-            "You can contest it: ask an admin to correct the severity or retract it. "
-            "History is never deleted and a retraction excludes it from current and "
-            "future counting.",
-            "This message is private and was not posted to a team channel.",
+            "می‌توانی اعتراض کنی: از یک ادمین بخواه شدت را اصلاح یا آن را پس بگیرد. "
+            "تاریخچه هرگز حذف نمی‌شود و پس‌گیری آن را از شمارش کنونی و "
+            "آینده بیرون می‌گذارد.",
+            "این پیام خصوصی است و در کانال تیم منتشر نشده است.",
         ]
     )
     return "\n".join(lines)

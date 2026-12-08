@@ -422,11 +422,11 @@ class AdjacentTickTest(TickHarness):
         # Start/end announcements went to the team channel exactly once.
         messages = [post["message"] for post in self.team_posts()]
         self.assertEqual(len(messages), 2, self.history())
-        self.assertTrue(any(OLD in message and "ended" in message for message in messages))
+        self.assertTrue(any(OLD in message and "پایان یافت" in message for message in messages))
         start_message = next(
-            message for message in messages if NEW in message and "active" in message
+            message for message in messages if NEW in message and "فعال شد" in message
         )
-        self.assertIn("1 approved/written", start_message)
+        self.assertIn("1 تأییدشده/نوشته‌شده", start_message)
         self.assertIn("6h", start_message)
         self.assertTrue(self.registry_sprint(OLD)["announcements"]["end"])
         self.assertTrue(self.registry_sprint(NEW)["announcements"]["start"])
@@ -677,7 +677,7 @@ class AwaitingConsentTickTest(TickHarness):
 
         admins = self.dms(ADMIN)
         self.assertEqual(len(admins), 1, self.history())
-        self.assertIn("review waiting", admins[0]["message"])
+        self.assertIn("در انتظار بازبینی", admins[0]["message"])
         self.assertEqual(
             [item["action"] for item in payload["data"]["awaiting_consent"]], ["sent"]
         )
@@ -890,7 +890,7 @@ class AnnouncementRetryTest(TickHarness):
         starts = [
             post
             for post in self.team_posts()
-            if NEW in post["message"] and "active" in post["message"]
+            if NEW in post["message"] and "فعال شد" in post["message"]
         ]
         self.assertEqual(len(starts), 1, self.history())
 
@@ -944,10 +944,10 @@ class CarryCloseAndImportTest(TickHarness):
         start_message = next(
             post["message"]
             for post in self.team_posts()
-            if NEW in post["message"] and "active" in post["message"]
+            if NEW in post["message"] and "فعال شد" in post["message"]
         )
-        self.assertIn("carried over", start_message)
-        self.assertIn("1 carried over", start_message)
+        self.assertIn("منتقل‌شده", start_message)
+        self.assertIn("1 منتقل‌شده", start_message)
 
         # The expired task is cancelled and never carried.
         expired_metadata, expired_task = self.draft_task(OLD, OTHER)
@@ -1184,7 +1184,7 @@ class CommitTest(TickHarness):
         self.assertEqual(commit["status"], "committed", commit)
         self.assertEqual(commit["push"], "no_upstream")
         self.assertEqual(len(self.commits()), 2)
-        self.assertTrue(self.commits()[0].startswith("Sprint lifecycle: tick 2026-12-03"))
+        self.assertTrue(self.commits()[0].startswith("چرخه اسپرینت: تیک 2026-12-03"))
 
     def test_the_tick_commit_never_stages_runtime_state_or_temp_files(self):
         self.write_registry(self.adjacent_registry())
@@ -1258,7 +1258,7 @@ class SweepCatchUpTest(TickHarness):
         self.assertTrue(payload["data"]["catch_up"]["ran"])
         self.assertEqual(self.registry_sprint(NEW)["status"], "active")
         self.assertTrue(
-            any(NEW in post["message"] and "active" in post["message"] for post in self.team_posts())
+            any(NEW in post["message"] and "فعال شد" in post["message"] for post in self.team_posts())
         )
         state = self.state()
         self.assertEqual(state["last_tick_at"], "2026-12-03T09:00:00+03:30")
@@ -1361,7 +1361,7 @@ class RolloverTickTest(TickHarness):
 
         messages = [post["message"] for post in self.team_posts()]
         self.assertEqual(len(messages), 1, self.history())
-        self.assertIn("rollover", messages[0])
+        self.assertIn("انتقال اسپرینت", messages[0])
         self.assertIn(OLD, messages[0])
         self.assertEqual(len(self.dms(ADMIN)), 1)
         self.assertEqual(self.registry_sprint(OLD)["announcements"]["end"], True)

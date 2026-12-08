@@ -230,8 +230,8 @@ def _process(
                     "block": block.index,
                     "code": "UNKNOWN_ASSIGNEE",
                     "reason": (
-                        f"{block.assignee!r} is not in team-mapping.yaml"
-                        + (f"; did you mean {', '.join(candidates)}?" if candidates else "")
+                        f"{block.assignee!r} در team-mapping.yaml نیست"
+                        + (f"؛ منظورت {', '.join(candidates)} بود؟" if candidates else "")
                     ),
                     "title": block.title,
                     "assignee": block.assignee,
@@ -266,7 +266,7 @@ def _process(
                             "assignee": assignee,
                             "task_id": known.get("id"),
                             "title": block.title,
-                            "reason": "a task with this title already exists for this assignee",
+                            "reason": "تسکی با این عنوان برای این مسئول از قبل وجود دارد",
                         }
                     )
                     continue
@@ -346,13 +346,13 @@ def _process(
 def _next_action(buffer: Mapping[str, Any], sprint: str) -> str:
     if buffer.get("status") == "collecting":
         return (
-            "send the rest of the plan and finish with a line `END OF PLAN` or "
-            "`DONE` (or include the final `## Notes` section)"
+            "بقیه برنامه را بفرستید و با خطی شامل `END OF PLAN` یا "
+            "`DONE` تمام کنید (یا بخش پایانی `## Notes` را بگنجانید)"
         )
     confirmations = (buffer.get("result") or {}).get("confirmations") or []
     if confirmations:
-        return "each assignee confirms with `task confirm --sprint " + sprint + "`"
-    return "no further action; the template is ingested"
+        return "هر مسئول با `task confirm --sprint " + sprint + "` تأیید می‌کند"
+    return "اقدام دیگری لازم نیست؛ قالب بارگذاری شده است"
 
 
 def _data(
@@ -386,18 +386,18 @@ def _message(buffer: Mapping[str, Any]) -> str:
     result = buffer.get("result") or {}
     if buffer.get("status") == "collecting":
         return (
-            f"chunk {len(buffer.get('chunks') or [])} acknowledged; no tasks were parsed "
-            "yet — finish with `END OF PLAN` or `DONE`"
+            f"قطعه {len(buffer.get('chunks') or [])} دریافت شد؛ هنوز تسکی پردازش "
+            "نشده — با `END OF PLAN` یا `DONE` تمام کنید"
         )
     created = len(result.get("created") or [])
     drafts = len(result.get("drafts") or [])
     errors = len(result.get("errors") or [])
     already = len(result.get("already_present") or [])
-    message = f"ingested {created} task(s) into {drafts} Draft(s)"
+    message = f"{created} تسک در {drafts} پیش‌نویس بارگذاری شد"
     if already:
-        message += f"; {already} block(s) were already present"
+        message += f"؛ {already} بلوک از قبل وجود داشت"
     if errors:
-        message += f"; {errors} block(s) were reported and created nothing"
+        message += f"؛ {errors} بلوک گزارش شد و چیزی نساخت"
     return message
 
 
@@ -438,8 +438,8 @@ def ingest(
             warnings.extend(process_warnings)
         action = "ingest_template" if signal else "append_chunk"
         return envelope.ok(
-            "dry run: "
-            + ("would parse the accumulated template" if signal else "would acknowledge the chunk"),
+            "اجرای آزمایشی: "
+            + ("قالب جمع‌آوری‌شده پردازش می‌شد" if signal else "قطعه دریافت می‌شد"),
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -543,7 +543,7 @@ def status(
     buffer = _load_buffer(path)
     if buffer is None:
         return envelope.ok(
-            f"no template ingestion buffer exists for {sprint_name}",
+            f"برای {sprint_name} هیچ بافر بارگذاری قالبی وجود ندارد",
             data={
                 "path": str(path),
                 "sprint": sprint_name,
@@ -551,12 +551,12 @@ def status(
                 "chunk_count": 0,
                 "result": _empty_result(),
                 "errors": [],
-                "next_action": "start with `template ingest --chunk <text>`",
+                "next_action": "با `template ingest --chunk <text>` شروع کنید",
             },
         )
     return envelope.ok(
-        f"{sprint_name} template buffer is {buffer.get('status')} "
-        f"with {len(buffer.get('chunks') or [])} chunk(s)",
+        f"بافر قالب {sprint_name} در وضعیت {buffer.get('status')} است "
+        f"با {len(buffer.get('chunks') or [])} قطعه",
         data=_data(path, buffer, duplicate=False),
     )
 
@@ -577,7 +577,7 @@ def reset(
 
     if not path.is_file():
         return envelope.ok(
-            f"there is no template buffer to reset for {sprint_name}",
+            f"برای {sprint_name} بافر قالبی برای بازنشانی وجود ندارد",
             data={"path": str(path), "sprint": sprint_name, "status": "none"},
             warnings=warnings,
         )
@@ -590,13 +590,13 @@ def reset(
             details={
                 "path": str(path),
                 "status": buffer.get("status"),
-                "next_action": "start a new paste only after the current plan is reviewed",
+                "next_action": "پیش‌نویس تازه را فقط پس از بازبینی برنامه فعلی شروع کنید",
             },
         )
 
     if effective_dry_run:
         return envelope.ok(
-            "dry run: would discard the collecting template buffer",
+            "اجرای آزمایشی: بافر قالب در حال جمع‌آوری دور ریخته می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -621,7 +621,7 @@ def reset(
         "template.reset", path=str(path), sprint=sprint_name, admin=admin_name
     )
     return envelope.ok(
-        f"discarded the collecting template buffer for {sprint_name}",
+        f"بافر قالب در حال جمع‌آوری برای {sprint_name} دور ریخته شد",
         data={"path": str(path), "sprint": sprint_name, "status": "none"},
         warnings=warnings,
     )

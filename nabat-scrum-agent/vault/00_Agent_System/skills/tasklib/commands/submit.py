@@ -17,15 +17,15 @@ from . import capture
 from . import draft as draft_commands
 
 _GATE_HUMAN = {
-    plan_engine.GATE_CAPACITY_PENDING: "capacity is not computed yet; run `capacity compute`",
-    plan_engine.GATE_CAPACITY_UNCOMPUTED: "capacity is not computed yet; run `capacity compute`",
-    plan_engine.GATE_CAPACITY_STALE: "capacity is stale; run `capacity compute` again",
+    plan_engine.GATE_CAPACITY_PENDING: "ظرفیت هنوز محاسبه نشده است؛ `capacity compute` را اجرا کنید",
+    plan_engine.GATE_CAPACITY_UNCOMPUTED: "ظرفیت هنوز محاسبه نشده است؛ `capacity compute` را اجرا کنید",
+    plan_engine.GATE_CAPACITY_STALE: "ظرفیت کهنه شده است؛ دوباره `capacity compute` را اجرا کنید",
     plan_engine.GATE_OVERLOAD_UNCONSENTED: (
-        "the plan is over capacity; cut work or consent to the gap with `consent overload`"
+        "برنامه بیش از ظرفیت است؛ کار را کم کنید یا فاصله را با `consent overload` تأیید کنید"
     ),
-    plan_engine.GATE_CONSENT_STALE: "the overload consent is stale; consent again",
-    plan_engine.GATE_NO_TASKS: "there are no tasks to submit",
-    plan_engine.GATE_ZERO_CAPACITY: "the sprint has zero capacity left and the plan has tasks",
+    plan_engine.GATE_CONSENT_STALE: "تأیید اضافه‌بار کهنه شده است؛ دوباره تأیید کنید",
+    plan_engine.GATE_NO_TASKS: "تسکی برای ارسال نیست",
+    plan_engine.GATE_ZERO_CAPACITY: "ظرفیت اسپرینت صفر مانده و برنامه تسک دارد",
 }
 
 
@@ -49,8 +49,8 @@ def _outstanding(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "state": task.get("state"),
                     "reasons": blocking,
                     "message": (
-                        f"{task_id} cannot reach ready until dedup is settled "
-                        f"({reason})"
+                        f"{task_id} تا تعیین نشدن تکراری‌زدایی ({reason}) "
+                        "به وضعیت ready نمی‌رسد"
                     ),
                 }
             )
@@ -61,7 +61,7 @@ def _outstanding(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "task_id": task_id,
                     "state": task.get("state"),
                     "missing_fields": missing,
-                    "message": f"{task_id} still needs {', '.join(missing) or 'a final check'}",
+                    "message": f"{task_id} هنوز به {', '.join(missing) or 'یک بررسی نهایی'} نیاز دارد",
                 }
             )
     gate = plan_engine.review_gate(metadata)
@@ -73,7 +73,7 @@ def _outstanding(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
         issues.append(
             {
                 "code": "sprint_not_registered",
-                "message": "the sprint is provisional; register it before a manager review",
+                "message": "اسپرینت موقت است؛ پیش از بازبینی مدیر آن را ثبت کنید",
             }
         )
     return issues
@@ -137,8 +137,8 @@ def submit(
         metadata, _body = draft_commands.load_draft(path)
         issues, gate = apply(metadata, identity.actor_role)
         return envelope.ok(
-            "dry run: would submit"
-            + ("" if not issues else f" with {len(issues)} outstanding issue(s)"),
+            "اجرای آزمایشی: ارسال می‌شد"
+            + ("" if not issues else f" با {len(issues)} مورد باز"),
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -181,11 +181,11 @@ def submit(
     )
     if ready:
         message = (
-            f"Submitted {developer_name} · {sprint_name}: the plan is ready for review"
+            f"{developer_name} · {sprint_name} ارسال شد: برنامه آماده بازبینی است"
         )
     else:
         message = (
-            f"Submitted {developer_name} · {sprint_name} with {len(issues)} outstanding "
-            "issue(s); nothing was sent to a manager"
+            f"{developer_name} · {sprint_name} با {len(issues)} مورد باز ارسال شد؛ "
+            "چیزی برای مدیر فرستاده نشد"
         )
     return envelope.ok(message, data=data, warnings=warnings)

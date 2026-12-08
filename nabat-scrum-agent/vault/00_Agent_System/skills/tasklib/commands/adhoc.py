@@ -304,7 +304,7 @@ def request(
             },
         )
         return envelope.ok(
-            f"dry run: would add {task_id} and open its ad-hoc review · {sprint_name}",
+            f"اجرای آزمایشی: {task_id} اضافه و بازبینی موردی‌اش باز می‌شد · {sprint_name}",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": planned},
@@ -385,7 +385,8 @@ def request(
             )
         )
         return envelope.ok(
-            f"Added {task_id} to {sprint_name} as mid-sprint work; opened its ad-hoc review",
+            f"{task_id} به‌عنوان کار میان‌اسپرینت به {sprint_name} اضافه شد؛ "
+            "بازبینی موردی‌اش باز شد",
             data=data,
             warnings=warnings,
         )

@@ -401,7 +401,7 @@ class AdhocBatchTest(AdhocHarness):
             item for item in history if item.get("recipient") == ADMIN
         ]
         self.assertEqual(len(admin_dms), 1)
-        self.assertIn("ad-hoc review", admin_dms[0]["message"])
+        self.assertIn("بازبینی موردی", admin_dms[0]["message"])
         self.assertIn(f"ref: nabat-reminder/{SPRINT}:{ADMIN}:adhoc_consent:", admin_dms[0]["message"])
 
         ledger = yaml.safe_load(

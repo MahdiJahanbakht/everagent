@@ -253,7 +253,7 @@ class DeadlineReminderTest(PeerEscalationHarness):
         self.assertEqual(len(posts), 2, posts)
         self.assertIn("deadline", posts[-1]["message"])
         self.assertIn("jane.doe-R1", posts[-1]["message"])
-        self.assertIn(DEADLINE, posts[-1]["message"])
+        self.assertIn(DEADLINE[:10], posts[-1]["message"])
 
         entries = self.entries()
         reminder = entries[f"{SPRINT}:{TARGET}:peer_deadline:2026-12-06:jane.doe-R1"]
@@ -313,11 +313,11 @@ class DeadlineReminderTest(PeerEscalationHarness):
         posts = [
             post
             for post in self.dm_history(DEVELOPER)
-            if "counter reply due" in post["message"]
+            if ":peer_counter_deadline:" in post["message"]
         ]
         self.assertEqual(len(posts), 1, posts)
-        self.assertIn("counter", posts[-1]["message"].lower())
-        self.assertIn("2026-12-06T17:00:00+03:30", posts[-1]["message"])
+        self.assertIn("request accept-counter", posts[-1]["message"])
+        self.assertIn("2026-12-06", posts[-1]["message"])
 
         entries = self.entries()
         reminder = entries[f"{SPRINT}:{DEVELOPER}:peer_counter_deadline:2026-12-06:jane.doe-R1"]
@@ -348,17 +348,18 @@ class EscalationTest(PeerEscalationHarness):
         posts = [
             post
             for post in self.dm_history(ADMIN)
-            if "peer escalation" in post["message"]
+            if ":peer_escalation:" in post["message"]
         ]
         self.assertEqual(len(posts), 1, posts)
         message = posts[0]["message"]
-        self.assertIn("peer escalation", message)
+        self.assertIn("درخواست همتا", message)
         self.assertIn("jane.doe-R1", message)
-        self.assertIn("planned 6h / 72h", message)
+        self.assertIn("6h", message)
+        self.assertIn("72h", message)
         self.assertIn("request override", message)
         self.assertIn("request extend", message)
         self.assertIn("request cancel", message)
-        self.assertIn("private to admins", message)
+        self.assertIn("خصوصی", message)
         self.assertEqual(self.team_posts(), [])
 
         entries = self.entries()
@@ -373,7 +374,7 @@ class EscalationTest(PeerEscalationHarness):
             [
                 post
                 for post in self.dm_history(ADMIN)
-                if "peer escalation" in post["message"]
+                if ":peer_escalation:" in post["message"]
             ],
             posts,
         )
@@ -467,14 +468,14 @@ class OverrideTest(PeerEscalationHarness):
         notices = [
             post
             for post in self.dm_history(TARGET)
-            if "Manager override" in post["message"]
+            if "تصمیم جایگزین مدیر" in post["message"]
         ]
         self.assertEqual(len(notices), 1, notices)
         message = notices[0]["message"]
         self.assertIn("Deadline passed and the work is urgent", message)
-        self.assertIn("Hours: 4h", message)
-        self.assertIn("planned 10h / capacity 72h", message)
-        self.assertIn("overload consent", message)
+        self.assertIn("ساعت: 4h", message)
+        self.assertIn("برنامه‌ریزی‌شده 10h / ظرفیت 72h", message)
+        self.assertIn("تأیید اضافه‌بار", message)
         self.assertEqual(self.team_posts(), [])
 
     def test_override_still_requires_overload_consent(self):
@@ -525,10 +526,10 @@ class OverrideTest(PeerEscalationHarness):
         notice = [
             post
             for post in self.dm_history(TARGET)
-            if "Manager override" in post["message"]
+            if "تصمیم جایگزین مدیر" in post["message"]
         ][0]["message"]
-        self.assertIn("over capacity", notice)
-        self.assertIn("consent to the overload", notice)
+        self.assertIn("فراتر می‌برد", notice)
+        self.assertIn("اضافه‌بار را تأیید", notice)
 
     def test_override_is_not_allowed_on_a_decline(self):
         self.init_draft(DEVELOPER)
@@ -718,10 +719,10 @@ class OverrideTest(PeerEscalationHarness):
         relayed = [
             post
             for post in self.dm_history(DEVELOPER)
-            if "Question on peer request" in post["message"]
+            if "پرسش روی درخواست همتا" in post["message"]
         ]
         self.assertEqual(len(relayed), 1, relayed)
-        self.assertIn(DEADLINE, relayed[0]["message"])
+        self.assertIn(DEADLINE[:10], relayed[0]["message"])
 
         # The question did not stop the deadline from escalating later.
         self.sweep_ok(DEADLINE)
@@ -750,7 +751,7 @@ class ExtendAndCancelTest(PeerEscalationHarness):
         reminders = [
             post
             for post in self.dm_history(TARGET)
-            if "2026-12-07T18:00:00+03:30" in post["message"]
+            if "2026-12-07" in post["message"]
         ]
         self.assertEqual(len(reminders), 1, reminders)
         entries = self.entries()

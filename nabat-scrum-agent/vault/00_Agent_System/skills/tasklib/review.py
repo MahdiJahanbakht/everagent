@@ -169,14 +169,14 @@ def evaluate_readiness(
 ) -> Readiness:
     """Apply D8's ready definition and return the first blocking reason."""
     if exempt:
-        return Readiness(developer=developer, status="exempt", detail="admin exemption")
+        return Readiness(developer=developer, status="exempt", detail="معافیت مدیر")
     if not metadata:
-        return Readiness(developer=developer, status="no_tasks", detail="no Draft")
+        return Readiness(developer=developer, status="no_tasks", detail="بدون پیش‌نویس")
 
     tasks = _non_cancelled(metadata.get("tasks") or [])
     if not tasks:
         return Readiness(
-            developer=developer, status="no_tasks", detail="ready — no tasks", metadata=metadata
+            developer=developer, status="no_tasks", detail="آماده — بدون تسک", metadata=metadata
         )
 
     def blocked(kind: str, detail: str) -> Readiness:
@@ -189,25 +189,25 @@ def evaluate_readiness(
         )
 
     if not metadata.get("sprint_registered"):
-        return blocked("unregistered", "the sprint is not registered")
+        return blocked("unregistered", "اسپرینت ثبت نشده است")
     review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
     if review.get("escalated"):
         return blocked(
             "round_cap",
-            "the refinement cap escalated; an admin must accept, edit, or cancel",
+            "سقف اصلاح ارجاع شد؛ مدیر باید تأیید، ویرایش یا لغو کند",
         )
     refinements = review.get("refinement_rounds")
     if isinstance(refinements, int) and not isinstance(refinements, bool):
         if refinements > MAX_REFINEMENT_ROUNDS:
             return blocked(
                 "round_cap",
-                f"refinement round {refinements} is past the "
-                f"{MAX_REFINEMENT_ROUNDS}-round cap",
+                f"دور اصلاح {refinements} از سقف "
+                f"{MAX_REFINEMENT_ROUNDS} دور گذشته است",
             )
 
     pending = metadata.get("pending") if isinstance(metadata.get("pending"), Mapping) else {}
     if pending.get("action"):
-        return blocked("not_ready", f"an open {pending.get('action')} question is unanswered")
+        return blocked("not_ready", f"پرسش باز {pending.get('action')} بی‌پاسخ مانده است")
 
     escalated = [
         task for task in tasks if task.get("dedup_status") == "escalated"
@@ -215,7 +215,9 @@ def evaluate_readiness(
     if escalated:
         return blocked(
             "dedup_escalation",
-            "dedup is escalated on " + ", ".join(str(task.get("id")) for task in escalated),
+            "تکراری‌زدایی روی "
+            + ", ".join(str(task.get("id")) for task in escalated)
+            + " ارجاع شده است",
         )
 
     capacity_status = metadata.get("capacity_status")
@@ -223,10 +225,10 @@ def evaluate_readiness(
     if capacity_status != "computed":
         return blocked(
             "capacity_pending",
-            f"capacity is {capacity_status or 'unknown'}; compute it before review",
+            f"ظرفیت {capacity_status or 'نامشخص'} است؛ پیش از بازبینی آن را محاسبه کنید",
         )
     if capacity_hours is not None and float(capacity_hours) <= 0:
-        return blocked("zero_capacity", "the sprint leaves zero capacity and the plan has tasks")
+        return blocked("zero_capacity", "ظرفیت اسپرینت صفر است و برنامه تسک دارد")
 
     ready_tasks = [task for task in tasks if task.get("state") == "ready"]
     unfinished = [
@@ -238,23 +240,23 @@ def evaluate_readiness(
         first = unfinished[0]
         return blocked(
             "not_ready",
-            f"task {first.get('id')} is still {first.get('state')}",
+            f"تسک {first.get('id')} هنوز {first.get('state')} است",
         )
     if not ready_tasks:
-        return blocked("not_ready", "no task is ready for manager review")
+        return blocked("not_ready", "هیچ تسکی برای بازبینی مدیر آماده نیست")
 
     for task in ready_tasks:
         reasons = dedup_engine.blocking_reasons(task)
         if reasons:
             return blocked(
                 "not_ready",
-                f"task {task.get('id')} has unsettled dedup ({', '.join(reasons)})",
+                f"تسک {task.get('id')} تکراری‌زدایی حل‌نشده دارد ({', '.join(reasons)})",
             )
 
     report = model.validate_draft(metadata)
     if not report.valid:
         first = report.errors[0]
-        return blocked("not_ready", f"the Draft is invalid: {first.message}")
+        return blocked("not_ready", f"پیش‌نویس نامعتبر است: {first.message}")
 
     gate = plan_engine.review_gate(metadata, ready_tasks)
     if gate.reasons:
@@ -263,22 +265,22 @@ def evaluate_readiness(
         ):
             return blocked(
                 "overload_missing",
-                "the plan is over capacity and the overload consent is missing or stale",
+                "برنامه از ظرفیت بیشتر است و تأیید اضافه‌بار موجود یا به‌روز نیست",
             )
         if plan_engine.GATE_ZERO_CAPACITY in gate.reasons:
-            return blocked("zero_capacity", "zero capacity with planned tasks")
+            return blocked("zero_capacity", "ظرفیت صفر با تسک‌های برنامه‌ریزی‌شده")
         if (
             plan_engine.GATE_CAPACITY_PENDING in gate.reasons
             or plan_engine.GATE_CAPACITY_STALE in gate.reasons
             or plan_engine.GATE_CAPACITY_UNCOMPUTED in gate.reasons
         ):
-            return blocked("capacity_pending", "capacity is not computed for this plan")
-        return blocked("not_ready", "the review gate is blocked: " + ", ".join(gate.reasons))
+            return blocked("capacity_pending", "ظرفیت برای این برنامه محاسبه نشده است")
+        return blocked("not_ready", "دروازه بازبینی مسدود است: " + ", ".join(gate.reasons))
 
     return Readiness(
         developer=developer,
         status="ready",
-        detail=f"{len(ready_tasks)} task(s) ready",
+        detail=f"{len(ready_tasks)} تسک آماده",
         tasks=ready_tasks,
         metadata=metadata,
     )
@@ -866,7 +868,7 @@ def _developer_block(
     display_name = str(metadata.get("display_name") or readiness.developer)
     lines = [f"## {readiness.developer} — {display_name}", ""]
     if readiness.status == "no_tasks":
-        lines.extend(["Ready — no tasks. No decision needed.", ""])
+        lines.extend(["آماده — بدون تسک. تصمیمی لازم نیست.", ""])
         return lines
 
     summary = _snapshot_summary(metadata)
@@ -876,28 +878,28 @@ def _developer_block(
     headroom = summary["headroom_hours"]
     consent = summary["consent"]
     capacity_line = (
-        f"Capacity {_hours(capacity)} · planned {_hours(planned)} · "
-        f"utilization {utilization if utilization is not None else '—'}% · "
-        f"headroom {_hours(headroom)}"
+        f"ظرفیت {_hours(capacity)} · برنامه‌ریزی‌شده {_hours(planned)} · "
+        f"بهره‌برداری {utilization if utilization is not None else '—'}% · "
+        f"باقی‌مانده {_hours(headroom)}"
     )
     if summary["overload"]:
         if consent.get("consented"):
             capacity_line += (
-                f" · gap {_hours(summary['gap_hours'])} · overload consent: consented "
+                f" · شکاف {_hours(summary['gap_hours'])} · تأیید اضافه‌بار: ثبت شده "
                 f"{_text(consent.get('consented_at'))}"
             )
         else:
-            capacity_line += f" · gap {_hours(summary['gap_hours'])} · overload consent: missing"
+            capacity_line += f" · شکاف {_hours(summary['gap_hours'])} · تأیید اضافه‌بار: ندارد"
     else:
-        capacity_line += " · overload consent not needed"
+        capacity_line += " · تأیید اضافه‌بار لازم نیست"
     lines.append(capacity_line)
     round_number = (batch or {}).get("round") or 1
     batch_hours = sum(float(task.get("hours_needed") or 0) for task in batch_tasks)
     lines.append(
-        f"Consent: pending · round {round_number} · {len(batch_tasks)} task(s) · "
+        f"تأیید: pending · دور {round_number} · {len(batch_tasks)} تسک · "
         f"{_hours(_num(batch_hours))}"
     )
-    lines.extend(["", "| Task | Hours | Origin | Dedup | Flags |", "|---|---|---|---|---|"])
+    lines.extend(["", "| تسک | ساعت | منشأ | تکراری | نشانه‌ها |", "|---|---|---|---|---|"])
     for task in batch_tasks:
         flags = task_report_flags(task, metadata)
         flag_text = ", ".join(flags) if flags else "—"
@@ -918,7 +920,7 @@ def _developer_block(
     lines.extend(
         [
             "",
-            f"Decision: `accept {readiness.developer}` · "
+            f"تصمیم: `accept {readiness.developer}` · "
             f"`edit <task-id> <field> <value>` · `send-back {readiness.developer} <note>`",
             "",
         ]
@@ -960,19 +962,19 @@ def render_report(
             overload += 1
 
     if kind == "supplemental":
-        heading = f"# {sprint} planning — supplemental review: {developer or 'developer'}"
+        heading = f"# {sprint} برنامه‌ریزی — بازبینی تکمیلی: {developer or 'توسعه‌دهنده'}"
     elif kind == "adhoc":
-        heading = f"# {sprint} ad-hoc review — {developer or 'developer'}"
+        heading = f"# {sprint} بازبینی موردی — {developer or 'توسعه‌دهنده'}"
     else:
-        heading = f"# {sprint} planning — manager review"
+        heading = f"# {sprint} برنامه‌ریزی — بازبینی مدیر"
     lines = [
         heading,
         "",
-        f"Sprint: {sprint} · {start_date.isoformat()} → {end_date.isoformat()} · {method}",
-        f"Report: {sent_at.strftime('%Y-%m-%d %H:%M')} · developers "
+        f"اسپرینت: {sprint} · {language.format_range(start_date, end_date)} · {method}",
+        f"گزارش: {sent_at.strftime('%Y-%m-%d %H:%M')} · توسعه‌دهنده‌ها "
         f"{len(blocks) + len(exceptions)} · "
-        f"tasks {task_count} · hours {_hours(_num(hours))} · capacity {_hours(_num(capacity))}",
-        f"Overload: {overload} · not ready: {len(exceptions)}",
+        f"تسک‌ها {task_count} · ساعت {_hours(_num(hours))} · ظرفیت {_hours(_num(capacity))}",
+        f"اضافه‌بار: {overload} · آماده‌نشده: {len(exceptions)}",
         "",
     ]
     if kind == "primary":
@@ -984,15 +986,15 @@ def render_report(
         batch_tasks = list(readiness.tasks or [])
         lines.extend(_developer_block(readiness, batch=batch, batch_tasks=batch_tasks))
 
-    lines.extend(["## Exceptions", ""])
+    lines.extend(["## استثناها", ""])
     if exceptions:
         for exception in exceptions:
             lines.append(
                 f"- {exception.get('developer')} — {exception.get('detail')}. "
-                "An individual DM has been sent."
+                "یک پیام مستقیم برایشان فرستاده شد."
             )
     else:
-        lines.append("_None._")
+        lines.append("—")
     if kind == "primary":
         from . import metrics as metrics_engine
 
@@ -1001,7 +1003,7 @@ def render_report(
     lines.extend(
         [
             "",
-            "## Commands",
+            "## دستورها",
             "",
             "`accept <developer>` · `accept all` · `edit <task-id> <field> <value>` ·",
             "`send-back <developer> <note>` · `cancel <task-id> <reason>` · `status`",
@@ -1010,14 +1012,14 @@ def render_report(
     )
     if kind == "adhoc":
         lines.append(
-            "This is mid-sprint work: consent writes the issue immediately when the "
-            "sprint is active, and otherwise waits for the writer. Silence is not consent; "
-            "an undecided task expires at close."
+            "این کار میان‌اسپرینت است: تأیید، ایشو را فوراً می‌نویسد وقتی اسپرینت فعال "
+            "است و در غیر این صورت منتظر نویسنده می‌ماند. سکوت به معنای تأیید نیست؛ "
+            "تسک بدون تصمیم در پایان اسپرینت منقضی می‌شود."
         )
     else:
         lines.append(
-            f"Consent before {start_date.isoformat()} 00:05 avoids a late flag. "
-            "There is no auto-approval."
+            f"تأیید پیش از {language.format_date(start_date)} 00:05 نشانه دیرهنگام را دور می‌کند. "
+            "تأیید خودکار وجود ندارد."
         )
     return "\n".join(lines) + "\n"
 
@@ -1034,32 +1036,32 @@ def render_notice(
 ) -> str:
     """The short notice sent when nobody is ready; no batch opens."""
     lines = [
-        f"# {sprint} planning — manager review",
+        f"# {sprint} برنامه‌ریزی — بازبینی مدیر",
         "",
-        f"Sprint: {sprint} · {start_date.isoformat()} → {end_date.isoformat()} · {method}",
-        f"Report: {sent_at.strftime('%Y-%m-%d %H:%M')}",
-        "No developer is ready for manager review yet. No batch was opened.",
+        f"اسپرینت: {sprint} · {language.format_range(start_date, end_date)} · {method}",
+        f"گزارش: {sent_at.strftime('%Y-%m-%d %H:%M')}",
+        "هنوز هیچ توسعه‌دهنده‌ای برای بازبینی مدیر آماده نیست. هیچ دسته‌ای باز نشد.",
         "",
-        "## Exceptions",
+        "## استثناها",
         "",
     ]
     if exceptions:
         for exception in exceptions:
             lines.append(
                 f"- {exception.get('developer')} — {exception.get('detail')}. "
-                "An individual DM has been sent."
+                "یک پیام مستقیم برایشان فرستاده شد."
             )
     else:
-        lines.append("_None._")
+        lines.append("—")
     lines.extend(
         [
             "",
-            "## Commands",
+            "## دستورها",
             "",
             "`accept <developer>` · `accept all` · `edit <task-id> <field> <value>` ·",
             "`send-back <developer> <note>` · `cancel <task-id> <reason>` · `status`",
             "",
-            "There is no auto-approval.",
+            "تأیید خودکار وجود ندارد.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -1177,7 +1179,7 @@ def render_record_body(record: Mapping[str, Any]) -> str:
         lines.extend(
             [
                 f"| ظرفیت | {_hours(counts.get('capacity_hours'))} · برنامه‌ریزی‌شده "
-                f"{_hours(planned.get('hours'))} · فاصله {_hours(planned.get('gap_hours'))} |",
+                f"{_hours(planned.get('hours'))} · شکاف {_hours(planned.get('gap_hours'))} |",
                 f"| تأیید اضافه‌بار | {str(bool(consent.get('consented'))).lower()} |",
                 f"| تصمیم | {_text(batch.get('decision'))} · {_text(batch.get('decided_by'))} · "
                 f"{_text(batch.get('decided_at'))} |",

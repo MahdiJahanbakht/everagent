@@ -219,11 +219,11 @@ def _deliver_open_messages(
         )
     admins = rbac.admins(dict(env) if env is not None else None)
     nudge = (
-        f"Carry-over review for {sprint} is open: "
-        f"{len(record.get('candidates') or [])} candidate(s), "
-        f"{len(developers)} developer(s). "
-        f"Replies are due {carry.isoformat(schedule.reply_deadline) or 'before close'}; "
-        "decide per task with `carry decide`."
+        f"بازبینی انتقال {sprint} باز است: "
+        f"{len(record.get('candidates') or [])} کاندید، "
+        f"{len(developers)} توسعه‌دهنده. "
+        f"پاسخ‌ها تا {carry.isoformat(schedule.reply_deadline) or 'پیش از بستن'} سررسیدند؛ "
+        "با `carry decide` برای هر تسک تصمیم بگیر."
     )
     for admin in admins:
         results.append(
@@ -325,7 +325,7 @@ def open_review(
             )
             if effective_dry_run:
                 return envelope.ok(
-                    f"dry run: {sprint_name} has no working days; nothing would open",
+                    f"اجرای آزمایشی: {sprint_name} روز کاری ندارد؛ چیزی باز نمی‌شد",
                     code="DRY_RUN",
                     dry_run=True,
                     details={
@@ -346,7 +346,7 @@ def open_review(
                 )
             save_record(vault, sprint_name, record)
         return envelope.ok(
-            f"{sprint_name} has no working days; no carry-over review was opened",
+            f"{sprint_name} روز کاری ندارد؛ بازبینی انتقالی باز نشد",
             data={
                 "sprint": sprint_name,
                 "sprint_number": context["number"],
@@ -363,7 +363,7 @@ def open_review(
     assert schedule.open_at is not None
     if now < schedule.open_at:
         return envelope.ok(
-            f"the carry-over review for {sprint_name} opens at {_iso(schedule.open_at)}",
+            f"بازبینی انتقال {sprint_name} در {_iso(schedule.open_at)} باز می‌شود",
             data={
                 "sprint": sprint_name,
                 "sprint_number": context["number"],
@@ -474,7 +474,7 @@ def open_review(
     }
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would open the carry-over review for {sprint_name}",
+            f"اجرای آزمایشی: بازبینی انتقال {sprint_name} باز می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [{"action": "carry_open", **data}]},
@@ -526,8 +526,8 @@ def open_review(
         "permalink": (posted or {}).get("permalink"),
     }
     message = (
-        f"{sprint_name}: opened the carry-over review for {len(candidates)} candidate(s), "
-        f"{len(dms)} developer(s), and {len(unmatched)} unmatched item(s)"
+        f"{sprint_name}: بازبینی انتقال باز شد با {len(candidates)} کاندید، "
+        f"{len(dms)} توسعه‌دهنده و {len(unmatched)} مورد بی‌تطبیق"
     )
     return envelope.ok(message, data=data, warnings=warnings)
 
@@ -551,7 +551,7 @@ def _resume(
     at = _iso(now)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: the carry-over review for {sprint} is already open; nothing would change",
+            f"اجرای آزمایشی: بازبینی انتقال {sprint} از قبل باز است؛ چیزی تغییر نمی‌کرد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -574,7 +574,7 @@ def _resume(
         )
     if record.get("closed_at"):
         return envelope.ok(
-            f"the carry-over review for {sprint} is closed",
+            f"بازبینی انتقال {sprint} بسته است",
             data={
                 "sprint": sprint,
                 "status": "closed",
@@ -657,7 +657,7 @@ def _resume(
         ),
     }
     return envelope.ok(
-        f"the carry-over review for {sprint} is already open", data=data, warnings=warnings
+        f"بازبینی انتقال {sprint} از قبل باز است", data=data, warnings=warnings
     )
 
 
@@ -756,7 +756,7 @@ def collect(
     )
     if needs_confirmation and not confirm:
         return envelope.ok(
-            "check the parsed carry-over proposal, then confirm it",
+            "پیشنهاد انتقال تجزیه‌شده را بررسی کن، سپس تأیید کن",
             data={
                 "status": "confirmation_required",
                 "sprint": sprint_name,
@@ -824,22 +824,22 @@ def collect(
     }
     if effective_dry_run:
         return envelope.ok(
-            "dry run: would record the carry-over reply",
+            "اجرای آزمایشی: پاسخ انتقال ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [{"action": "carry_collect", **data}]},
             data=data,
         )
     return envelope.ok(
-        f"recorded {len(proposals)} carry-over proposal(s) for {writer}", data=data
+        f"{len(proposals)} پیشنهاد انتقال برای {writer} ثبت شد", data=data
     )
 
 
 def _confirmation_text(entries: list[carry.ParsedReply]) -> str:
-    lines = ["Here is what I understood — confirm before I record it:"]
+    lines = ["این چیزی است که فهمیدم — تأیید یا اصلاح کنید:"]
     for entry in entries:
         lines.append(f"- {entry.task_id}: {entry.kind} → {carry.hours(entry.proposed_remaining)}")
-    lines.append("Reply `confirm` to record it, or correct the task's line.")
+    lines.append("برای ثبت، `confirm` را بفرست، یا خط همان تسک را اصلاح کن.")
     return "\n".join(lines)
 
 
@@ -998,14 +998,14 @@ def propose(
     }
     if effective_dry_run:
         return envelope.ok(
-            "dry run: would record the admin-supplied carry-over proposal",
+            "اجرای آزمایشی: پیشنهاد انتقال ارائه‌شده توسط ادمین ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [{"action": "carry_propose", **data}]},
             data=data,
         )
     return envelope.ok(
-        f"recorded the admin-supplied {kind} proposal for {task_id}", data=data
+        f"پیشنهاد {kind} ارائه‌شده توسط ادمین برای {task_id} ثبت شد", data=data
     )
 
 
@@ -1503,7 +1503,7 @@ def decide(
 
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would record the {command} decision for {task_id}",
+            f"اجرای آزمایشی: تصمیم {command} برای {task_id} ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [{"action": "carry_decide", **data}]},
@@ -1518,8 +1518,8 @@ def decide(
         save_record(vault, sprint_name, target)
 
     return envelope.ok(
-        f"{task_id}: carry-over decision recorded as {data['decision']}"
-        + (" (late carry edit)" if data["late_carry_edit"] else ""),
+        f"{task_id}: تصمیم انتقال به‌صورت {data['decision']} ثبت شد"
+        + (" (ویرایش دیرهنگام انتقال)" if data["late_carry_edit"] else ""),
         data=data,
     )
 
@@ -2001,8 +2001,8 @@ def apply(
         {
             "recipient": admin_name,
             "role": "manager",
-            "message": f"{sprint_name} carry apply: {len(applied)} applied, "
-            f"{len(failed)} failed, {len(skipped)} skipped",
+            "message": f"{sprint_name} اعمال انتقال: {len(applied)} اعمال‌شده، "
+            f"{len(failed)} ناموفق، {len(skipped)} رد‌شده",
         }
     ] + [
         {
@@ -2013,16 +2013,16 @@ def apply(
                 or ""
             ),
             "role": "developer",
-            "message": f"{item.get('task_id')}: carry-over estimate was not updated; "
-            "retry `carry apply`",
+            "message": f"{item.get('task_id')}: تخمین انتقال به‌روزرسانی نشد؛ "
+            "`carry apply` را دوباره اجرا کن",
         }
         for item in failed
     ] + [
         {
             "recipient": Path(item).stem,
             "role": "developer",
-            "message": "Jira was updated but the vault sync is pending; "
-            "the next run reconciles it.",
+            "message": "Jira به‌روزرسانی شد اما همگام‌سازی vault در انتظار است؛ "
+            "اجرای بعدی آن را هماهنگ می‌کند.",
         }
         for item in vault_sync_pending
         if Path(item).parent.name == "drafts"
@@ -2042,7 +2042,7 @@ def apply(
     }
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would apply {len(targets)} carry-over decision(s)",
+            f"اجرای آزمایشی: {len(targets)} تصمیم انتقال اعمال می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": applied},
@@ -2052,8 +2052,8 @@ def apply(
     if failed:
         warnings.append("some Jira carry-over updates failed; retry `carry apply`")
     return envelope.ok(
-        f"{sprint_name}: {len(applied)} carry-over update(s) applied, "
-        f"{len(skipped)} skipped, {len(failed)} failed",
+        f"{sprint_name}: {len(applied)} به‌روزرسانی انتقال اعمال شد، "
+        f"{len(skipped)} رد شد، {len(failed)} ناموفق",
         data=data,
         warnings=warnings,
     )
@@ -2214,7 +2214,7 @@ def import_carry(
         }
         if effective_dry_run:
             return envelope.ok(
-                "dry run: no successor sprint exists; the carry would be deferred",
+                "اجرای آزمایشی: اسپرینت جانشینی وجود ندارد؛ انتقال به تعویق می‌افتاد",
                 code="DRY_RUN",
                 dry_run=True,
                 details={"planned": [entry]},
@@ -2234,7 +2234,7 @@ def import_carry(
         )
         save_record(vault, sprint_name, record)
         return envelope.ok(
-            f"{sprint_name}: no successor sprint exists, so carry-over is deferred",
+            f"{sprint_name}: اسپرینت جانشینی وجود ندارد، بنابراین انتقال به تعویق افتاد",
             data=data,
         )
 
@@ -2456,14 +2456,14 @@ def import_carry(
     }
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would import {len(imported)} carried task(s) into {successor_name}",
+            f"اجرای آزمایشی: {len(imported)} تسک منتقل‌شده به {successor_name} وارد می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": imported},
             data=data,
         )
     return envelope.ok(
-        f"{sprint_name}: imported {len(imported)} carried task(s) into {successor_name}",
+        f"{sprint_name}: {len(imported)} تسک منتقل‌شده به {successor_name} وارد شد",
         data=data,
     )
 
@@ -2520,10 +2520,10 @@ def status(
         status_name = "open"
 
     return envelope.ok(
-        f"carry-over review for {record.get('sprint')}: "
-        f"{summary['candidate_count']} candidate(s), "
-        f"{summary['proposal_count']} proposal(s), "
-        f"{summary['unclarified_count']} unclarified",
+        f"بازبینی انتقال {record.get('sprint')}: "
+        f"{summary['candidate_count']} کاندید، "
+        f"{summary['proposal_count']} پیشنهاد، "
+        f"{summary['unclarified_count']} در انتظار شفاف‌سازی",
         data={
             "sprint": record.get("sprint"),
             "sprint_number": record.get("sprint_number"),

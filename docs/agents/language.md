@@ -108,6 +108,10 @@ Structured Jira marker lines (`Nabat-Estimate`, `Nabat-Remaining`,
 `Nabat-Reviewed`) and all frontmatter stay pure ISO. Jira prose gets the
 parenthetical; the markers do not.
 
+Timestamps in audit, ledger and metrics rows are data and stay ISO
+(`2026-12-08T17:44:44+03:30`). The parenthetical belongs to a date a person acts
+on — a sprint window, a deadline, a declared day off, a due date.
+
 ## Terminology
 
 `GLOSSARY.md` is the authority. Each entry carries its `_Persian_` rendering;

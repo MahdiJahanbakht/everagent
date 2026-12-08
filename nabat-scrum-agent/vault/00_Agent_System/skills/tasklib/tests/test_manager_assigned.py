@@ -274,7 +274,7 @@ class AssignmentTest(ManagerAssignedHarness):
         self.assertIn("task confirm", message)
         self.assertIn("task request-change", message)
         self.assertIn("task decline", message)
-        self.assertIn("projected capacity", message.lower())
+        self.assertIn("ظرفیت", message)
 
         manager = self.dms(ADMIN)
         self.assertEqual(len(manager), 1)
@@ -513,7 +513,7 @@ class AssigneeDecisionTest(ManagerAssignedHarness):
         self.assertEqual(task["assignee_confirmation"]["note"], "Please cut this to 4h")
         self.assertIn("task.change_requested", self.actions())
         manager = self.dms(ADMIN)
-        self.assertTrue(any("change" in post["message"].lower() for post in manager))
+        self.assertTrue(any("تغییر" in post["message"] for post in manager))
 
         again = self.payload(
             self.request_change(f"{DEVELOPER}-T1", "And trim the criteria"), 0
@@ -536,7 +536,7 @@ class AssigneeDecisionTest(ManagerAssignedHarness):
             str(entry.get("detail") or "") for entry in self.metadata()["audit"]
         ))
         self.assertTrue(
-            any("declin" in post["message"].lower() for post in self.dms(ADMIN))
+            any("رد کرد" in post["message"] for post in self.dms(ADMIN))
         )
 
     def test_the_same_content_cannot_be_recreated_for_the_same_assignee(self):

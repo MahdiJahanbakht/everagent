@@ -90,9 +90,9 @@ def my_metrics(
     )
     current = data.get("current") or {}
     return envelope.ok(
-        f"Metrics for {caller} · {current.get('sprint') or 'no sprint yet'}: "
-        f"{current.get('events', 0)} event(s) this sprint; "
-        "this view is private and is never posted to a team channel",
+        f"متریک‌های {caller} · {current.get('sprint') or 'هنوز اسپرینتی نیست'}: "
+        f"{current.get('events', 0)} رویداد در این اسپرینت؛ "
+        "این نما خصوصی است و هرگز در کانال تیم منتشر نمی‌شود",
         data=data,
     )
 
@@ -127,7 +127,7 @@ def sync(
         )
     if effective_dry_run:
         return envelope.ok(
-            "dry run: metrics sync planned the missing events and wrote nothing",
+            "اجرای آزمایشی: همگام‌سازی متریک رویدادهای گم‌شده را برنامه‌ریزی کرد و چیزی ننوشت",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -137,8 +137,8 @@ def sync(
     appended = sum(int(value) for value in result["appended"].values())
     recovered = sum(int(value) for value in result["recovered"].values())
     return envelope.ok(
-        f"Metrics sync: {appended} event(s) appended"
-        + (f", {recovered} replayed after a failure" if recovered else ""),
+        f"همگام‌سازی متریک: {appended} رویداد افزوده شد"
+        + (f"، {recovered} پس از خطا بازپخش شد" if recovered else ""),
         data=result,
         warnings=warnings,
     )
@@ -196,13 +196,13 @@ def snapshot(
     warnings = list(state.warnings)
     if result.get("reason") == "zero_events":
         return envelope.ok(
-            f"{name} has no metrics events, so no snapshot was written",
+            f"{name} رویداد متریکی ندارد، بنابراین تصویری نوشته نشد",
             data=result,
             warnings=warnings,
         )
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would write the {name} metrics snapshot and wrote nothing",
+            f"اجرای آزمایشی: تصویر متریک {name} نوشته می‌شد و چیزی نوشته نشد",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -210,8 +210,8 @@ def snapshot(
             warnings=warnings,
         )
     return envelope.ok(
-        f"Wrote the immutable {name} metrics snapshot "
-        f"({result.get('event_count')} event(s), jira {result.get('jira_read')})",
+        f"تصویر تغییرناپذیر متریک {name} نوشته شد "
+        f"({result.get('event_count')} رویداد، jira {result.get('jira_read')})",
         data=result,
         warnings=warnings,
     )
@@ -237,7 +237,7 @@ def user_query(
         include_events=include_events,
     )
     return envelope.ok(
-        f"Metrics for {data.get('developer')} · {len(data.get('sprints') or [])} sprint(s)",
+        f"متریک‌های {data.get('developer')} · {len(data.get('sprints') or [])} اسپرینت",
         data=data,
     )
 
@@ -253,8 +253,8 @@ def sprint(
     _admin(actor, env)
     data = metrics.team_view(vault, sprint=sprint)
     return envelope.ok(
-        f"Sprint metrics for {data.get('sprint')} from the {data.get('source')} "
-        f"({len(data.get('developers') or [])} developer(s))",
+        f"متریک‌های اسپرینت {data.get('sprint')} از {data.get('source')} "
+        f"({len(data.get('developers') or [])} توسعه‌دهنده)",
         data=data,
     )
 
@@ -271,9 +271,9 @@ def team(
     data = metrics.team_view(vault, sprint=sprint)
     ratios = data.get("team_ratios") or {}
     return envelope.ok(
-        f"Team metrics for {data.get('sprint')}: "
+        f"متریک‌های تیم برای {data.get('sprint')}: "
         f"{ratios.get('utilization_pct') if ratios.get('utilization_pct') is not None else '—'}% "
-        f"utilization across {len(data.get('developers') or [])} developer(s)",
+        f"بهره‌برداری در {len(data.get('developers') or [])} توسعه‌دهنده",
         data=data,
     )
 
@@ -292,8 +292,8 @@ def daily(
         vault, sprint=sprint, now=_now_value(now_value)
     )
     return envelope.ok(
-        f"Daily process metrics for {data.get('sprint')}: "
-        f"{len(data.get('exceptions') or [])} crossed exception(s)",
+        f"متریک‌های فرایند روزانه برای {data.get('sprint')}: "
+        f"{len(data.get('exceptions') or [])} استثنای عبورکرده",
         data=data,
     )
 
@@ -331,8 +331,8 @@ def prune(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: prune would drop {sum(result['removed'].values())} event(s) "
-            "and wrote nothing",
+            f"اجرای آزمایشی: پاک‌سازی {sum(result['removed'].values())} رویداد را حذف می‌کرد "
+            "و چیزی ننوشت",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -341,8 +341,8 @@ def prune(
         )
     dropped = sum(result["removed"].values())
     return envelope.ok(
-        f"Pruned {dropped} event(s); the current sprint and the last "
-        f"{result['retention_sprints']} closed sprints are kept",
+        f"{dropped} رویداد پاک شد؛ اسپرینت جاری و "
+        f"{result['retention_sprints']} اسپرینت بستهٔ آخر نگه داشته می‌شوند",
         data=result,
         warnings=warnings,
     )

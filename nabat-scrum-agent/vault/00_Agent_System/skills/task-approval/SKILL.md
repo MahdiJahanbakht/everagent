@@ -38,8 +38,8 @@ grants nothing.
 
 - **Listed in `MM_ADMIN_USERS`** — continue. A manager decision is private and
   is delivered by DM; never post it in a team channel.
-- **Anyone else** — reply once: this is an admin-only action; ask an admin to
-  decide it. Then stop. Do not run `dedup decide`, do not read another
+- **Anyone else** — reply once: "این اقدام فقط توسط ادمین انجام می‌شود؛ از یک
+  ادمین بخواهید درباره‌اش تصمیم بگیرد." Then stop. Do not run `dedup decide`, do not read another
   developer's Draft, and do not reveal candidate details.
 
 The helper re-checks `MM_ADMIN_USERS` under the lock. Your guard is the user

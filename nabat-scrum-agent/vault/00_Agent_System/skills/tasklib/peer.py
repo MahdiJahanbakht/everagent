@@ -17,7 +17,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import capacity as capacity_engine
-from . import intake, model, scheduler as calendar
+from . import intake, language, model, scheduler as calendar
 from .model import iso_moment as _iso
 
 OPEN_STATES = (
@@ -268,14 +268,14 @@ def projected_capacity(
 
 def render_capacity_preview(preview: Mapping[str, Any] | None) -> str:
     if not isinstance(preview, Mapping) or preview.get("capacity_hours") is None:
-        return "Your projected capacity: not computed yet (capacity pending)"
+        return "ظرفیت پیش‌بینی‌شده‌ات: هنوز محاسبه نشده (ظرفیت در انتظار)"
     utilization = preview.get("utilization_pct")
     utilization_text = "—" if utilization is None else f"{_num(float(utilization))}%"
     return (
-        "Your projected capacity: planned "
-        f"{_num(float(preview.get('planned_hours') or 0))}h / capacity "
-        f"{_num(float(preview.get('capacity_hours')))}h · utilization "
-        f"{utilization_text} · gap {_num(float(preview.get('gap_hours') or 0))}h"
+        "ظرفیت پیش‌بینی‌شده‌ات: برنامه‌ریزی‌شده "
+        f"{_num(float(preview.get('planned_hours') or 0))}h / ظرفیت "
+        f"{_num(float(preview.get('capacity_hours')))}h · بهره‌برداری "
+        f"{utilization_text} · فاصله {_num(float(preview.get('gap_hours') or 0))}h"
     )
 
 
@@ -790,31 +790,31 @@ def render_dm(
         str(item) for item in request.get("acceptance_criteria") or [] if str(item).strip()
     ]
     lines = [
-        f"Peer request {request_id} from {creator_display}",
-        f"You are asked to own: {request.get('title')}",
+        f"درخواست همتا {request_id} از {creator_display}",
+        f"از تو خواسته شده مالک این کار باشی: {request.get('title')}",
         "",
-        f"Hours: {_hours(request.get('hours_needed'))}",
+        f"ساعت: {_hours(request.get('hours_needed'))}",
         "",
-        "Cause",
+        "علت",
         str(request.get("cause") or "—"),
         "",
-        "Proposed solution",
+        "راه‌حل پیشنهادی",
         str(request.get("proposed_solution") or "—"),
         "",
-        "Acceptance criteria",
+        "معیارهای پذیرش",
     ]
     lines.extend(f"- {criterion}" for criterion in criteria)
     lines.extend(
         [
             "",
             render_capacity_preview(capacity_preview),
-            f"Deadline: {request.get('deadline_at') or '—'}",
-            "This request is not a task: it adds nothing to your capacity until you accept it, "
-            "and accepting does not consent to an overload.",
+            f"مهلت: {language.format_moment(request.get('deadline_at'))}",
+            "این درخواست تسک نیست: تا وقتی نپذیرفته‌ای چیزی به ظرفیتت اضافه نمی‌کند، "
+            "و پذیرش به معنای تأیید اضافه‌بار نیست.",
             "",
-            f"Accept: request accept --request-id {request_id}",
-            f'Counter: request counter --request-id {request_id} --hours <n> --scope-note "<note>"',
-            f"Decline: request decline --request-id {request_id}",
+            f"پذیرش: request accept --request-id {request_id}",
+            f'پیشنهاد متقابل: request counter --request-id {request_id} --hours <n> --scope-note "<note>"',
+            f"رد: request decline --request-id {request_id}",
             f"ref: nabat-peer/{request_id}",
         ]
     )
@@ -824,19 +824,19 @@ def render_dm(
 def render_counter_dm(request: Mapping[str, Any], *, creator_display: str, target: str) -> str:
     counter = request.get("counter") if isinstance(request.get("counter"), Mapping) else {}
     lines = [
-        f"Counter-offer on peer request {request.get('id')} from {target}",
-        f"Work: {request.get('title')}",
-        f"Your request: {_hours(request.get('hours_needed'))}",
-        f"Counter: {_hours(counter.get('hours_needed'))}",
+        f"پیشنهاد متقابل روی درخواست همتا {request.get('id')} از {target}",
+        f"کار: {request.get('title')}",
+        f"درخواست تو: {_hours(request.get('hours_needed'))}",
+        f"پیشنهاد متقابل: {_hours(counter.get('hours_needed'))}",
     ]
     if counter.get("scope_note"):
-        lines.append(f"Scope note: {counter.get('scope_note')}")
+        lines.append(f"یادداشت دامنه: {counter.get('scope_note')}")
     lines.extend(
         [
-            f"Reply by: {counter.get('deadline_at') or '—'}",
+            f"پاسخ تا: {language.format_moment(counter.get('deadline_at'))}",
             "",
-            f"Accept the counter: request accept-counter --request-id {request.get('id')}",
-            f"Withdraw: request withdraw --request-id {request.get('id')}",
+            f"پذیرش پیشنهاد متقابل: request accept-counter --request-id {request.get('id')}",
+            f"انصراف: request withdraw --request-id {request.get('id')}",
             f"ref: nabat-peer-counter/{request.get('id')}",
         ]
     )
@@ -857,19 +857,19 @@ def render_override_dm(
         str(item) for item in request.get("acceptance_criteria") or [] if str(item).strip()
     ]
     lines = [
-        f"Manager override on peer request {request.get('id')} from {creator_display}",
-        f"{admin} assigned this work to you after the request deadline passed.",
-        f"You are asked to own: {request.get('title')}",
+        f"تصمیم جایگزین مدیر روی درخواست همتا {request.get('id')} از {creator_display}",
+        f"{admin} این کار را پس از گذشتن مهلت درخواست به تو سپرد.",
+        f"از تو خواسته شده مالک این کار باشی: {request.get('title')}",
         "",
-        f"Hours: {_hours(request.get('hours_needed'))}",
+        f"ساعت: {_hours(request.get('hours_needed'))}",
         "",
-        "Cause",
+        "علت",
         str(request.get("cause") or "—"),
         "",
-        "Proposed solution",
+        "راه‌حل پیشنهادی",
         str(request.get("proposed_solution") or "—"),
         "",
-        "Acceptance criteria",
+        "معیارهای پذیرش",
     ]
     lines.extend(f"- {criterion}" for criterion in criteria)
     lines.extend(
@@ -880,17 +880,16 @@ def render_override_dm(
     )
     if gate_reason == "overload_consent_required":
         lines.append(
-            "This assignment puts you over capacity. The task is approved but will not "
-            "be written until you consent to the overload or a manager reduces or "
-            "cancels it."
+            "این تخصیص تو را از ظرفیتت فراتر می‌برد. تسک تأیید شده اما تا وقتی "
+            "اضافه‌بار را تأیید نکنی یا مدیری آن را کم یا لغو نکند نوشته نمی‌شود."
         )
     lines.extend(
         [
             "",
-            f"Reason: {reason}",
+            f"دلیل: {reason}",
             "",
-            "The request is closed; the task is approved in your Draft. The assignment "
-            "did not require your acceptance and never implies overload consent.",
+            "درخواست بسته شد؛ تسک در پیش‌نویس تو تأیید شده است. این تخصیص پذیرش "
+            "تو را لازم نداشت و هرگز به معنای تأیید اضافه‌بار نیست.",
             f"ref: nabat-peer-override/{request.get('id')}",
         ]
     )
@@ -903,13 +902,13 @@ def render_question_dm(
     """A target's question, relayed to the creator; it moves no deadline."""
     return "\n".join(
         [
-            f"Question on peer request {request.get('id')} from {target}",
-            f"Work: {request.get('title')}",
+            f"پرسش روی درخواست همتا {request.get('id')} از {target}",
+            f"کار: {request.get('title')}",
             "",
             question.strip(),
             "",
-            f"The deadline is unchanged: {request.get('deadline_at') or '—'}.",
-            f"Reply with request status --request-id {request.get('id')}.",
+            f"مهلت تغییری نکرده: {language.format_moment(request.get('deadline_at'))}.",
+            f"با request status --request-id {request.get('id')} پاسخ بده.",
         ]
     )
 

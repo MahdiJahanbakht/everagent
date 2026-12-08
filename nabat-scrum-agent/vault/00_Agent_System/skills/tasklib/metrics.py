@@ -1727,7 +1727,7 @@ def _faults(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "corrected": correction is not None,
                 "corrects_event_id": correction.get("event_id") if correction else None,
                 "correction_path": {
-                    "summary": "Ask an admin to correct or retract this fault.",
+                    "summary": "از یک ادمین بخواه این ایراد را اصلاح یا پس بگیرد.",
                     "fault_event_id": event_id,
                 },
             }
@@ -1805,7 +1805,7 @@ def self_view(
         },
         "history": history,
         "faults": _faults(all_events),
-        "correction_path": "Ask an admin to correct or retract a recorded fault.",
+        "correction_path": "از یک ادمین بخواه ایراد ثبت‌شده را اصلاح یا پس بگیرد.",
         "team_channel_posts": 0,
     }
     if include_events:
@@ -2722,19 +2722,19 @@ def _daily_deltas(
 def crossed_signals(row: Mapping[str, Any]) -> list[str]:
     signals: list[str] = []
     if row.get("intake_deadline_missed") is True or row.get("intake_late") is True:
-        signals.append("intake deadline missed")
+        signals.append("مهلت دریافت از دست رفته")
     if _as_int(row.get("review_escalations")) >= 1:
-        signals.append("review escalated")
+        signals.append("بازبینی ارجاع شده")
     if _as_int(row.get("review_send_backs")) >= 2:
-        signals.append("send-backs >= 2")
+        signals.append("بازگشت برای اصلاح ≥ 2")
     if _as_int(row.get("peer_expired")) >= 1:
-        signals.append("peer expired")
+        signals.append("درخواست همتا منقضی")
     if row.get("carry_review_missed") is True or _as_int(row.get("carry_unclarified")) >= 1:
-        signals.append("carry unclarified")
+        signals.append("انتقال در انتظار شفاف‌سازی")
     if _as_int(row.get("write_stuck")) >= 1:
-        signals.append("write stuck")
+        signals.append("نوشتن گیرکرده")
     if _as_int(row.get("faults_recorded")) >= 1:
-        signals.append("fault recorded")
+        signals.append("ایراد ثبت‌شده")
     return signals
 
 
@@ -2742,53 +2742,53 @@ def _team_lines(team: Mapping[str, Any]) -> list[tuple[str, Any, Any]]:
     ratios = _ratios(team.get("capacity_hours"), team.get("planned_hours"))
     return [
         (
-            "Capacity / planned / utilization",
+            "ظرفیت / برنامه‌ریزی‌شده / بهره‌برداری",
             f"{_hours_text(team.get('capacity_hours'))} / "
             f"{_hours_text(team.get('planned_hours'))} / "
             f"{ratios['utilization_pct'] if ratios['utilization_pct'] is not None else '—'}%",
             None,
         ),
         (
-            "Tasks planned / written / carried / done",
+            "تسک‌ها برنامه‌ریزی‌شده / نوشته‌شده / منتقل‌شده / انجام‌شده",
             f"{_as_int(team.get('tasks_planned'))} / {_as_int(team.get('tasks_written'))} / "
             f"{_as_int(team.get('tasks_carried_out'))} / "
             f"{'—' if team.get('tasks_done_from_jira') is None else _as_int(team.get('tasks_done_from_jira'))}",
             "tasks_planned",
         ),
-        ("Intake late / deadline missed / reminders", _intake_text(team), "intake_reminders"),
+        ("دریافت دیرهنگام / مهلت ازدست‌رفته / یادآورها", _intake_text(team), "intake_reminders"),
         (
-            "Review rounds / send-backs / edits / escalations",
+            "دورهای بازبینی / بازگشت برای اصلاح / ویرایش‌ها / ارجاع‌ها",
             f"{_as_int(team.get('review_rounds'))} / {_as_int(team.get('review_send_backs'))} / "
             f"{_as_int(team.get('review_edits'))} / {_as_int(team.get('review_escalations'))}",
             "review_rounds",
         ),
         (
-            "Peer created / accepted / countered / declined / expired",
+            "درخواست‌های همتا: ایجاد / پذیرش / پیشنهاد متقابل / رد / انقضا",
             f"{_as_int(team.get('peer_created'))} / {_as_int(team.get('peer_accepted'))} / "
             f"{_as_int(team.get('peer_countered'))} / {_as_int(team.get('peer_declined'))} / "
             f"{_as_int(team.get('peer_expired'))}",
             "peer_created",
         ),
         (
-            "Ad-hoc created / approved / sent back / cancelled",
+            "تسک موردی: ایجاد / تأیید / بازگشت برای اصلاح / لغو",
             f"{_as_int(team.get('adhoc_created'))} / {_as_int(team.get('adhoc_approved'))} / "
             f"{_as_int(team.get('adhoc_sent_back'))} / {_as_int(team.get('adhoc_cancelled'))}",
             "adhoc_created",
         ),
         (
-            "Carry candidates / unclarified / changes approved",
+            "کاندیدهای انتقال / در انتظار شفاف‌سازی / تغییرهای تأییدشده",
             f"{_as_int(team.get('carry_candidates'))} / {_as_int(team.get('carry_unclarified'))} / "
             f"{_as_int(team.get('carry_changes_approved'))}",
             "carry_candidates",
         ),
         (
-            "Writes succeeded / failed / partial / stuck / gated",
+            "نوشتن‌ها: موفق / ناموفق / ناقص / گیرکرده / دروازه‌شده",
             f"{_as_int(team.get('write_succeeded'))} / {_as_int(team.get('write_failed'))} / "
             f"{_as_int(team.get('write_partial'))} / {_as_int(team.get('write_stuck'))} / "
             f"{_as_int(team.get('write_gated'))}",
             "write_succeeded",
         ),
-        ("Faults recorded", str(_as_int(team.get("faults_recorded"))), "faults_recorded"),
+        ("ایرادهای ثبت‌شده", str(_as_int(team.get("faults_recorded"))), "faults_recorded"),
     ]
 
 
@@ -2810,13 +2810,13 @@ def _intake_text(team: Mapping[str, Any]) -> str:
 def counter_table_lines(team: Mapping[str, Any] | None) -> list[str]:
     """The primary report's metrics table: counters only, ratios at render."""
     lines = [
-        "## Process Metrics (management)",
+        "## متریک‌های فرایند (مدیریتی)",
         "",
     ]
     if not team:
-        lines.extend(["_No sprint metrics are available yet._", ""])
+        lines.extend(["—", ""])
         return lines
-    lines.extend(["| Metric | Team total |", "|---|---|"])
+    lines.extend(["| متریک | جمع تیم |", "|---|---|"])
     for label, value, _delta_key in _team_lines(team):
         lines.append(f"| {label} | {value} |")
     lines.append("")
@@ -2824,14 +2824,14 @@ def counter_table_lines(team: Mapping[str, Any] | None) -> list[str]:
 
 
 def pending_section_lines(pending: Mapping[str, Any] | None) -> list[str]:
-    lines = ["## Pending fault proposals", "", "_Admin-only._", ""]
+    lines = ["## پیشنهادهای ایراد در انتظار", "", "_فقط ادمین._", ""]
     items = (pending or {}).get("items") or []
     if not items:
-        lines.extend(["_None._", ""])
+        lines.extend(["—", ""])
         return lines
     lines.extend(
         [
-            "| Proposal | Subject | Type | Severity | Evidence | Deadline |",
+            "| پیشنهاد | موضوع | نوع | شدت | شواهد | مهلت |",
             "|---|---|---|---|---|---|",
         ]
     )
@@ -2882,12 +2882,12 @@ def daily_section(
     rows.sort(key=lambda item: str(item.get("developer")))
     team = dict(view.get("team") or {})
     lines = [
-        "## Process Metrics (management)",
+        "## متریک‌های فرایند (مدیریتی)",
         "",
-        f"Sprint {name} · team totals and last {window_hours}h movement. "
-        "Only crossed signals are listed; this is not a ranking.",
+        f"اسپرینت {name} · جمع‌های تیم و حرکت {window_hours} ساعت گذشته. "
+        "فقط سیگنال‌های عبورکرده فهرست شده‌اند؛ این یک رتبه‌بندی نیست.",
         "",
-        "| Metric | Team total | Δ" + f"{window_hours}h |",
+        "| متریک | جمع تیم | Δ" + f"{window_hours}h |",
         "|---|---|---|",
     ]
     for label, value, delta_key in _team_lines(team):
@@ -2895,13 +2895,13 @@ def daily_section(
         if delta_key:
             delta = str(int(deltas.get(delta_key, 0)))
         lines.append(f"| {label} | {value} | {delta} |")
-    lines.extend(["", "### Crossed exceptions", ""])
+    lines.extend(["", "### استثناهای عبورکرده", ""])
     if rows:
-        lines.extend(["| Developer | Signals |", "|---|---|"])
+        lines.extend(["| توسعه‌دهنده | سیگنال‌ها |", "|---|---|"])
         for row in rows:
             lines.append(f"| {row['developer']} | {', '.join(row['signals'])} |")
     else:
-        lines.append("_No crossed exceptions._")
+        lines.append("—")
     lines.append("")
     text = "\n".join(lines).rstrip() + "\n"
     return {

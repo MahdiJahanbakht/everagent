@@ -30,13 +30,13 @@ def _no_pending(metadata: Mapping[str, Any], *, why: str, task_id: str | None = 
         details["field"] = view.get("field")
     if view and view.get("parked"):
         details["next_action"] = (
-            f"send `task edit --task-id {view.get('task_id')} --field "
-            f"{view.get('field')} --value <value>` when ready"
+            f"وقتی آماده بودید `task edit --task-id {view.get('task_id')} --field "
+            f"{view.get('field')} --value <value>` را بفرستید"
         )
     elif task_id:
-        details["next_action"] = f"send `task edit --task-id {task_id} --field <field> --value <value>`"
+        details["next_action"] = f"این را بفرستید: `task edit --task-id {task_id} --field <field> --value <value>`"
     else:
-        details["next_action"] = "start a task with `task add`"
+        details["next_action"] = "یک تسک را با `task add` شروع کنید"
     return TaskError(
         why,
         code="NO_PENDING",
@@ -72,22 +72,22 @@ def show(
     }
     if view is None:
         return envelope.ok(
-            "there is no open question; add a task or submit the Draft",
+            "پرسش بازی وجود ندارد؛ یک تسک اضافه کنید یا پیش‌نویس را ارسال کنید",
             data=data,
         )
     if view["parked"]:
         message = (
-            f"the {view['field']} question is parked after {view['attempts']} invalid "
-            f"answers; send `task edit --task-id {view['task_id']} --field {view['field']} "
-            "--value <value>` when ready"
+            f"پرسش {view['field']} پس از {view['attempts']} پاسخ نامعتبر متوقف شده است؛ "
+            f"وقتی آماده بودید `task edit --task-id {view['task_id']} --field {view['field']} "
+            "--value <value>` را بفرستید"
         )
     elif view["expired"]:
         message = (
-            f"the {view['field']} question is still open; no rush — "
+            f"پرسش {view['field']} هنوز باز است؛ عجله‌ای نیست — "
             f"{view['question']}"
         )
     else:
-        message = view["question"] or f"question for {view['field']}"
+        message = view["question"] or f"پرسش {view['field']}"
     return envelope.ok(message, data=data)
 
 
@@ -282,7 +282,7 @@ def answer(
         metadata, _body = draft_commands.load_draft(path)
         result = apply(metadata, identity.actor_role)
         return envelope.ok(
-            f"dry run: would answer the {result.get('field')} question",
+            f"اجرای آزمایشی: به پرسش {result.get('field')} پاسخ داده می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -322,16 +322,16 @@ def answer(
             warnings.append("the question expired; it was re-asked once without blame")
         view = data["pending"]
         message = (
-            f"the {result['field']} question is still open; no rush — {intake.QUESTION[result['field']]}"
+            f"پرسش {result['field']} هنوز باز است؛ عجله‌ای نیست — {intake.QUESTION[result['field']]}"
             if view and view.get("expired") is False
-            else f"the {result['field']} question is still open"
+            else f"پرسش {result['field']} هنوز باز است"
         )
         return envelope.ok(message, data=data, warnings=warnings)
 
     if result["outcome"] == "proposal":
         return envelope.ok(
-            f"Saved your proposed {result['field']} as unconfirmed; confirm it with "
-            "`pending answer --confirm` or send a corrected value",
+            f"{result['field']} پیشنهادی شما به‌صورت تأییدنشده ذخیره شد؛ با "
+            "`pending answer --confirm` تأییدش کنید یا مقدار اصلاح‌شده بفرستید",
             data=data,
             warnings=warnings,
         )
@@ -352,16 +352,16 @@ def answer(
         }
         if result["parked"]:
             details["next_action"] = (
-                f"send `task edit --task-id {target} --field {result['field']} "
-                "--value <value>` when ready"
+                f"وقتی آماده بودید `task edit --task-id {target} --field {result['field']} "
+                "--value <value>` را بفرستید"
             )
         else:
-            details["next_action"] = "send the answer again with `--confirm`"
+            details["next_action"] = "دوباره پاسخ را همراه `--confirm` بفرستید"
         message = intake.failure_message(error, task_id=target)
         if result["parked"]:
             message = (
-                f"{message} The task is still saved; I'll stop asking about {result['field']} "
-                "until you edit it."
+                f"{message} تسک همچنان ذخیره مانده است؛ تا وقتی آن را ویرایش نکنید "
+                f"درباره {result['field']} نمی‌پرسَم."
             )
         return envelope.failure(
             error.code, message, details=details, data=data, warnings=warnings
@@ -375,11 +375,11 @@ def answer(
                 vault, developer=developer_name, sprint=sprint_name, event="task ready"
             )
         )
-        message = f"Saved {result['field']}; {target} is ready"
+        message = f"{result['field']} ذخیره شد؛ {target} آماده است"
     else:
-        message = f"Saved {result['field']} on {target}"
+        message = f"{result['field']} روی {target} ذخیره شد"
         if question:
-            message += f"; next: {question['question']}"
+            message += f"؛ بعدی: {question['question']}"
     return envelope.ok(
         message,
         data=capture.task_data(path, metadata, task_id=target, question=question),

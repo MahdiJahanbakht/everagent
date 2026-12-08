@@ -12,7 +12,7 @@ SKILL = "task-approval"
 def show(vault: Path) -> envelope.Envelope:
     state = feature.read(vault)
     return envelope.ok(
-        f"feature mode is {state.mode} ({state.source})",
+        f"کلید ویژگی روی {state.mode} است ({state.source})",
         data=state.to_data(),
         warnings=state.warnings,
     )
@@ -22,11 +22,11 @@ def guard(vault: Path, *, sprint: str) -> envelope.Envelope:
     data = feature.guard(vault, sprint)
     owner = data["owner"]
     if owner == "task-flow":
-        message = f"{data['sprint_name']} is owned by the new task flow"
+        message = f"{data['sprint_name']} در اختیار جریان تسک جدید است"
     elif owner == "sprint-kickoff":
-        message = f"{data['sprint_name']} is owned by the legacy sprint-kickoff path"
+        message = f"{data['sprint_name']} در اختیار مسیر قدیمی sprint-kickoff است"
     else:
-        message = f"{data['sprint_name']} is not owned by either path"
+        message = f"{data['sprint_name']} در اختیار هیچ‌کدام از دو مسیر نیست"
     return envelope.ok(
         message,
         data=data,
@@ -55,7 +55,7 @@ def mode(
     )
     if dry_run:
         return envelope.ok(
-            f"dry run: would set the feature mode to {mode}",
+            f"اجرای آزمایشی: کلید ویژگی روی {mode} تنظیم می‌شود",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [plan]},
@@ -71,7 +71,7 @@ def mode(
         mode=state.mode,
     )
     return envelope.ok(
-        f"feature mode is now {state.mode}",
+        f"کلید ویژگی اکنون {state.mode} است",
         data=dict(state.to_data(), previous_mode=plan["previous_mode"]),
         warnings=warnings,
     )

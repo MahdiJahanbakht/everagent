@@ -1156,6 +1156,32 @@ def _text(value: Any, fallback: str = "—") -> str:
     return str(rendered)
 
 
+def _display_date(value: Any) -> str:
+    """A team-facing date: Gregorian ISO with the Jalali date in parentheses."""
+    text = _text(value)
+    if text == "—":
+        return text
+    try:
+        return language.format_date(date.fromisoformat(text[:10]))
+    except (TypeError, ValueError):
+        return text
+
+
+def _display_moment(value: Any) -> str:
+    """A team-facing deadline: the date with Jalali, clock time kept Latin."""
+    text = _text(value)
+    if text == "—":
+        return text
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return text
+    label = language.format_date(moment.date())
+    if "T" in text or " " in text:
+        return f"{label} {moment.strftime('%H:%M')}"
+    return label
+
+
 def _number(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
@@ -1278,7 +1304,7 @@ def render_body(draft: Mapping[str, Any]) -> str:
             ("تاریخ", "ساعت", "نوع", "دلیل", "منبع"),
             [
                 (
-                    _text(day.get("date")),
+                    _display_date(day.get("date")),
                     _hours(day.get("hours")),
                     _text(day.get("kind")),
                     _text(day.get("reason")),
@@ -1342,7 +1368,7 @@ def render_body(draft: Mapping[str, Any]) -> str:
                     language.TABLE_SEPARATOR,
                     f"| تسک | {_text(request.get('task_id'))} |",
                     f"| ساعت | {_hours(request.get('hours_needed'))} |",
-                    f"| مهلت | {_text(request.get('deadline_at'))} |",
+                    f"| مهلت | {_display_moment(request.get('deadline_at'))} |",
                     f"| تأیید مدیر | {_text(request.get('manager_consent'))} |",
                     "",
                 ]

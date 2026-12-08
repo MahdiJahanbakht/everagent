@@ -32,6 +32,7 @@ from . import (
     capacity as capacity_engine,
     carry as carry_engine,
     feature,
+    language,
     locking,
     metrics as metrics_engine,
     model,
@@ -265,6 +266,19 @@ def _sprint_date(value: Any) -> date | None:
         return None
 
 
+def _display_date(value: Any) -> str:
+    """A team-facing date: Gregorian ISO with the Jalali date in parentheses."""
+    day = _sprint_date(value)
+    return language.format_date(day) if day is not None else str(value)
+
+
+def _display_range(start: Any, end: Any) -> str:
+    first, last = _sprint_date(start), _sprint_date(end)
+    if first is None or last is None:
+        return f"{start} → {end}"
+    return language.format_range(first, last)
+
+
 def overlaps(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
     first_start = _sprint_date(first.get("start_date"))
     first_end = _sprint_date(first.get("end_date"))
@@ -293,8 +307,8 @@ def active_conflicts(sprints: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
                         "second": str(second.get("name")),
                         "window": f"{first.get('start_date')} → {first.get('end_date')}",
                         "message": (
-                            f"{first.get('name')} and {second.get('name')} overlap; "
-                            "nothing is written until the registry is fixed"
+                            f"{first.get('name')} و {second.get('name')} هم‌پوشانی دارند؛ "
+                            "تا اصلاح رجیستری چیزی نوشته نمی‌شود"
                         ),
                     }
                 )
@@ -804,25 +818,25 @@ def render_start(
 ) -> str:
     goal = str(sprint.get("goal") or "").strip() or "—"
     text = (
-        f"🏁 **Sprint {sprint.get('number')} — {sprint.get('name')}** is active "
-        f"({sprint.get('start_date')} → {sprint.get('end_date')}).\n"
-        f"**Goal:** {goal}"
+        f"🏁 **اسپرینت {sprint.get('number')} — {sprint.get('name')}** فعال شد\n"
+        f"{_display_range(sprint.get('start_date'), sprint.get('end_date'))}\n"
+        f"**هدف:** {goal}"
     )
     if summary is not None:
         text += (
-            f"\n**Tasks:** {int(summary.get('approved') or 0)} approved/written · "
+            f"\n**تسک‌ها:** {int(summary.get('approved') or 0)} تأییدشده/نوشته‌شده · "
             f"{_hours_text(summary.get('hours') or 0)}"
         )
         carried = int(summary.get("carried") or 0)
         if carried:
-            text += f" · {carried} carried over"
+            text += f" · {carried} منتقل‌شده از قبل"
     return text
 
 
 def render_end(sprint: Mapping[str, Any]) -> str:
     return (
-        f"✅ **Sprint {sprint.get('number')} — {sprint.get('name')}** ended "
-        f"(planned {sprint.get('start_date')} → {sprint.get('end_date')})."
+        f"✅ **اسپرینت {sprint.get('number')} — {sprint.get('name')}** پایان یافت\n"
+        f"بازه برنامه‌ریزی‌شده: {_display_range(sprint.get('start_date'), sprint.get('end_date'))}"
     )
 
 
@@ -830,16 +844,16 @@ def render_rollover(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
     keys = [
         str(key) for key in new.get("carried_task_keys") or [] if str(key).strip()
     ]
-    carried = ", ".join(keys) if keys else "none found"
-    goal = str(new.get("goal") or "").strip() or "not set — admin can update."
+    carried = ", ".join(keys) if keys else "—"
+    goal = str(new.get("goal") or "").strip() or "تعیین نشده — ادمین می‌تواند به‌روزرسانی کند."
     return (
-        f"🔄 **Sprint rollover: {old.get('name')} → {new.get('name')}**\n"
-        f"{old.get('name')} ended on {old.get('end_date')}. No next sprint was "
-        f"scheduled, so **{new.get('name')}** started automatically "
-        f"({new.get('start_date')} → {new.get('end_date')}).\n"
-        f"**Method:** {new.get('method') or 'scrum'}\n"
-        f"**Carried over:** {len(keys)} unfinished task(s) — {carried}.\n"
-        f"**Goal:** {goal}"
+        f"🔄 **انتقال اسپرینت: {old.get('name')} → {new.get('name')}**\n"
+        f"{old.get('name')} در {_display_date(old.get('end_date'))} پایان یافت. اسپرینت بعدی "
+        f"زمان‌بندی نشده بود، پس **{new.get('name')}** خودکار شروع شد — "
+        f"{_display_range(new.get('start_date'), new.get('end_date'))}.\n"
+        f"**روش:** {new.get('method') or 'scrum'}\n"
+        f"**منتقل‌شده:** {len(keys)} تسک ناتمام — {carried}.\n"
+        f"**هدف:** {goal}"
     )
 
 
@@ -848,10 +862,10 @@ def render_rollover_admin(old: Mapping[str, Any], new: Mapping[str, Any]) -> str
         str(key) for key in new.get("carried_task_keys") or [] if str(key).strip()
     ]
     return (
-        f"⚠️ Sprint rollover: {old.get('name')} ended and no next sprint existed. "
-        f"I created **{new.get('name')}** ({new.get('start_date')} → "
-        f"{new.get('end_date')}, {new.get('method') or 'scrum'}) and carried over "
-        f"{len(keys)} task(s). Please review the goal and the Jira sprint."
+        f"⚠️ انتقال اسپرینت: {old.get('name')} پایان یافت و اسپرینت بعدی وجود نداشت. "
+        f"**{new.get('name')}** را ساختم ({_display_range(new.get('start_date'), new.get('end_date'))}؛ "
+        f"{new.get('method') or 'scrum'}) و "
+        f"{len(keys)} تسک را منتقل کردم. لطفاً هدف و اسپرینت Jira را بررسی کنید."
     )
 
 
@@ -998,7 +1012,7 @@ def collect_anomalies(
                     "sprint": migration.get("sprint"),
                     "number": migration.get("number"),
                     "message": migration.get("error"),
-                    "next": "the next tick retries; tasks stay approved",
+                    "next": "تیک بعدی دوباره تلاش می‌کند؛ تسک‌ها تأییدشده می‌مانند",
                 }
             )
     for result in writer_results:
@@ -1012,8 +1026,8 @@ def collect_anomalies(
                 {
                     "type": "writer_incomplete",
                     "sprint": result.get("sprint"),
-                    "message": f"{failed} task(s) were not written",
-                    "next": "the next tick retries only the failed tasks",
+                    "message": f"{failed} تسک نوشته نشد",
+                    "next": "تیک بعدی فقط تسک‌های ناموفق را دوباره می‌نویسد",
                 }
             )
     for item in announcement_plan:
@@ -1023,7 +1037,7 @@ def collect_anomalies(
                     "type": "announcement_failed",
                     "sprint": item.get("sprint"),
                     "message": item.get("error"),
-                    "next": "the flag stays false and the next tick retries",
+                    "next": "کلید خاموش می‌ماند و تیک بعدی دوباره تلاش می‌کند",
                 }
             )
     anomalies.extend(dict(item) for item in extra)
@@ -1036,8 +1050,8 @@ def collect_anomalies(
         anomalies.append(
             {
                 "type": "no_open_sprint",
-                "message": "no active or planned sprint exists; this tick is a no-op",
-                "next": "create the next sprint with sprint-lifecycle",
+                "message": "هیچ اسپرینت فعال یا برنامه‌ریزی‌شده‌ای نیست؛ این تیک کاری انجام نداد",
+                "next": "اسپرینت بعدی را با sprint-lifecycle بسازید",
             }
         )
     return anomalies
@@ -1070,14 +1084,14 @@ def post_anomalies(
 ) -> dict[str, Any]:
     if not anomalies:
         return {"status": "none", "count": 0}
-    lines = [f"Nabat · lifecycle tick {now.date().isoformat()} — anomalies:"]
+    lines = [f"Nabat · تیک چرخه عمر {language.format_date(now.date())} — ایرادها:"]
     for item in anomalies:
         where = item.get("sprint") or item.get("name") or ""
         lines.append(
             f"- {item.get('type')}"
             + (f" · {where}" if where else "")
             + (f": {item.get('message')}" if item.get("message") else "")
-            + (f" Next: {item.get('next')}" if item.get("next") else "")
+            + (f" بعدی: {item.get('next')}" if item.get("next") else "")
         )
     text = "\n".join(lines)
     if dry_run:
@@ -1120,7 +1134,7 @@ def commit_tick(vault: Path, *, now: datetime) -> dict[str, Any]:
         return result
     status = _git(vault, "status", "--porcelain")
     if status.stdout.strip():
-        message = f"Sprint lifecycle: tick {now.date().isoformat()}"
+        message = f"چرخه اسپرینت: تیک {language.format_date(now.date())}"
         committed = _git(vault, "commit", "-m", message)
         if committed.returncode != 0:
             result.update(status="failed", error=committed.stderr.strip())
@@ -1237,7 +1251,7 @@ def _run_locked(
                 "type": "registry_tick_failed",
                 "code": exc.code,
                 "message": exc.message,
-                "next": "the next tick retries; nothing else ran",
+                "next": "تیک بعدی دوباره تلاش می‌کند؛ چیز دیگری اجرا نشد",
             }
         )
         data = {
@@ -1300,7 +1314,7 @@ def _run_locked(
                     "type": "carry_close_failed",
                     "sprint": name,
                     "message": exc.message,
-                    "next": "the next tick retries",
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
                 }
             )
         try:
@@ -1320,7 +1334,7 @@ def _run_locked(
                     "type": "review_expire_failed",
                     "sprint": name,
                     "message": exc.message,
-                    "next": "the next tick retries",
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
                 }
             )
 
@@ -1405,7 +1419,7 @@ def _run_locked(
                         "type": "writer_failed",
                         "sprint": name,
                         "message": exc.message,
-                        "next": "the next tick retries",
+                        "next": "تیک بعدی دوباره تلاش می‌کند",
                     }
                 )
 
@@ -1430,7 +1444,7 @@ def _run_locked(
             {
                 "type": "awaiting_consent_failed",
                 "message": exc.message,
-                "next": "the 09:00 sweep retries",
+                "next": "پویش 09:00 دوباره تلاش می‌کند",
             }
         )
 
@@ -1459,7 +1473,7 @@ def _run_locked(
                     "type": "carry_import_failed",
                     "sprint": name,
                     "message": exc.message,
-                    "next": "the next tick retries; Jira carry is untouched",
+                    "next": "تیک بعدی دوباره تلاش می‌کند؛ انتقال Jira دست‌نخورده است",
                 }
             )
 
@@ -1484,7 +1498,7 @@ def _run_locked(
                 {
                     "type": "announcement_failed",
                     "message": exc.message,
-                    "next": "the next tick retries",
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
                 }
             )
 
@@ -1514,7 +1528,7 @@ def _run_locked(
                     "type": "metrics_snapshot_failed",
                     "sprint": name,
                     "message": exc.message,
-                    "next": "the next tick retries; the vault record is unchanged",
+                    "next": "تیک بعدی دوباره تلاش می‌کند؛ رکورد vault تغییر نکرده است",
                 }
             )
 
@@ -1546,7 +1560,7 @@ def _run_locked(
                 {
                     "type": "anomaly_post_failed",
                     "message": anomaly_post.get("error"),
-                    "next": "the next tick retries",
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
                 }
             )
 

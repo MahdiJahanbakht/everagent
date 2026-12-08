@@ -16,6 +16,13 @@ You are executing the **daily-management-report** skill. This runs automatically
 3. **Actionable blockers.** Every blocker in the report must include a recommended next step.
 4. **Visual clarity.** Include Mermaid diagrams for sprint status and blocker dependencies.
 
+## Language and dates
+
+The report is Persian (`docs/agents/language.md`). Render every date as the
+Gregorian ISO date followed by the Jalali date in parentheses with Persian
+digits — `2026-12-08 (۱۷ آذر)` — and keep identifiers, MR numbers, status
+values and command names in their original Latin form.
+
 ## Procedure
 
 ### Step 1 — Gather Data

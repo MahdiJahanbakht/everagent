@@ -47,7 +47,7 @@ Append a new item to `backlog.md`:
 
 ### Step 3 — Confirm
 
-Reply in Mattermost: "✅ Captured as **BL-<NNN>: <title>**. Run `backlog refine: BL-<NNN>` when you're ready to flesh it out."
+Reply in Mattermost: "✅ ثبت شد: **BL-<NNN>: <title>**. وقتی آماده بودید، `backlog refine: BL-<NNN>` را بزنید."
 
 ### Step 4 — Git Commit & Push
 
@@ -97,7 +97,7 @@ When refinement is complete (all questions answered, admin confirms), update the
 
 ### Step 5 — Confirm & Git
 
-Reply: "✅ **BL-<NNN>** refined and approved. Run `backlog stage: BL-<NNN>` to create the skill and open an MR."
+Reply: "✅ **BL-<NNN>** اصلاح و تأیید شد. برای ساخت مهارت و باز کردن MR، `backlog stage: BL-<NNN>` را بزنید."
 
 Commit: `"Backlog: refine BL-<NNN> — <title>"`
 
@@ -189,7 +189,7 @@ After the admin merges the MR (detected via gateway or manual trigger):
 2. Add the new skill to `00_Agent_System/capabilities.md`
 3. Update `backlog.md` item status to `done`
 4. Commit: `"Activate skill: <skill-name> (BL-<NNN>)"`
-5. Notify admin: "✅ **<skill-name>** is now active."
+5. Notify admin: "✅ **<skill-name>** اکنون فعال است."
 
 ---
 

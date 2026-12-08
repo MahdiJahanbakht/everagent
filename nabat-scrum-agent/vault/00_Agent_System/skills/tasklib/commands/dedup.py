@@ -120,7 +120,7 @@ def _admin_payload(
         "reason": reason,
         "candidates": candidates or [],
         "summary": (
-            f"{task.get('id')} — {task.get('title')} needs a dedup decision "
+            f"{task.get('id')} — {task.get('title')} به تصمیم تکراری‌زدایی نیاز دارد "
             f"({reason})."
         ),
         "choices": list(_CHOICES),
@@ -467,8 +467,8 @@ def search(
         outcome = apply(metadata, identity.actor_role, write=False)
         corpus = outcome["corpus"]
         return envelope.ok(
-            f"dry run: would search dedup for {task_id} "
-            f"({corpus.status}, {len(corpus.candidates)} candidate(s))",
+            f"اجرای آزمایشی: تکراری‌زدایی برای {task_id} جست‌وجو می‌شد "
+            f"({corpus.status}، {len(corpus.candidates)} کاندید)",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -526,21 +526,21 @@ def search(
         ),
     )
     if corpus.status == "clear":
-        message = f"{task_id}: no dedup candidates; the task is clear"
+        message = f"{task_id}: کاندید تکراری ندارد؛ وضعیت تسک clear است"
     elif corpus.status == "escalated":
         message = (
-            f"{task_id} has a hard collision; it is escalated to a manager and "
-            "no developer update is offered"
+            f"{task_id} تداخل سخت دارد؛ به مدیر ارجاع شد و گزینه به‌روزرسانی به "
+            "توسعه‌دهنده پیشنهاد نمی‌شود"
         )
     elif corpus.reason == "jira_unavailable":
         message = (
-            f"{task_id} could not be deduplicated because Jira is unavailable; "
-            "it is held as needs_clarification and never marked clear"
+            f"{task_id} چون Jira در دسترس نیست تکراری‌زدایی نشد؛ در وضعیت "
+            "needs_clarification می‌ماند و هرگز clear نمی‌شود"
         )
     else:
         message = (
-            f"{task_id} has {len(corpus.candidates)} dedup candidate(s); "
-            "the developer must choose new, update, or cancel"
+            f"{task_id} {len(corpus.candidates)} کاندید تکراری دارد؛ "
+            "توسعه‌دهنده باید new، update یا cancel را انتخاب کند"
         )
     return envelope.ok(message, data=data, warnings=warnings)
 
@@ -788,7 +788,7 @@ def resolve(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata, identity.actor_role, write=False)
         return envelope.ok(
-            f"dry run: would record dedup {choice} for {task_id}",
+            f"اجرای آزمایشی: تصمیم تکراری‌زدایی {choice} برای {task_id} ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -821,7 +821,7 @@ def resolve(
     if outcome.get("already"):
         warnings.append(f"{task_id} already has that dedup decision; nothing changed")
         return envelope.ok(
-            f"{task_id} already records dedup {choice}",
+            f"{task_id} از قبل تصمیم تکراری‌زدایی {choice} را دارد",
             data=capture.task_data(
                 path,
                 metadata,
@@ -853,7 +853,7 @@ def resolve(
             ),
         )
         return envelope.ok(
-            f"{task_id} needs a manager decision: {reason}; it stays escalated",
+            f"{task_id} به تصمیم مدیر نیاز دارد: {reason}؛ در وضعیت escalated می‌ماند",
             data=data,
             warnings=warnings,
         )
@@ -868,7 +868,7 @@ def resolve(
         path, metadata, task_id=task_id, extra=_dedup_data(outcome["task"])
     )
     return envelope.ok(
-        f"{task_id} dedup resolved as {outcome['task'].get('dedup_resolution')}",
+        f"تصمیم تکراری‌زدایی برای {task_id} ثبت شد: {outcome['task'].get('dedup_resolution')}",
         data=data,
         warnings=warnings,
     )
@@ -898,7 +898,7 @@ def escalate(
     path = draft_commands.draft_path(vault, sprint_name, developer_name)
     warnings = list(state.warnings)
     reason_key = "requested"
-    rationale = (str(reason).strip() or "developer requested a manager decision")
+    rationale = (str(reason).strip() or "توسعه‌دهنده تصمیم مدیر را خواست")
 
     def apply(metadata: dict[str, Any], role: str, *, write: bool) -> dict[str, Any]:
         task = _task_or_error(metadata, task_id, path)
@@ -938,7 +938,7 @@ def escalate(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata, identity.actor_role, write=False)
         return envelope.ok(
-            f"dry run: would escalate {task_id} to the admins",
+            f"اجرای آزمایشی: {task_id} به ادمین‌ها ارجاع می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -983,7 +983,7 @@ def escalate(
     if outcome["already"]:
         warnings.append(f"{task_id} was already escalated; nothing changed")
     return envelope.ok(
-        f"{task_id} is escalated to a manager; no developer action is needed",
+        f"{task_id} به مدیر ارجاع شد؛ اقدامی از سوی توسعه‌دهنده لازم نیست",
         data=data,
         warnings=warnings,
     )
@@ -1148,7 +1148,7 @@ def decide(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata, write=False)
         return envelope.ok(
-            f"dry run: would record the manager's dedup {choice} for {task_id}",
+            f"اجرای آزمایشی: تصمیم تکراری‌زدایی مدیر ({choice}) برای {task_id} ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1181,7 +1181,7 @@ def decide(
     if outcome.get("already"):
         warnings.append(f"{task_id} already has that decision; nothing changed")
         return envelope.ok(
-            f"{task_id} already records dedup {choice}",
+            f"{task_id} از قبل تصمیم تکراری‌زدایی {choice} را دارد",
             data=capture.task_data(
                 path, metadata, task_id=task_id, extra=_dedup_data(outcome["task"])
             ),
@@ -1195,7 +1195,7 @@ def decide(
             )
         )
     return envelope.ok(
-        f"recorded the manager's dedup decision {choice} for {task_id}",
+        f"تصمیم تکراری‌زدایی مدیر ({choice}) برای {task_id} ثبت شد",
         data=capture.task_data(
             path, metadata, task_id=task_id, extra=_dedup_data(outcome["task"])
         ),
@@ -1226,8 +1226,8 @@ def show(
     log = dedup.load_log(vault, sprint_name, sprint_number=metadata.get("sprint_number"))
     entries = dedup.find_entries(log, task_id)
     return envelope.ok(
-        f"{task_id} dedup is {task.get('dedup_status')} "
-        f"({len(entries)} log entr{'y' if len(entries) == 1 else 'ies'})",
+        f"تکراری‌زدایی {task_id} در وضعیت {task.get('dedup_status')} است "
+        f"({len(entries)} ورودی دفتر)",
         data=capture.task_data(
             path,
             metadata,

@@ -16,8 +16,16 @@ from typing import Any, Mapping
 import yaml
 
 from .. import capacity as engine
-from .. import checkpoint, diagnostics, envelope, feature, locking, model, rbac
+from .. import checkpoint, diagnostics, envelope, feature, language, locking, model, rbac
 from ..errors import TaskError, UsageError
+
+
+def _display_date(value: Any) -> str:
+    """A team-facing date: Gregorian ISO with the Jalali date in parentheses."""
+    try:
+        return language.format_date(date.fromisoformat(str(value)))
+    except (TypeError, ValueError):
+        return str(value)
 from . import draft as draft_commands
 
 SKILL = "task-intake"
@@ -308,8 +316,8 @@ def compute(
         )
         warnings.extend(_warning_messages(result))
         return envelope.ok(
-            f"dry run: capacity for {developer_name} · {sprint_ref['name']} would be "
-            f"{result.snapshot['counts']['capacity_hours']}h",
+            f"اجرای آزمایشی: ظرفیت {developer_name} · {sprint_ref['name']} برابر "
+            f"{result.snapshot['counts']['capacity_hours']}h می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -384,8 +392,8 @@ def compute(
     )
     warnings.extend(_warning_messages(result))
     return envelope.ok(
-        f"Capacity for {developer_name} · {sprint_ref['name']}: {counts['capacity_hours']}h "
-        f"({planned['hours']}h planned, utilization {planned['utilization_pct']})",
+        f"ظرفیت {developer_name} · {sprint_ref['name']}: {counts['capacity_hours']}h "
+        f"({planned['hours']}h برنامه‌ریزی‌شده، بهره‌برداری {planned['utilization_pct']})",
         data=_capacity_data(
             path,
             metadata,
@@ -550,7 +558,8 @@ def declare(
         apply(metadata, identity.actor_role)
         _validate(metadata, path)
         return envelope.ok(
-            f"dry run: would declare {entry['hours']}h off on {entry['date']} for {developer_name}",
+            f"اجرای آزمایشی: {entry['hours']}h مرخصی در {_display_date(entry['date'])} برای "
+            f"{developer_name} ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -604,8 +613,8 @@ def declare(
         )
     )
     return envelope.ok(
-        f"Declared {entry['hours']}h off on {entry['date']} for {developer_name}; "
-        f"capacity is now {metadata.get('capacity_status')}",
+        f"{entry['hours']}h مرخصی برای {developer_name} در {_display_date(entry['date'])} ثبت شد؛ "
+        f"وضعیت ظرفیت اکنون {metadata.get('capacity_status')} است",
         data=_capacity_data(
             path,
             metadata,
@@ -663,7 +672,7 @@ def remove(
         removed = apply(metadata, identity.actor_role)
         _validate(metadata, path)
         return envelope.ok(
-            f"dry run: would remove the declaration on {declared_date.isoformat()}",
+            f"اجرای آزمایشی: اعلام روز مرخصی {_display_date(declared_date)} حذف می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -705,9 +714,12 @@ def remove(
             date=declared_date.isoformat(),
             actor=actor_name,
         )
-        message = f"Removed the declaration on {declared_date.isoformat()}; capacity is now {metadata.get('capacity_status')}"
+        message = (
+            f"اعلام روز مرخصی {_display_date(declared_date)} حذف شد؛ "
+            f"وضعیت ظرفیت اکنون {metadata.get('capacity_status')} است"
+        )
     else:
-        message = f"No declaration on {declared_date.isoformat()}; the Draft is unchanged"
+        message = f"اعلامی برای {_display_date(declared_date)} نیست؛ پیش‌نویس بدون تغییر است"
     return envelope.ok(
         message,
         data=_capacity_data(path, metadata, declared_days_off=metadata.get("declared_days_off")),

@@ -397,8 +397,8 @@ class PendingAnswerTest(IntakeTestCase):
         payload = self.answer_fail("INVALID_HOURS", "3.3", confirm=True)
 
         self.assertIn("multiple of 0.5", payload["message"])
-        self.assertIn("accepted:", payload["message"])
-        self.assertIn("next:", payload["message"])
+        self.assertIn("پذیرفته‌شده:", payload["message"])
+        self.assertIn("قدم بعدی:", payload["message"])
         details = payload["details"]
         self.assertEqual(details["field"], "hours_needed")
         self.assertEqual(details["attempts"], 1)
@@ -443,7 +443,7 @@ class PendingAnswerTest(IntakeTestCase):
     def test_an_over_long_title_on_add_is_rejected_but_the_task_is_kept(self):
         payload = self.add_fail("INVALID_TITLE", "--title", "z" * 300, "--cause", GOOD["cause"])
 
-        self.assertIn("created", payload["message"])
+        self.assertIn("ساخته شد", payload["message"])
         self.assertEqual(payload["data"]["task"]["id"], "jane.doe-T1")
         self.assertIsNone(self.task()["title"])
         self.assertEqual(self.task()["cause"], GOOD["cause"])
@@ -623,7 +623,7 @@ class TaskEditCancelTest(IntakeTestCase):
         again = self.payload(
             self.cancel("--task-id", "jane.doe-T1", "--reason", "again"), 0
         )
-        self.assertIn("already cancelled", again["message"])
+        self.assertIn("از قبل لغو شده", again["message"])
 
         rejected = self.payload(
             self.edit("--task-id", "jane.doe-T1", "--field", "title", "--value", "x"), 2

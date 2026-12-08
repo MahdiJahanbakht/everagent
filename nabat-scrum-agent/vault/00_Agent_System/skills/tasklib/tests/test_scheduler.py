@@ -294,10 +294,10 @@ class DeadlineAndRollTest(SchedulerHarness):
 
         admin_posts = self.dm_history(ADMIN)
         escalation = [
-            post for post in admin_posts if "day-2 escalation" in post["message"]
+            post for post in admin_posts if "ارجاع روز دوم" in post["message"]
         ]
         self.assertEqual(len(escalation), 1, admin_posts)
-        self.assertIn("No submission", escalation[0]["message"])
+        self.assertIn("بدون ارسال", escalation[0]["message"])
         self.assertIn(OTHER, escalation[0]["message"])
         self.assertEqual(self.team_posts(), [])
 
@@ -461,15 +461,15 @@ class EscalationTest(SchedulerHarness):
         escalations = [
             post
             for post in self.dm_history(ADMIN)
-            if "day-2 escalation" in post["message"]
+            if "ارجاع روز دوم" in post["message"]
         ]
         self.assertEqual(len(escalations), 1, self.dm_history(ADMIN))
         message = escalations[0]["message"]
-        self.assertIn("No submission", message)
+        self.assertIn("بدون ارسال", message)
         self.assertIn(OTHER, message)
-        self.assertIn("Awaiting consent", message)
+        self.assertIn("در انتظار تأیید", message)
         self.assertIn(DEVELOPER, message)
-        self.assertIn("not posted to the team channel", message)
+        self.assertIn("در کانال تیم منتشر نشد", message)
 
         # The sweep never decides: the batch is still undecided.
         record = frontmatter.loads(
@@ -552,7 +552,7 @@ class PendingExpiryTest(SchedulerHarness):
         posts = [
             post
             for post in self.dm_history(OTHER)
-            if "question expired" in post["message"]
+            if "منقضی شد" in post["message"]
         ]
         self.assertEqual(len(posts), 1)
 
@@ -560,7 +560,7 @@ class PendingExpiryTest(SchedulerHarness):
         posts = [
             post
             for post in self.dm_history(OTHER)
-            if "question expired" in post["message"]
+            if "منقضی شد" in post["message"]
         ]
         self.assertEqual(len(posts), 1)
 
@@ -576,7 +576,7 @@ class NightlyNudgeTest(SchedulerHarness):
 
         admin_posts = self.dm_history(ADMIN)
         self.assertEqual(len(admin_posts), 1, admin_posts)
-        self.assertIn("review waiting", admin_posts[0]["message"])
+        self.assertIn("در انتظار بازبینی", admin_posts[0]["message"])
         entries = self.entries()
         nudge = entries[f"{SPRINT}:{ADMIN}:awaiting_consent:2026-12-06:0005"]
         self.assertEqual(nudge["state"], "sent")
@@ -594,7 +594,7 @@ class ProvisionalTest(SchedulerHarness):
         admin_posts = [
             post
             for post in self.dm_history(ADMIN)
-            if "provisional sprint Sprint-99" in post["message"]
+            if "Sprint-99" in post["message"] and "ثبت نشده" in post["message"]
         ]
         self.assertEqual(len(admin_posts), 1, self.dm_history(ADMIN))
         ledger = yaml.safe_load(

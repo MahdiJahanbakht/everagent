@@ -318,8 +318,8 @@ class ManagerQueryTest(SnapshotCase):
         self.assertEqual(after, team_before)
         self.assertFalse(
             any(
-                "Process Metrics" in str(post.get("message"))
-                or "Capacity / planned" in str(post.get("message"))
+                "متریک‌های فرایند" in str(post.get("message"))
+                or "ظرفیت / برنامه‌ریزی‌شده" in str(post.get("message"))
                 for post in after
             )
         )
@@ -352,13 +352,13 @@ class MetricsReportTest(SnapshotCase):
             ).metadata
         )
         text = "\n".join(entry["text"] for entry in record["report_log"])
-        self.assertIn("## Process Metrics (management)", text)
-        self.assertIn("Capacity / planned / utilization", text)
-        self.assertIn("Tasks planned / written / carried / done", text)
-        self.assertIn("Writes succeeded / failed / partial / stuck / gated", text)
-        self.assertIn("## Pending fault proposals", text)
-        self.assertIn("_Admin-only._", text)
-        self.assertIn("_None._", text)
+        self.assertIn("## متریک‌های فرایند (مدیریتی)", text)
+        self.assertIn("ظرفیت / برنامه‌ریزی‌شده / بهره‌برداری", text)
+        self.assertIn("تسک‌ها برنامه‌ریزی‌شده / نوشته‌شده / منتقل‌شده / انجام‌شده", text)
+        self.assertIn("نوشتن‌ها: موفق / ناموفق / ناقص / گیرکرده / دروازه‌شده", text)
+        self.assertIn("## پیشنهادهای ایراد در انتظار", text)
+        self.assertIn("_فقط ادمین._", text)
+        self.assertIn("—", text)
 
     def test_daily_report_lists_only_crossed_exception_rows(self):
         snapshot = {
@@ -500,20 +500,20 @@ class MetricsReportTest(SnapshotCase):
         data = payload["data"]
         section = data["section"]
         self.assertEqual(data["sprint"], OLD)
-        self.assertIn("## Process Metrics (management)", section)
-        self.assertIn("last 48h movement", section)
-        self.assertIn("| Metric | Team total | Δ48h |", section)
+        self.assertIn("## متریک‌های فرایند (مدیریتی)", section)
+        self.assertIn("حرکت 48 ساعت گذشته", section)
+        self.assertIn("| متریک | جمع تیم | Δ48h |", section)
         self.assertEqual([row["developer"] for row in data["exceptions"]], [OTHER])
         self.assertIn(OTHER, section)
         self.assertNotIn(DEVELOPER, section)
         for signal in (
-            "intake deadline missed",
-            "review escalated",
-            "send-backs >= 2",
-            "peer expired",
-            "carry unclarified",
-            "write stuck",
-            "fault recorded",
+            "مهلت دریافت از دست رفته",
+            "بازبینی ارجاع شده",
+            "بازگشت برای اصلاح ≥ 2",
+            "درخواست همتا منقضی",
+            "انتقال در انتظار شفاف‌سازی",
+            "نوشتن گیرکرده",
+            "ایراد ثبت‌شده",
         ):
             self.assertIn(signal, section)
         self.assertNotIn("ranking:", section.lower())

@@ -215,7 +215,7 @@ def add(
         warnings.extend(build_warnings)
         task_id = apply(metadata)
         return envelope.ok(
-            f"dry run: would add {task_id} to {sprint_ref.name}",
+            f"اجرای آزمایشی: {task_id} به {sprint_ref.name} اضافه می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -273,7 +273,7 @@ def add(
         details = _invalid_details(invalid, task_id)
         first = details["field"]
         message = (
-            f"task {task_id} was created, but {intake.failure_message(invalid[first], task_id=task_id)}"
+            f"تسک {task_id} ساخته شد، اما {intake.failure_message(invalid[first], task_id=task_id)}"
         )
         details.update(
             {
@@ -290,11 +290,11 @@ def add(
         next_line = (
             question["question"]
             if question["task_id"] == task_id
-            else f"next for {question['task_id']}: {question['question']}"
+            else f"بعدی برای {question['task_id']}: {question['question']}"
         )
-        message = f"Added {task_id} to {sprint_ref.name}; {next_line}"
+        message = f"{task_id} به {sprint_ref.name} اضافه شد؛ {next_line}"
     else:
-        message = f"Added {task_id} to {sprint_ref.name}; the task is ready"
+        message = f"{task_id} به {sprint_ref.name} اضافه شد؛ تسک آماده است"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -320,18 +320,18 @@ def list_tasks(
     active = [task for task in data["tasks"] if task["state"] != "cancelled"]
     missing = data["missing_fields"]
     if not active:
-        summary = "no tasks yet"
+        summary = "هنوز تسکی نیست"
     else:
         summary = (
-            f"{len(active)} task(s): "
+            f"{len(active)} تسک: "
             + ", ".join(f"{task['id']} {task['state']}" for task in active)
         )
         if missing:
-            summary += "; missing " + "; ".join(
+            summary += "؛ ناقص " + "; ".join(
                 f"{task_id}: {', '.join(fields)}" for task_id, fields in missing.items()
             )
     return envelope.ok(
-        f"{developer_name} · {sprint_name} is {data['derived_state']} — {summary}",
+        f"{developer_name} · {sprint_name} در وضعیت {data['derived_state']} است — {summary}",
         data=data,
     )
 
@@ -561,7 +561,7 @@ def edit(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata, identity.actor_role)
         return envelope.ok(
-            f"dry run: would set {field} on {task_id}",
+            f"اجرای آزمایشی: {field} روی {task_id} تنظیم می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -591,7 +591,7 @@ def edit(
         decision = outcome["frozen"]
         return envelope.failure(
             decision.code or "DRAFT_FROZEN",
-            decision.message or "the task is frozen while the review batch is open",
+            decision.message or "تسک تا وقتی دسته بازبینی باز است قفل است",
             details={
                 "task_id": task_id,
                 "field": field,
@@ -613,11 +613,11 @@ def edit(
     )
     if data["task"] and data["task"]["missing_fields"]:
         message = (
-            f"Updated {task_id} {field}; missing: "
+            f"{task_id} {field} به‌روزرسانی شد؛ ناقص: "
             + ", ".join(data["task"]["missing_fields"])
         )
     else:
-        message = f"Updated {task_id} {field}"
+        message = f"{task_id} {field} به‌روزرسانی شد"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -709,7 +709,7 @@ def cancel(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata, identity.actor_role)
         return envelope.ok(
-            f"dry run: would cancel {task_id}",
+            f"اجرای آزمایشی: {task_id} لغو می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -738,7 +738,7 @@ def cancel(
         decision = outcome["frozen"]
         return envelope.failure(
             decision.code or "DRAFT_FROZEN",
-            decision.message or "the task is frozen while the review batch is open",
+            decision.message or "تسک تا وقتی دسته بازبینی باز است قفل است",
             details={
                 "task_id": task_id,
                 "field": "state",
@@ -755,10 +755,10 @@ def cancel(
                 vault, developer=developer_name, sprint=sprint_name, event="task cancelled"
             )
         )
-        message = f"Cancelled {task_id}; planned hours are now {metadata.get('planned_hours')}"
+        message = f"{task_id} لغو شد؛ ساعت برنامه‌ریزی‌شده اکنون {metadata.get('planned_hours')} است"
     else:
         warnings.append(f"task {task_id} was already cancelled; nothing changed")
-        message = f"Task {task_id} is already cancelled; the Draft is unchanged"
+        message = f"تسک {task_id} از قبل لغو شده است؛ پیش‌نویس بدون تغییر است"
     return envelope.ok(
         message,
         data=capture.task_data(path, metadata, task_id=task_id),
@@ -784,7 +784,7 @@ def _resolve_assignee_name(
     if not value:
         raise UsageError(
             "--assignee is required",
-            details={"accepted": "a mapped developer username"},
+            details={"accepted": "یک نام کاربری ثبت‌شده توسعه‌دهنده"},
         )
     if value in mapping:
         return value
@@ -910,18 +910,18 @@ def _render_assignment_dm(
     task_id = str(task.get("id"))
     developer = str(task.get("assignee"))
     lines = [
-        f"Task {task_id} assigned by {admin_display}",
-        f"You are asked to own: {task.get('title')}",
+        f"تسک {task_id} از طرف {admin_display} به شما واگذار شد",
+        f"از شما خواسته شده این کار را بر عهده بگیرید: {task.get('title')}",
         "",
-        f"Hours: {_hours_text(task.get('hours_needed'))}",
+        f"ساعت: {_hours_text(task.get('hours_needed'))}",
         "",
-        "Cause",
+        "علت",
         str(task.get("cause") or "—"),
         "",
-        "Proposed solution",
+        "راه‌حل پیشنهادی",
         str(task.get("proposed_solution") or "—"),
         "",
-        "Acceptance criteria",
+        "معیارهای پذیرش",
     ]
     lines.extend(f"- {criterion}" for criterion in criteria)
     lines.extend(
@@ -929,15 +929,15 @@ def _render_assignment_dm(
             "",
             peer_engine.render_capacity_preview(preview),
             "",
-            "This task stays out of Jira until you confirm it. Confirming is your content "
-            "check; the manager's creation is the consent. It does not consent to an overload.",
+            "این تسک تا تأیید شما وارد Jira نمی‌شود. تأیید شما یعنی بررسی محتوا؛ ساخت "
+            "تسک توسط مدیر همان تأیید است. این تأیید به اضافه‌بار رضایت نمی‌دهد.",
             "",
-            f"Confirm: task confirm --sprint {sprint} --developer {developer} --task-id {task_id}",
-            f'Request change: task request-change --sprint {sprint} --developer {developer} '
+            f"تأیید: task confirm --sprint {sprint} --developer {developer} --task-id {task_id}",
+            f'درخواست تغییر: task request-change --sprint {sprint} --developer {developer} '
             f'--task-id {task_id} --note "<what should change>"',
-            f'Decline: task decline --sprint {sprint} --developer {developer} '
+            f'رد: task decline --sprint {sprint} --developer {developer} '
             f'--task-id {task_id} --reason "<why>"',
-            f"ref: nabat-assign/{task_id}",
+            f"مرجع: nabat-assign/{task_id}",
         ]
     )
     return "\n".join(lines)
@@ -1126,7 +1126,7 @@ def assign(
                     "sprint": sprint_name,
                     "declined_task_id": duplicate.get("id"),
                     "reason": "assignee_declined",
-                    "accepted": "different content or another assignee",
+                    "accepted": "محتوای متفاوت یا مسئول دیگر",
                 },
             )
         task["dedup_status"] = "clear"
@@ -1188,7 +1188,7 @@ def assign(
         task = intake.find_task(metadata, task_id) or {}
         preview = peer_engine.projected_capacity(metadata, 0)
         return envelope.ok(
-            f"dry run: would assign {task_id} to {assignee_name} · {sprint_name}",
+            f"اجرای آزمایشی: {task_id} به {assignee_name} · {sprint_name} واگذار می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1279,10 +1279,10 @@ def assign(
                 )
         if send:
             manager_text = (
-                f"Assigned {task_id} to {assignee_name}: {stored.get('title')} "
+                f"تسک {task_id} به {assignee_name} واگذار شد: {stored.get('title')} "
                 f"({_hours_text(stored.get('hours_needed'))}).\n"
-                "The assignee was asked to confirm, request a change, or decline. "
-                "No Jira issue exists until the assignee confirms."
+                "از مسئول خواسته شد تأیید کند، تغییر بخواهد یا رد کند. "
+                "تا تأیید مسئول هیچ ایشویی در Jira ساخته نمی‌شود."
             )
             _send_dm(admin_name, manager_text, warnings=warnings, what="manager notification")
 
@@ -1311,8 +1311,8 @@ def assign(
             }
         )
     return envelope.ok(
-        f"Assigned {task_id} to {assignee_name} · {sprint_name}; "
-        + ("creation is the confirmation" if self_assigned else "waiting for the assignee"),
+        f"{task_id} به {assignee_name} · {sprint_name} واگذار شد؛ "
+        + ("ساخت همان تأیید است" if self_assigned else "در انتظار مسئول"),
         data=data,
         warnings=warnings,
     )
@@ -1385,7 +1385,7 @@ def decline(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata)
         return envelope.ok(
-            f"dry run: would decline {task_id}",
+            f"اجرای آزمایشی: {task_id} رد می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1417,13 +1417,13 @@ def decline(
         if creator and creator != developer_name:
             _send_dm(
                 creator,
-                f"{developer_name} declined {task_id} in {sprint_name}: {text}\n"
-                "The task is cancelled and cannot be re-created for this assignee this sprint.",
+                f"{developer_name} تسک {task_id} را در {sprint_name} رد کرد: {text}\n"
+                "تسک لغو شد و در این اسپرینت برای این مسئول دوباره ساخته نمی‌شود.",
                 warnings=warnings,
                 what="decline notification",
             )
     return envelope.ok(
-        f"{developer_name} declined {task_id}; it is cancelled with assignee_declined",
+        f"{developer_name} تسک {task_id} را رد کرد؛ با assignee_declined لغو شد",
         data=capture.task_data(path, metadata, task_id=task_id),
         warnings=warnings,
     )
@@ -1722,7 +1722,7 @@ def confirm(
             else "no_change"
         )
         return envelope.ok(
-            f"dry run: would {action.replace('_', ' ')} {task_id}",
+            f"اجرای آزمایشی: عملیات {action} روی {task_id}",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1752,13 +1752,14 @@ def confirm(
     if outcome["missing"]:
         return envelope.failure(
             "TASK_INCOMPLETE",
-            f"{task_id} still needs {', '.join(outcome['missing'])} before you can confirm it",
+            f"{task_id} هنوز به {', '.join(outcome['missing'])} نیاز دارد؛ پیش از تأیید آن را کامل کنید",
             details={
                 "task_id": task_id,
                 "missing_fields": outcome["missing"],
                 "question": capture.question_for(metadata, task_id),
                 "next_action": (
-                    f"send the missing {outcome['missing'][0]} with `pending answer --value <value> --confirm`"
+                    f"{outcome['missing'][0]} ناقص را با "
+                    "`pending answer --value <value> --confirm` بفرستید"
                 ),
                 "revision": metadata.get("revision"),
             },
@@ -1769,7 +1770,7 @@ def confirm(
     if outcome["already"]:
         warnings.append(f"task {task_id} was already confirmed; nothing changed")
         return envelope.ok(
-            f"{task_id} is already confirmed and {outcome['task'].get('state')}",
+            f"{task_id} از قبل تأیید شده و در وضعیت {outcome['task'].get('state')} است",
             data=capture.task_data(path, metadata, task_id=task_id),
             warnings=warnings,
         )
@@ -1788,11 +1789,11 @@ def confirm(
         )
         gate = (stored.get("jira") or {}).get("gate_reason")
         message = (
-            f"{developer_name} confirmed {task_id}; it is approved"
-            + (f" and gated on {gate}" if gate else "")
+            f"{developer_name} تسک {task_id} را تأیید کرد؛ تأیید شد"
+            + (f" و به {gate} گره خورد" if gate else "")
         )
         if write is not None:
-            message += f"; immediate write {write.get('status')}"
+            message += f"؛ نوشتن فوری {write.get('status')}"
         return envelope.ok(message, data=data, warnings=warnings)
 
     if outcome["became_ready"]:
@@ -1802,7 +1803,7 @@ def confirm(
             )
         )
     return envelope.ok(
-        f"{developer_name} confirmed {task_id}; it is {outcome['task'].get('state')}",
+        f"{developer_name} تسک {task_id} را تأیید کرد؛ وضعیت {outcome['task'].get('state')}",
         data=capture.task_data(path, metadata, task_id=task_id),
         warnings=warnings,
     )
@@ -1882,7 +1883,7 @@ def request_change(
         metadata, _body = draft_commands.load_draft(path)
         outcome = apply(metadata)
         return envelope.ok(
-            f"dry run: would request a change to {task_id}",
+            f"اجرای آزمایشی: برای {task_id} درخواست تغییر ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1914,14 +1915,14 @@ def request_change(
         if creator and creator != developer_name:
             _send_dm(
                 creator,
-                f"{developer_name} requested a change to {task_id} in {sprint_name}: "
+                f"{developer_name} برای {task_id} در {sprint_name} درخواست تغییر داد: "
                 f"{str(note).strip()}\n"
-                "The task stayed drafting; correct its content and the assignee confirms it.",
+                "تسک در وضعیت drafting ماند؛ محتوایش را اصلاح کنید تا مسئول تأیید کند.",
                 warnings=warnings,
                 what="change-request notification",
             )
     return envelope.ok(
-        f"recorded the change request on {task_id}; it stays drafting until you confirm",
+        f"درخواست تغییر روی {task_id} ثبت شد؛ تا تأیید شما در drafting می‌ماند",
         data=capture.task_data(
             path, metadata, task_id=task_id, question=capture.question_for(metadata, task_id)
         ),

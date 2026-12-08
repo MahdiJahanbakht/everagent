@@ -57,7 +57,7 @@ def run(
     data = _data(payload, ran=not payload.get("locked"))
     if effective_dry_run:
         return envelope.ok(
-            "dry run: the lifecycle tick is planned; nothing was written or sent",
+            "اجرای آزمایشی: تیک چرخه عمر برنامه‌ریزی شد؛ چیزی نوشته یا ارسال نشد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": data},
@@ -65,7 +65,7 @@ def run(
         )
     if payload.get("locked"):
         return envelope.ok(
-            "lifecycle tick skipped: another scheduler holds the global lock",
+            "تیک چرخه عمر رد شد: زمان‌بند دیگری قفل سراسری را در دست دارد",
             data={**data, "mode": state.mode},
         )
     counts = {
@@ -95,11 +95,11 @@ def run(
         "anomalies": len(data.get("anomalies") or []),
     }
     message = (
-        f"lifecycle tick: {counts['transitions']} transition(s), "
-        f"{counts['carry_closed']} carry close(s), "
-        f"{counts['migrations']} migration(s), {counts['written']} written, "
-        f"{counts['imported']} imported, {counts['announcements']} announcement(s), "
-        f"{counts['anomalies']} anomaly(ies)"
+        f"تیک چرخه عمر: {counts['transitions']} گذار، "
+        f"{counts['carry_closed']} بستن انتقال، "
+        f"{counts['migrations']} مهاجرت Jira، {counts['written']} نوشته‌شده، "
+        f"{counts['imported']} واردشده، {counts['announcements']} اعلام، "
+        f"{counts['anomalies']} ایراد"
     )
     return envelope.ok(
         message,
@@ -137,7 +137,7 @@ def catch_up(
     )
     if not due:
         return envelope.ok(
-            f"lifecycle catch-up not needed ({decision.get('reason')})",
+            f"تیک نگه‌داشت لازم نیست ({decision.get('reason')})",
             data={
                 "ran": False,
                 "reason": reason,
@@ -159,7 +159,7 @@ def catch_up(
     data["reason"] = reason
     if effective_dry_run:
         return envelope.ok(
-            "dry run: the lifecycle catch-up is planned; nothing was written or sent",
+            "اجرای آزمایشی: تیک نگه‌داشت برنامه‌ریزی شد؛ چیزی نوشته یا ارسال نشد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": data},
@@ -167,11 +167,11 @@ def catch_up(
         )
     if payload.get("locked"):
         return envelope.ok(
-            "lifecycle catch-up skipped: another scheduler holds the global lock",
+            "تیک نگه‌داشت رد شد: زمان‌بند دیگری قفل سراسری را در دست دارد",
             data={**data, "mode": state.mode},
         )
     return envelope.ok(
-        f"lifecycle catch-up ran ({decision.get('reason')})",
+        f"تیک نگه‌داشت اجرا شد ({decision.get('reason')})",
         data={**data, "mode": state.mode},
         warnings=list(payload.get("warnings") or []),
     )
@@ -197,8 +197,8 @@ def status(vault: Path, *, config_path: str | None = None) -> envelope.Envelope:
     )
     warnings = list(state.warnings) + list(ledger.warnings)
     return envelope.ok(
-        f"lifecycle tick state: {stored.get('last_tick_result') or 'never run'} "
-        f"(mode {state.mode}); reminder ledger: {len(data.get('sprints') or [])} sprint(s)",
+        f"وضعیت تیک چرخه عمر: {stored.get('last_tick_result') or 'هنوز اجرا نشده'} "
+        f"(حالت {state.mode})؛ دفتر اعلان: {len(data.get('sprints') or [])} اسپرینت",
         data=data,
         warnings=warnings,
     )

@@ -671,7 +671,7 @@ def create(
             else peer.request_summary(peer.find_request(metadata, outcome["request_id"]))
         )
         return envelope.ok(
-            f"dry run: would create peer request {outcome['request_id']} for {target_name}",
+            f"اجرای آزمایشی: درخواست همتا {outcome['request_id']} برای {target_name} ساخته می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -705,7 +705,7 @@ def create(
         outcome = apply(metadata, write_log=True)
         if outcome["cancelled"]:
             return envelope.ok(
-                f"peer request cancelled by the dedup choice; nothing was created for {target_name}",
+                f"درخواست همتا با انتخاب تکراری‌زدایی لغو شد؛ چیزی برای {target_name} ساخته نشد",
                 data={
                     "request": None,
                     "dedup": outcome["corpus"].to_data(),
@@ -738,8 +738,8 @@ def create(
             f"{peer._iso(outcome['delivery'])}"
         )
     return envelope.ok(
-        f"peer request {outcome['request_id']} saved for {target_name}; "
-        + ("the DM was sent" if delivered else f"delivery is due at {peer._iso(outcome['delivery'])}"),
+        f"درخواست همتا {outcome['request_id']} برای {target_name} ذخیره شد؛ "
+        + ("پیام مستقیم فرستاده شد" if delivered else f"ارسال در {peer._iso(outcome['delivery'])} سررسید است"),
         data={
             "path": str(path),
             "sprint": context["name"],
@@ -1060,7 +1060,7 @@ def _accept_dry_run(
         else model.next_task_id(target, metadata.get("tasks") or [])
     )
     return envelope.ok(
-        f"dry run: would create {task_id} in {target}'s Draft from {request.get('id')}",
+        f"اجرای آزمایشی: {task_id} در پیش‌نویس {target} از {request.get('id')} ساخته می‌شد",
         code="DRY_RUN",
         dry_run=True,
         details={
@@ -1118,7 +1118,7 @@ def accept(
             existing = _task_for_request(target_metadata, request_id)
         if existing is not None or request.get("task_id"):
             return envelope.ok(
-                f"peer request {request_id} is already accepted",
+                f"درخواست همتا {request_id} از قبل پذیرفته شده است",
                 data={
                     "request": peer.request_summary(request),
                     "task": intake.task_summary(existing, developer=target)
@@ -1163,7 +1163,7 @@ def accept(
         )
     )
     return envelope.ok(
-        f"{target} accepted {request_id}; {data['task']['id']} is ready in their Draft",
+        f"{target} {request_id} را پذیرفت؛ {data['task']['id']} در پیش‌نویس او آماده است",
         data=data,
         warnings=warnings,
     )
@@ -1240,7 +1240,7 @@ def counter(
 
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would counter {request_id} with {peer._hours(fields['hours_needed'])}",
+            f"اجرای آزمایشی: پیشنهاد متقابل {peer._hours(fields['hours_needed'])} روی {request_id} ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1319,8 +1319,8 @@ def counter(
     else:
         warnings.append(f"the counter DM is due at {peer._iso(delivery)}")
     return envelope.ok(
-        f"{target} countered {request_id} with {peer._hours(fields['hours_needed'])}; "
-        f"{creator} must accept or withdraw by {peer._iso(deadline)}",
+        f"{target} روی {request_id} پیشنهاد متقابل {peer._hours(fields['hours_needed'])} داد؛ "
+        f"{creator} باید تا {peer._iso(deadline)} بپذیرد یا انصراف دهد",
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),
@@ -1370,7 +1370,7 @@ def accept_counter(
         )
     if request.get("state") in peer.ACCEPTED_STATES:
         return envelope.ok(
-            f"peer request {request_id} is already accepted",
+            f"درخواست همتا {request_id} از قبل پذیرفته شده است",
             data={"request": peer.request_summary(request), "idempotent": True},
         )
     if request.get("state") != "target_countered":
@@ -1431,8 +1431,8 @@ def accept_counter(
         )
     )
     return envelope.ok(
-        f"{creator} accepted {target}'s counter on {request_id}; "
-        f"{data['task']['id']} is ready in {target}'s Draft",
+        f"{creator} پیشنهاد متقابل {target} را روی {request_id} پذیرفت؛ "
+        f"{data['task']['id']} در پیش‌نویس {target} آماده است",
         data=data,
         warnings=warnings,
     )
@@ -1471,7 +1471,7 @@ def decline(
     )
     if request.get("state") == "target_declined":
         return envelope.ok(
-            f"peer request {request_id} is already declined; nothing changed",
+            f"درخواست همتا {request_id} از قبل رد شده است؛ چیزی تغییر نکرد",
             data={"request": peer.request_summary(request, reveal_decline=True)},
         )
     if request.get("state") != "pending_target":
@@ -1484,7 +1484,7 @@ def decline(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would decline {request_id}",
+            f"اجرای آزمایشی: {request_id} رد می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1530,7 +1530,7 @@ def decline(
         capture.finish(metadata, actor=identity.actor.username, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     return envelope.ok(
-        f"{target} declined {request_id}; the request is closed and cannot be re-sent this sprint",
+        f"{target} {request_id} را رد کرد؛ درخواست بسته شد و این اسپرینت دوباره فرستاده نمی‌شود",
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),
@@ -1572,7 +1572,7 @@ def withdraw(
     )
     if request.get("state") == "cancelled":
         return envelope.ok(
-            f"peer request {request_id} is already cancelled; nothing changed",
+            f"درخواست همتا {request_id} از قبل لغو شده است؛ چیزی تغییر نکرد",
             data={"request": peer.request_summary(request)},
         )
     if request.get("state") in peer.ACCEPTED_STATES or request.get("task_id"):
@@ -1591,7 +1591,7 @@ def withdraw(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would withdraw {request_id}",
+            f"اجرای آزمایشی: {request_id} پس گرفته می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -1643,7 +1643,7 @@ def withdraw(
         capture.finish(metadata, actor=identity.actor.username, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     return envelope.ok(
-        f"peer request {request_id} withdrawn; it no longer waits on {request.get('target')}",
+        f"درخواست همتا {request_id} پس گرفته شد؛ دیگر منتظر {request.get('target')} نیست",
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),
@@ -1754,7 +1754,7 @@ def status(
         at = model.now_iso()
         if effective_dry_run:
             return envelope.ok(
-                f"dry run: would cancel {request_id} ({reason})",
+                f"اجرای آزمایشی: {request_id} لغو می‌شد ({reason})",
                 code="DRY_RUN",
                 dry_run=True,
                 details={
@@ -1812,11 +1812,11 @@ def status(
         reveal_decline=viewer_is_target or admin,
     )
     if reason is not None:
-        message = f"peer request {request_id} is cancelled ({reason})"
+        message = f"درخواست همتا {request_id} لغو شده است ({reason})"
     else:
-        message = f"peer request {request_id} is {request.get('state')}"
+        message = f"درخواست همتا {request_id} در وضعیت {request.get('state')} است"
         if request.get("deadline_at") and peer.is_open(request):
-            message += f"; deadline {request.get('deadline_at')}"
+            message += f"؛ مهلت {request.get('deadline_at')}"
     return envelope.ok(
         message,
         data={
@@ -2029,7 +2029,7 @@ def override(
         capacity_hours = capacity.get("capacity_hours")
         would_gate = bool(capacity_hours is not None and planned > float(capacity_hours))
         return envelope.ok(
-            f"dry run: would override {request_id} and create {task_id} for {target}",
+            f"اجرای آزمایشی: {request_id} جایگزین می‌شد و {task_id} برای {target} ساخته می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2164,8 +2164,8 @@ def override(
         )
     )
     return envelope.ok(
-        f"{admin_name} overrode {request_id}; {task.get('id')} is approved in "
-        f"{target}'s Draft" + (" and still needs overload consent" if gate_reason else ""),
+        f"{admin_name} {request_id} را جایگزین کرد؛ {task.get('id')} در "
+        f"پیش‌نویس {target} تأیید شد" + (" و هنوز تأیید اضافه‌بار می‌خواهد" if gate_reason else ""),
         data={
             "path": str(target_path),
             "creator_path": str(creator_path),
@@ -2231,7 +2231,7 @@ def extend(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would extend {request_id} to {peer._iso(deadline)}",
+            f"اجرای آزمایشی: مهلت {request_id} تا {peer._iso(deadline)} تمدید می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2284,8 +2284,8 @@ def extend(
         capture.validate_and_save(creator_path, metadata)
     reminder_due = deadline.replace(hour=9, minute=0, second=0, microsecond=0)
     return envelope.ok(
-        f"{admin_name} extended {request_id} to {peer._iso(deadline)}; the target "
-        f"is reminded at {peer._iso(reminder_due)}",
+        f"{admin_name} مهلت {request_id} را تا {peer._iso(deadline)} تمدید کرد؛ "
+        f"در {peer._iso(reminder_due)} به هدف یادآوری می‌شود",
         data={
             "path": str(creator_path),
             "sprint": context["name"],
@@ -2329,7 +2329,7 @@ def cancel(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would cancel {request_id}",
+            f"اجرای آزمایشی: {request_id} لغو می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2370,7 +2370,7 @@ def cancel(
         capture.finish(metadata, actor=admin_name, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     return envelope.ok(
-        f"{admin_name} cancelled {request_id}: {text}",
+        f"{admin_name} {request_id} را لغو کرد: {text}",
         data={
             "path": str(creator_path),
             "sprint": context["name"],
@@ -2426,7 +2426,7 @@ def question(
     warnings = list(state.warnings)
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would relay a question on {request_id}",
+            f"اجرای آزمایشی: پرسشی روی {request_id} بازگو می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2475,7 +2475,7 @@ def question(
         delivered = False
         warnings.append(f"the question was recorded but the DM to {creator} failed ({exc})")
     return envelope.ok(
-        f"question on {request_id} relayed to {creator}; the deadline is unchanged",
+        f"پرسش روی {request_id} برای {creator} بازگو شد؛ مهلت تغییری نکرده است",
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),

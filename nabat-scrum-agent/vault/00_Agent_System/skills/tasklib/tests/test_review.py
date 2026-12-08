@@ -220,8 +220,8 @@ class ActiveSetAndReadinessTest(ReviewHarness):
         self.assertIn(DEVELOPER, developers)
         self.assertEqual(payload["data"]["batches"], [])
         text = self.report_text()
-        self.assertIn("Ready — no tasks", text)
-        self.assertNotIn("Decision: `accept jane.doe`", text)
+        self.assertIn("آماده — بدون تسک", text)
+        self.assertNotIn("تصمیم: `accept jane.doe`", text)
         self.assertEqual(self.review_record().get("batches"), [])
 
     def test_not_ready_developer_is_an_exception_and_ready_subset_sends_at_fallback(self):
@@ -235,7 +235,7 @@ class ActiveSetAndReadinessTest(ReviewHarness):
         exceptions = self.review_record()["primary_report"]["exceptions"]
         self.assertEqual(exceptions[0]["developer"], OTHER)
         self.assertEqual(exceptions[0]["kind"], "not_ready")
-        self.assertIn("not ready", self.report_text())
+        self.assertIn(OTHER, self.report_text())
 
     def test_capacity_pending_developer_is_an_exception(self):
         self.seed_no_tasks(OTHER)
@@ -305,7 +305,7 @@ class SendMomentTest(ReviewHarness):
         admin_dms = [item for item in history if item.get("recipient") == ADMIN]
         self.assertEqual(len(admin_dms), 1)
         message = admin_dms[0]["message"]
-        self.assertIn("primary report", message)
+        self.assertIn("گزارش اصلی", message)
         self.assertIn("accept <developer>", message)
         self.assertNotIn("##", message)
         self.assertIn(
@@ -401,7 +401,7 @@ class BatchTest(ReviewHarness):
         self.assertEqual(
             record["primary_report"]["message_id"], "post-abc"
         )
-        self.assertIn("supplemental", self.report_text("supplemental_report").lower())
+        self.assertIn("بازبینی تکمیلی", self.report_text("supplemental_report"))
 
     def test_freeze_only_the_batch_tasks(self):
         self.seed(DEVELOPER, [self.task(DEVELOPER, 1)])
@@ -600,9 +600,9 @@ class ReportContentTest(ReviewHarness):
         self.open_ok()
 
         text = self.report_text()
-        self.assertIn(f"Sprint: {SPRINT}", text)
-        self.assertIn("developers 1", text)
-        self.assertIn("Overload: 1", text)
+        self.assertIn(f"اسپرینت: {SPRINT}", text)
+        self.assertIn("توسعه‌دهنده‌ها 1", text)
+        self.assertIn("اضافه‌بار: 1", text)
         self.assertIn("overload", text)
         self.assertIn("carried", text)
         self.assertIn("self_consented", text)
@@ -616,7 +616,7 @@ class ReportContentTest(ReviewHarness):
             "`status`",
         ):
             self.assertIn(command, text)
-        self.assertIn("There is no auto-approval.", text)
+        self.assertIn("تأیید خودکار وجود ندارد.", text)
 
 
 class ExemptAndDryRunTest(ReviewHarness):
@@ -665,7 +665,7 @@ class TransportFailureTest(ReviewHarness):
         record = self.review_record()
         self.assertEqual(len(record["batches"]), 1)
         self.assertIsNone(record["primary_report"]["message_id"])
-        self.assertIn("manager review", self.report_text())
+        self.assertIn("بازبینی مدیر", self.report_text())
         metadata, _body = self.read_draft(SPRINT, DEVELOPER)
         self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
 

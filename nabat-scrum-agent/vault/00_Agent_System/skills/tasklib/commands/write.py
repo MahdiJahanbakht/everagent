@@ -117,8 +117,8 @@ def write(
             else "legacy_sprint_kickoff"
         )
         return envelope.ok(
-            f"{context.name} is owned by the legacy sprint-kickoff path; "
-            "the task writer skipped it",
+            f"اسپرینت {context.name} در مسیر قدیمی sprint-kickoff است؛ "
+            "نویسنده تسک آن را نادیده گرفت",
             data={
                 "sprint": context.name,
                 "sprint_number": context.number,
@@ -240,7 +240,7 @@ def write(
             for call in (result.planned_calls or [])
         ]
         return envelope.ok(
-            f"dry run: would write {len(results)} task(s) to Jira · {context.name}",
+            f"اجرای آزمایشی: {len(results)} تسک در Jira نوشته می‌شد · {context.name}",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": calls},
@@ -269,9 +269,9 @@ def write(
             "a permission failure stopped the write run; the next run probes the endpoint"
         )
     return envelope.ok(
-        f"Jira write for {context.name}: {counts['written']} written, "
-        f"{counts['partial']} partial, {counts['gated']} gated, "
-        f"{counts['blocked']} blocked, {counts['failed']} failed, "
+        f"نوشتن Jira برای {context.name}: {counts['written']} written · "
+        f"{counts['partial']} partial · {counts['gated']} gated · "
+        f"{counts['blocked']} blocked · {counts['failed']} failed · "
         f"{counts['cancelled']} cancelled",
         data={
             "sprint": context.name,
@@ -356,9 +356,9 @@ def write_all(
         runs.append({"sprint": name, "counts": counts,
                      "results": data.get("results") or []})
     message = (
-        f"dry run: {len(runs)} registered sprint(s), "
-        f"{totals['gated']} gated, {totals['blocked']} blocked, "
-        f"{totals['failed']} failed; nothing was written"
+        f"اجرای آزمایشی: {len(runs)} اسپرینت ثبت‌شده، "
+        f"{totals['gated']} gated، {totals['blocked']} blocked، "
+        f"{totals['failed']} failed؛ چیزی نوشته نشد"
     )
     return envelope.ok(
         message,
@@ -413,7 +413,7 @@ def show(
         if isinstance(batch, Mapping)
     ]
     return envelope.ok(
-        f"Jira write state for {context.name}",
+        f"وضعیت نوشتن Jira برای {context.name}",
         data={
             "sprint": context.name,
             "sprint_number": context.number,
@@ -593,9 +593,9 @@ def audit(
         },
     }
     return envelope.ok(
-        f"task audit for {context['name']}: {len(rows)} task(s), "
-        f"{data['counts']['consent_mismatch']} consent mismatch(es), "
-        f"{data['counts']['marker_mismatch']} marker mismatch(es)",
+        f"حسابرسی تسک برای {context['name']}: {len(rows)} تسک، "
+        f"{data['counts']['consent_mismatch']} عدم‌تطبیق تأیید، "
+        f"{data['counts']['marker_mismatch']} عدم‌تطبیق نشانگر",
         data=data,
         warnings=warnings,
     )
@@ -663,8 +663,8 @@ def post_approve(
     guard = feature.guard(vault, context.name)
     if not guard["new_flow_owns"]:
         return envelope.ok(
-            f"{context.name} is owned by the legacy sprint-kickoff path; "
-            f"the post-approval edit of {task_id} was skipped",
+            f"اسپرینت {context.name} در مسیر قدیمی sprint-kickoff است؛ "
+            f"ویرایش پس از تأیید {task_id} نادیده گرفته شد",
             data={
                 "sprint": context.name,
                 "task_id": task_id,
@@ -724,7 +724,7 @@ def post_approve(
 
         if effective_dry_run:
             return envelope.ok(
-                f"dry run: would update the Jira summary and managed block for {task_id}",
+                f"اجرای آزمایشی: خلاصه و بلوک مدیریت‌شده Jira برای {task_id} به‌روزرسانی می‌شد",
                 code="DRY_RUN",
                 dry_run=True,
                 details={
@@ -762,8 +762,8 @@ def post_approve(
         )
 
     return envelope.ok(
-        f"{task_id}: post-approval {field} update was "
-        + ("written" if result.status == "written" else result.status),
+        f"{task_id}: به‌روزرسانی {field} پس از تأیید "
+        + ("انجام شد" if result.status == "written" else result.status),
         data={
             "task_id": task_id,
             "field": field,
@@ -814,7 +814,7 @@ def cancel(
         jira = task.get("jira") if isinstance(task.get("jira"), dict) else {}
         if task.get("state") == "cancelled" and jira.get("write_status") == "cancelled":
             return envelope.ok(
-                f"{task_id} is already cancelled; nothing changed",
+                f"{task_id} قبلاً لغو شده است؛ چیزی تغییر نکرد",
                 data={
                     "task_id": task_id,
                     "status": "cancelled",
@@ -848,7 +848,7 @@ def cancel(
 
         if effective_dry_run:
             return envelope.ok(
-                f"dry run: would cancel {task_id}",
+                f"اجرای آزمایشی: {task_id} لغو می‌شد",
                 code="DRY_RUN",
                 dry_run=True,
                 details={
@@ -880,7 +880,7 @@ def cancel(
         )
 
     return envelope.ok(
-        f"{task_id}: cancellation {result.status}",
+        f"{task_id}: نتیجه لغو {result.status}",
         data={
             "task_id": task_id,
             "status": result.status,

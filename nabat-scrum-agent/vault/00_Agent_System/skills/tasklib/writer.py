@@ -414,13 +414,13 @@ def managed_block(task: Mapping[str, Any]) -> str:
         f"{ESTIMATE_PREFIX} {hours}",
         f"{REMAINING_PREFIX} {hours}",
         "",
-        "## Cause",
+        "## علت",
         str(task.get("cause") or "").strip(),
         "",
-        "## Proposed Solution",
+        "## راه‌حل پیشنهادی",
         str(task.get("proposed_solution") or "").strip(),
         "",
-        "## Acceptance Criteria",
+        "## معیارهای پذیرش",
     ]
     lines.extend(f"- {criterion}" for criterion in criteria)
     return "\n".join(lines)
@@ -599,8 +599,8 @@ def carry_comment(
     return "\n".join(
         [
             f"{CARRY_COMMENT_PREFIX} {proposal_id}",
-            f"{task_id}: remaining {render_hours(old_remaining)} -> "
-            f"{render_hours(new_remaining)}; approved by {approver} at {at}.",
+            f"{task_id}: ساعت باقی‌مانده {render_hours(old_remaining)} -> "
+            f"{render_hours(new_remaining)}؛ تأییدشده توسط {approver} در {at}.",
         ]
     )
 
@@ -1834,8 +1834,8 @@ def _notification(
         "jira_key": (task.get("jira") or {}).get("key"),
         "deliverables": {name: value for name, value in deliverables.items() if value},
         "text": (
-            f"Jira write {kind} for {task.get('id')} ({hours}): {detail}. "
-            "Never the team channel."
+            f"نوشتن Jira ({kind}) برای {task.get('id')} ({hours}): {detail}. "
+            "هرگز به کانال تیم."
         ),
     }
 
@@ -1863,15 +1863,15 @@ def write_agent_failure_note(
         path = Path(vault) / AGENT_FAILURES_ROOT / f"{moment.date().isoformat()}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         line = (
-            f"- {moment.replace(microsecond=0).isoformat()} · Jira write permission failure "
-            f"for {task.get('id')} ({(task.get('jira') or {}).get('key') or 'no key'}): "
-            f"{failure.reason}. Deliverables: "
+            f"- {moment.replace(microsecond=0).isoformat()} · خطای دسترسی نوشتن Jira "
+            f"برای {task.get('id')} ({(task.get('jira') or {}).get('key') or 'بدون کلید'}): "
+            f"{failure.reason}. تحویل‌شدنی‌ها: "
             + ", ".join(f"{name}={value}" for name, value in deliverables.items() if value)
             + ".\n"
         )
         header = (
-            "# Agent failures\n\n"
-            "Permission or integration failures that left work partial.\n\n"
+            "# خطاهای عامل\n\n"
+            "خطاهای دسترسی یا یکپارچه‌سازی که کاری را ناقص گذاشته‌اند.\n\n"
         )
         with locking.lock_for(path):
             existing = path.read_text(encoding="utf-8") if path.is_file() else header

@@ -20,7 +20,7 @@ from typing import Any, Mapping, Sequence
 
 from .. import capacity as capacity_engine
 from .. import carry as carry_engine
-from .. import envelope, feature, locking, model, notify, peer as peer_engine, rbac
+from .. import envelope, feature, language, locking, model, notify, peer as peer_engine, rbac
 from .. import review as review_engine
 from .. import scheduler as calendar
 from .. import tick as tick_engine
@@ -275,7 +275,7 @@ def _escalation_reminders(
             continue
         if item.status == "ready":
             awaiting.append(
-                {"developer": developer, "review_id": "no batch opened", "round": None}
+                {"developer": developer, "review_id": "دسته باز نشده", "round": None}
             )
         elif item.status == "exception":
             no_submission.append({"developer": developer, "detail": item.detail})
@@ -720,16 +720,16 @@ def _hours_text(value: Any) -> str:
 
 def _capacity_line(capacity: Any) -> str:
     if not isinstance(capacity, Mapping) or capacity.get("capacity_hours") is None:
-        return "Target capacity: not computed yet"
+        return "ظرفیت مسئول: هنوز محاسبه نشده"
     utilization = capacity.get("utilization_pct")
     utilization_text = "—" if utilization is None else f"{utilization}%"
     line = (
-        f"Target capacity: planned {_hours_text(capacity.get('planned_hours'))} / "
-        f"{_hours_text(capacity.get('capacity_hours'))} · utilization {utilization_text} "
-        f"· gap {_hours_text(capacity.get('gap_hours'))}"
+        f"ظرفیت مسئول: برنامه‌ریزی‌شده {_hours_text(capacity.get('planned_hours'))} / "
+        f"{_hours_text(capacity.get('capacity_hours'))} · استفاده {utilization_text} "
+        f"· فاصله {_hours_text(capacity.get('gap_hours'))}"
     )
     if capacity.get("overload"):
-        line += " (over capacity; overload consent is still required)"
+        line += " (بیش از ظرفیت؛ تأیید اضافه‌بار هنوز لازم است)"
     return line
 
 
@@ -747,25 +747,25 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
 
     lines: list[str] = []
     if any(action in ("intake_reminder", "pending_expiry") for action in actions):
-        lines.append(f"Nabat · {sprint} planning")
+        lines.append(f"Nabat · برنامه‌ریزی {sprint}")
     elif "awaiting_consent" in actions:
-        lines.append(f"Nabat · {sprint} review waiting")
+        lines.append(f"Nabat · {sprint} در انتظار بازبینی")
     elif "day2_escalation" in actions:
-        lines.append(f"Nabat · {sprint} day-2 escalation")
+        lines.append(f"Nabat · {sprint} ارجاع روز دوم")
     elif "peer_deadline" in actions:
-        lines.append(f"Nabat · {sprint} peer request deadline")
+        lines.append(f"Nabat · {sprint} مهلت درخواست همتا")
     elif "peer_counter_deadline" in actions:
-        lines.append(f"Nabat · {sprint} counter reply due")
+        lines.append(f"Nabat · {sprint} مهلت پیشنهاد متقابل")
     elif "peer_escalation" in actions:
-        lines.append(f"Nabat · {sprint} peer escalation")
+        lines.append(f"Nabat · {sprint} ارجاع همتا")
     elif "provisional_sprint" in actions:
-        lines.append(f"Nabat · provisional sprint {sprint}")
+        lines.append(f"Nabat · اسپرینت ثبت‌نشده {sprint}")
     elif "carry_reply" in actions:
-        lines.append(f"Nabat · {sprint} carry-over reply due")
+        lines.append(f"Nabat · {sprint} مهلت پاسخ انتقال")
     elif "carry_decision_open" in actions:
-        lines.append(f"Nabat · {sprint} carry-over decisions waiting")
+        lines.append(f"Nabat · {sprint} انتظار تصمیم انتقال")
     else:  # pragma: no cover - catalogue guard
-        lines.append(f"Nabat · {sprint} reminder")
+        lines.append(f"Nabat · {sprint} یادآور")
 
     for index, action in enumerate(actions):
         entries = grouped[action]
@@ -776,63 +776,64 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
             start = str(head.payload.get("sprint_start") or "")
             count = int(head.payload.get("task_count") or 0)
             labels = ", ".join(
-                dict.fromkeys(str(item.payload.get("label") or "reminder") for item in entries)
+                dict.fromkeys(str(item.payload.get("label") or "یادآور") for item in entries)
             )
             lines.append(
-                f"Your plan for {sprint} (starts {start}) still has {count} task(s) "
-                f"that need you. Reminder: {labels}."
+                f"برنامه شما برای {sprint} (شروع {start}) هنوز {count} تسک دارد "
+                f"که به شما نیاز دارد. یادآور: {labels}."
             )
-            lines.append("Finish and submit before 23:59:59 on day 1.")
+            lines.append("پیش از 23:59:59 روز اول تمامش کنید و ارسال کنید.")
         elif action == "pending_expiry":
             field = head.payload.get("field")
             lines.append(
-                "Your last planning question expired"
+                "آخرین پرسش برنامه‌ریزی شما منقضی شد"
                 + (f" ({field})" if field else "")
-                + ". Reply to continue where you left off."
+                + ". پاسخ دهید تا از همان‌جا ادامه دهید."
             )
         elif action == "awaiting_consent":
             lines.append(
-                "A manager review batch is open and awaits consent. "
-                "This is private to admins; nothing was posted to the team channel."
+                "یک دسته بازبینی مدیر باز است و منتظر تأیید است. "
+                "این پیام خصوصی ادمین‌هاست؛ چیزی در کانال تیم منتشر نشد."
             )
             for batch in head.payload.get("batches") or []:
                 lines.append(
                     f"- {batch.get('developer')} · {batch.get('review_id')} "
-                    f"(round {batch.get('round')}, {batch.get('state')})"
+                    f"(دور {batch.get('round')}، {batch.get('state')})"
                 )
         elif action == "day2_escalation":
-            lines.append("No submission:")
+            lines.append("بدون ارسال:")
             no_submission = head.payload.get("no_submission") or []
             if no_submission:
                 for entry in no_submission:
                     lines.append(f"- {entry.get('developer')}: {entry.get('detail')}")
             else:
-                lines.append("- none")
+                lines.append("- —")
             lines.append("")
-            lines.append("Awaiting consent:")
+            lines.append("در انتظار تأیید:")
             awaiting = head.payload.get("awaiting_consent") or []
             if awaiting:
                 for entry in awaiting:
                     round_number = entry.get("round")
-                    suffix = f" (round {round_number})" if round_number else ""
+                    suffix = f" (دور {round_number})" if round_number else ""
                     lines.append(
                         f"- {entry.get('developer')} · {entry.get('review_id')}{suffix}"
                     )
             else:
-                lines.append("- none")
+                lines.append("- —")
             lines.append("")
             lines.append(
-                "This escalation is private to admins; it was not posted to the team channel."
+                "این ارجاع خصوصی ادمین‌هاست؛ در کانال تیم منتشر نشد."
             )
         elif action == "provisional_sprint":
             developers = ", ".join(head.payload.get("developers") or [])
             lines.append(
-                f"Sprint {head.payload.get('provisional_sprint')} is not registered yet, "
-                f"but these Drafts exist: {developers}. Register it or move the Drafts."
+                f"اسپرینت {head.payload.get('provisional_sprint')} هنوز ثبت نشده، "
+                f"اما این پیش‌نویس‌ها وجود دارند: {developers}. آن را ثبت کنید یا "
+                "پیش‌نویس‌ها را جابه‌جا کنید."
             )
         elif action == "carry_reply":
             lines.append(
-                f"You still owe a carry-over reply by {head.payload.get('deadline')}:"
+                f"پاسخ انتقال شما تا {head.payload.get('deadline')} مانده:"
             )
             for item in head.payload.get("tasks") or []:
                 lines.append(
@@ -840,53 +841,54 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
                     f"{item.get('title')}"
                 )
             lines.append(
-                f"Reply with `{carry_engine.REPLY_FORM}`. Silence keeps the last known "
-                "remaining and writes nothing."
+                f"با `{carry_engine.REPLY_FORM}` پاسخ دهید. سکوت آخرین مقدار "
+                "باقی‌مانده را نگه می‌دارد و چیزی نمی‌نویسد."
             )
         elif action == "carry_decision_open":
             lines.append(
-                "Carry-over proposals wait for a manager decision before the close tick "
+                "پیشنهادهای انتقال تا تیک بستن منتظر تصمیم مدیر هستند "
                 f"({head.payload.get('close_tick')}):"
             )
             for item in head.payload.get("proposals") or []:
                 lines.append(
                     f"- {item.get('task_id')} · {item.get('kind')} · "
-                    f"proposed {_hours_text(item.get('proposed_remaining'))}"
+                    f"پیشنهادی {_hours_text(item.get('proposed_remaining'))}"
                 )
             lines.append(
-                "Decide per task with `carry decide --task-id <id> --decision "
-                "approve|modify|reject|cancel`. Jira carry itself is automatic."
+                "برای هر تسک با `carry decide --task-id <id> --decision "
+                "approve|modify|reject|cancel` تصمیم بگیرید. انتقال Jira خودکار است."
             )
         elif action == "peer_deadline":
-            lines.append("Peer requests that still wait on you:")
+            lines.append("درخواست‌های همتا که هنوز منتظر شما هستند:")
             for item in entries:
                 payload = item.payload
                 lines.append(
-                    f"- {payload.get('request_id')} from {payload.get('creator')} · "
+                    f"- {payload.get('request_id')} از {payload.get('creator')} · "
                     f"{payload.get('title')} · "
                     f"{_hours_text(payload.get('hours_needed'))} · "
-                    f"deadline {payload.get('deadline_at')}"
+                    f"مهلت {language.format_moment(payload.get('deadline_at'))}"
                 )
             lines.append(
-                "Accept, counter once, or decline before the deadline. A question does "
-                "not move the deadline: ask it with request question."
+                "تا مهلت بپذیرید، یک بار پیشنهاد متقابل بدهید یا رد کنید. پرسش "
+                "مهلت را جابه‌جا نمی‌کند: آن را با request question بپرسید."
             )
         elif action == "peer_counter_deadline":
-            lines.append("Your counter replies are due:")
+            lines.append("پاسخ‌های پیشنهاد متقابل شما موعدشان رسیده:")
             for item in entries:
                 payload = item.payload
                 lines.append(
                     f"- {payload.get('request_id')} · {payload.get('title')} · "
-                    f"counter {_hours_text(payload.get('counter_hours'))} · "
-                    f"deadline {payload.get('deadline_at')}"
+                    f"پیشنهاد متقابل {_hours_text(payload.get('counter_hours'))} · "
+                    f"مهلت {language.format_moment(payload.get('deadline_at'))}"
                 )
             lines.append(
-                "Accept a counter with request accept-counter or withdraw the request."
+                "پیشنهاد متقابل را با request accept-counter بپذیرید یا درخواست را "
+                "پس بگیرید."
             )
         elif action == "peer_escalation":
             lines.append(
-                "A peer request missed its deadline and needs a manager decision. "
-                "This is private to admins; it was not posted to the team channel."
+                "یک درخواست همتا مهلتش گذشته و به تصمیم مدیر نیاز دارد. "
+                "این پیام خصوصی ادمین‌هاست؛ در کانال تیم منتشر نشد."
             )
             for item in entries:
                 payload = item.payload
@@ -894,19 +896,19 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
                 lines.append(
                     f"- {payload.get('request_id')} · {payload.get('creator')} → "
                     f"{payload.get('target')} · {_hours_text(payload.get('hours_needed'))} "
-                    f"· deadline {payload.get('deadline_at')}"
+                    f"· مهلت {language.format_moment(payload.get('deadline_at'))}"
                 )
-                lines.append(f"  Work: {payload.get('title')}")
+                lines.append(f"  کار: {payload.get('title')}")
                 lines.append(f"  {_capacity_line(payload.get('capacity'))}")
                 lines.append(
-                    f"  Override: request override --request-id {payload.get('request_id')} "
+                    f"  تصمیم جایگزین: request override --request-id {payload.get('request_id')} "
                     "--reason \"<why>\""
                 )
                 lines.append(
-                    f"  Extend once: request extend --request-id {payload.get('request_id')}"
+                    f"  یک بار تمدید: request extend --request-id {payload.get('request_id')}"
                 )
                 lines.append(
-                    f"  Cancel: request cancel --request-id {payload.get('request_id')} "
+                    f"  لغو: request cancel --request-id {payload.get('request_id')} "
                     "--reason \"<why>\""
                 )
 
@@ -1189,7 +1191,7 @@ def sweep(
         except LockTimeout:
             lock = None
             return envelope.ok(
-                "reminder sweep skipped: another sweep holds the global lock",
+                "پویش یادآورها رد شد: پویش دیگری قفل سراسری را در دست دارد",
                 data={
                     "now": _iso(now),
                     "mode": state.mode,
@@ -1358,7 +1360,7 @@ def sweep(
     }
     if effective_dry_run:
         return envelope.ok(
-            "dry run: reminder sweep planned; nothing was sent or written",
+            "اجرای آزمایشی: پویش یادآورها برنامه‌ریزی شد؛ چیزی ارسال یا نوشته نشد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": results},
@@ -1366,8 +1368,8 @@ def sweep(
             warnings=warnings,
         )
     return envelope.ok(
-        f"reminder sweep: {counts['sent']} sent, {counts['recovered']} recovered, "
-        f"{counts['failed']} failed, {counts['skipped']} skipped",
+        f"پویش یادآورها: {counts['sent']} ارسال‌شده، {counts['recovered']} بازیابی‌شده، "
+        f"{counts['failed']} ناموفق، {counts['skipped']} رد‌شده",
         data=data,
         warnings=warnings,
     )
@@ -1410,7 +1412,7 @@ def status(vault: Path) -> envelope.Envelope:
             }
         )
     return envelope.ok(
-        f"reminder ledger: {len(rows)} sprint(s), mode {state.mode}",
+        f"دفتر اعلان: {len(rows)} اسپرینت، حالت {state.mode}",
         data={"mode": state.mode, "source": state.source, "sprints": rows},
         warnings=warnings,
     )

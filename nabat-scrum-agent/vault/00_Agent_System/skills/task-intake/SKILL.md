@@ -51,9 +51,9 @@ entry's `mattermost_username` is the stable identity.
   mapping. An admin may read or initialize another mapped developer's Draft
   with `--developer <username>`. An admin who is not in the team mapping cannot
   own a Draft until an admin adds them.
-- **Anyone else** — reply once, exactly in this spirit: "I can't find you in the
-  team mapping, so I can't open a Draft. Please ask an admin to add your
-  Mattermost username." Then stop. Do not run `draft init`, do not create a
+- **Anyone else** — reply once, exactly in this spirit: "شما در نگاشت تیم پیدا
+  نشدید، بنابراین نمی‌توانم پیش‌نویس باز کنم. لطفاً از یک ادمین بخواهید نام
+  کاربری Mattermost شما را اضافه کند." Then stop. Do not run `draft init`, do not create a
   folder, and do not ask a second question.
 
 The mapping is descriptive for ownership only. Never treat `role: admin` in
@@ -141,7 +141,7 @@ any envelope) so a restart resumes the same question from disk.
 `--confirm`: the helper validates it and writes it to the task. A value you
 inferred, or one the developer is still unsure about, is sent without
 `--confirm`: it waits in `pending.proposal` and never becomes a task field. Then
-say "here is what I understood — confirm or correct", and confirm with
+say "این چیزی است که فهمیدم — تأیید یا اصلاح کنید", and confirm with
 `pending answer --confirm` (no `--value` re-confirms the stored proposal).
 
 **Rejections.** A rejected answer keeps every captured field and the question

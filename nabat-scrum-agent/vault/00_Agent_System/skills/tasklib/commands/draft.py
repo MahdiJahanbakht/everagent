@@ -580,7 +580,8 @@ def init(
     if effective_dry_run:
         exists = path.is_file()
         return envelope.ok(
-            "dry run: " + ("draft already exists" if exists else "draft would be created"),
+            "اجرای آزمایشی: "
+            + ("پیش‌نویس از قبل وجود دارد" if exists else "پیش‌نویس ساخته می‌شود"),
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -638,7 +639,7 @@ def init(
                 actor=identity.actor.username,
             )
             return envelope.ok(
-                "the Draft already exists; returned it unchanged",
+                "پیش‌نویس از قبل وجود دارد؛ بدون تغییر برگردانده شد",
                 data=_draft_data(target, metadata, created=False, body=body),
                 warnings=warnings,
             )
@@ -682,7 +683,7 @@ def init(
         actor=identity.actor.username,
     )
     return envelope.ok(
-        f"Draft created for {identity.developer.username} · {sprint_ref.name}",
+        f"پیش‌نویس {identity.developer.username} · {sprint_ref.name} ساخته شد",
         data=_draft_data(target, metadata, created=True, body=body),
         warnings=warnings,
     )
@@ -701,8 +702,8 @@ def show(
     path = draft_path(vault, sprint_name, identity.developer.username)
     metadata, body = load_draft(path)
     return envelope.ok(
-        f"Draft {identity.developer.username} · {sprint_name} revision "
-        f"{metadata.get('revision')} is {metadata.get('state')}",
+        f"پیش‌نویس {identity.developer.username} · {sprint_name}، نسخه "
+        f"{metadata.get('revision')}، وضعیت {metadata.get('state')}",
         data=_draft_data(path, metadata, body=body),
     )
 
@@ -771,7 +772,7 @@ def validate(
         state=metadata.get("state"),
     )
     return envelope.ok(
-        f"Draft {identity.developer.username} · {sprint_name} is valid",
+        f"پیش‌نویس {identity.developer.username} · {sprint_name} معتبر است",
         data=data,
         warnings=warnings,
     )

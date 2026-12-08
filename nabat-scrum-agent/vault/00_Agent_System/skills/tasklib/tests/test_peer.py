@@ -190,15 +190,15 @@ class PeerHarness(CliTestCase):
         self.assertEqual(sent[0]["recipient"], TARGET)
         message = sent[0]["message"]
         self.assertIn(TITLE, message)
-        self.assertIn("Hours: 4h", message)
-        self.assertIn("planned 10h / capacity 72h", message)
-        self.assertIn("utilization 13.9%", message)
-        self.assertIn("gap 0h", message)
-        self.assertIn("Deadline: 2026-12-06T18:00:00+03:30", message)
+        self.assertIn("ساعت: 4h", message)
+        self.assertIn("برنامه‌ریزی‌شده 10h / ظرفیت 72h", message)
+        self.assertIn("بهره‌برداری 13.9%", message)
+        self.assertIn("فاصله 0h", message)
+        self.assertIn("مهلت: 2026-12-06", message)
         self.assertIn("request accept --request-id jane.doe-R1", message)
         self.assertIn("request counter --request-id jane.doe-R1", message)
         self.assertIn("request decline --request-id jane.doe-R1", message)
-        self.assertIn("not a task", message)
+        self.assertIn("تسک نیست", message)
 
     def test_self_unknown_exempt_and_closed_sprints_are_refused(self):
         self.init_draft(DEVELOPER)

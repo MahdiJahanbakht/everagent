@@ -13,14 +13,14 @@ Before the first mutation, read `/workspace/vault/00_Agent_System/skills/sprint-
 
 ## Pick the mode
 
-- **Tick mode** — the prompt comes from the `sprint-lifecycle-tick` cron. Tick mode is scheduler-only: if a person writes "tick", reply that the tick runs automatically at 00:05 and decline.
+- **Tick mode** — the prompt comes from the `sprint-lifecycle-tick` cron. Tick mode is scheduler-only: if a person writes "tick", reply once: "تیک به‌صورت خودکار در 00:05 اجرا می‌شود؛ اجرای دستی آن ممکن نیست." and decline.
 - **Command mode** — a person wrote to you. Run the [admin check](#admin-check), then handle one command.
 
 ## Admin check
 
 The admins are the Mattermost usernames in `MM_ADMIN_USERS` (also `gateway.mattermost.rbac.admins` in `config.yaml`). Match the sender's username, ignoring a leading `@`.
 
-If you cannot determine the sender or read the admin list, decline. If the sender is not an admin, reply once: "Sprint lifecycle commands are admin-only. Please ask an admin." Then stop. Do not run the helper.
+If you cannot determine the sender or read the admin list, decline. If the sender is not an admin, reply once: "فرمان‌های چرخه اسپرینت فقط توسط ادمین انجام می‌شود؛ لطفاً به ادمین مراجعه کنید." Then stop. Do not run the helper.
 
 Every command in this skill mutates the registry, so every command is admin-only. Read-only sprint questions belong to `check-sprint-status`, which any team member can use.
 
@@ -54,7 +54,7 @@ On success, reply in the same DM or thread with:
 - `start_date → end_date`
 - the goal, if non-empty
 - what changed (for update), including any `transitioned_to` from the helper
-- for create: "Plan/tasks: task plans go to `task-intake`; `sprint-kickoff` only registers and scaffolds."
+- for create: "برنامه/تسک‌ها: برنامه تسک‌ها به `task-intake` می‌رود؛ `sprint-kickoff` فقط ثبت و ساخت پوشه را انجام می‌دهد."
 - for end with `ended_early: true`: say the sprint ended early; the planned end date stays as planned.
 
 On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged. Helper validation errors are not permission failures; Jira and post failures use the section below.
@@ -77,38 +77,39 @@ After a successful **start** or **end** (manual), a **create** that returns an a
 ### Announcements
 
 Post to the team channel (`gateway.mattermost.listen_channels[0]`).
+Render each date as `YYYY-MM-DD (Jalali)` per `docs/agents/language.md`.
 
 Start:
 ```
-🏁 **Sprint <number> — <name>** is active (<start_date> → <end_date>).
-**Goal:** <goal or "—">
+🏁 **اسپرینت <number> — <name>** فعال شد (<start_date> → <end_date>).
+**هدف:** <goal or "—">
 ```
 
 End:
 ```
-✅ **Sprint <number> — <name>** ended (planned <start_date> → <end_date>).
+✅ **اسپرینت <number> — <name>** بسته شد (بازه برنامه‌ریزی‌شده <start_date> → <end_date>).
 ```
 
 Rollover:
 ```
-🔄 **Sprint rollover: <old_name> → <new_name>**
-<old_name> ended on <old_end>. No next sprint was scheduled, so **<new_name>** started automatically (<new_start> → <new_end>).
-**Method:** <new_method>
-**Carried over:** <N> unfinished task(s) — <keys or "none found">.
-**Goal:** <new_goal or "not set — admin can update.">
+🔄 **انتقال اسپرینت: <old_name> → <new_name>**
+<old_name> در <old_end> بسته شد. اسپرینت بعدی زمان‌بندی نشده بود، بنابراین **<new_name>** خودکار شروع شد (<new_start> → <new_end>).
+**روش:** <new_method>
+**منتقل‌شده:** <N> تسک ناتمام — <keys or "موردی پیدا نشد">.
+**هدف:** <new_goal or "تعیین نشده — ادمین می‌تواند به‌روزرسانی کند.">
 ```
 
 Admin rollover DM:
 ```
-⚠️ Sprint rollover: <old_name> ended and no next sprint existed. I created **<new_name>** (<new_start> → <new_end>, <new_method>) and carried over <N> task(s). Please review the goal and the Jira sprint.
+⚠️ انتقال اسپرینت: <old_name> بسته شد و اسپرینت بعدی وجود نداشت. **<new_name>** را ساختم (<new_start> → <new_end>، <new_method>) و <N> تسک را منتقل کردم. لطفاً هدف و اسپرینت Jira را بازبینی کنید.
 ```
 
 Board choice DM:
 ```
-⚠️ No Jira scrum board is configured for automatic sprint rollover. Which board should I use?
+⚠️ هیچ بورد اسکرام Jira برای انتقال خودکار اسپرینت تنظیم نشده است. از کدام بورد استفاده کنم؟
 • <id> — <name> (<type>)
 ...
-Reply with the board name or ID, then set `JIRA_BOARD_NAME=<name>` (or `JIRA_BOARD_ID=<id>`) in `.env` so future ticks remember it.
+نام یا شناسه بورد را بفرستید، سپس `JIRA_BOARD_NAME=<name>` (یا `JIRA_BOARD_ID=<id>`) را در `.env` تنظیم کنید تا تیک‌های بعدی آن را به یاد داشته باشند.
 ```
 
 After a successful post, run `mark-announced --number N --event start|end --actor <admin or scheduler>`. If the post fails, report the failure to the admin and leave the flag unset so the next tick retries. If the failure is a channel-membership or bot-permission error, use the partial-completion report and try the management channel.

@@ -73,7 +73,7 @@ Do **not** parse task blocks, task fields, capacity tables, or estimates. If the
 message contains a `## Tasks` section or block-shaped task content and the
 method is `Scrum`, reply once:
 
-> Scrum task blocks go to `task-intake`; `sprint-kickoff` only registers and scaffolds.
+> بلوک‌های تسک اسکرام به `task-intake` می‌روند؛ `sprint-kickoff` فقط ثبت و ساخت پوشه را انجام می‌دهد.
 
 Then continue with the metadata and scaffolding steps below. The refused block
 causes no task write and no Jira write.
@@ -186,14 +186,15 @@ deterministic writer fills after approval:
 
 ## Step 6 — Post the neutral "planning opened" announcement
 
-Post to the team channel (`config.yaml → gateway.mattermost.listen_channels[0]`):
+Post to the team channel (`config.yaml → gateway.mattermost.listen_channels[0]`).
+Render each date as `YYYY-MM-DD (Jalali)` per `docs/agents/language.md`.
 
 ```markdown
-📋 **Planning opened — <Sprint_Name>** (#<number>)
-**Goal:** <Sprint Goal>
-**Method:** <Sprint Method>
-**Duration:** <Start Date> → <End Date>
-Task plans arrive in DM through `task-intake`. This skill posts no task counts.
+📋 **برنامه‌ریزی باز شد — <Sprint_Name>** (#<number>)
+**هدف:** <Sprint Goal>
+**روش:** <Sprint Method>
+**بازه:** <Start Date> → <End Date>
+برنامه تسک‌ها را در پیام مستقیم به `task-intake` بفرستید. این مهارت هیچ شمارش تسکی منتشر نمی‌کند.
 ```
 
 There are no task counts, no per-developer totals, and no task list in this

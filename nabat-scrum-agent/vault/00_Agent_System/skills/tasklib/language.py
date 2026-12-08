@@ -166,6 +166,29 @@ def format_date(value: date, *, today: date | None = None) -> str:
     return f"{day.isoformat()} ({_jalali_label(day, reference)})"
 
 
+def format_moment(value: date | datetime | str | None, *, today: date | None = None) -> str:
+    """A deadline or timestamp: the date with Jalali, the clock kept Latin.
+
+    A date-only value renders ``2026-12-08 (۱۷ آذر)``; a value that carries a
+    time renders ``2026-12-08 (۱۷ آذر) 23:59``. ``None`` is the empty marker.
+    """
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, datetime):
+        return f"{format_date(value.date(), today=today)} {value.strftime('%H:%M')}"
+    if isinstance(value, date):
+        return format_date(value, today=today)
+    text = str(value)
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return text
+    label = format_date(moment.date(), today=today)
+    if "T" in text or " " in text:
+        return f"{label} {moment.strftime('%H:%M')}"
+    return label
+
+
 def format_range(start: date, end: date, *, today: date | None = None) -> str:
     """``2026-12-08 → 2026-12-19 (۱۷ آذر → ۲۸ آذر)`` — one parenthetical."""
     first = _as_date(start)
@@ -349,6 +372,7 @@ __all__ = (
     "en_digits",
     "fa_digits",
     "format_date",
+    "format_moment",
     "format_range",
     "parse_date",
     "today_in",

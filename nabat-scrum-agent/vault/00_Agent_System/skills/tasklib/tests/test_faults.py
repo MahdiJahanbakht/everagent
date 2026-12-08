@@ -752,8 +752,8 @@ class ConsentTest(FaultHarness):
         message = sent[-1]["message"]
         self.assertIn("commitment_pattern", message)
         self.assertIn("high", message)
-        self.assertIn("correct", message.lower())
-        self.assertIn("private", message.lower())
+        self.assertIn("اصلاح", message)
+        self.assertIn("خصوصی", message)
 
     def test_first_deciding_admin_wins(self):
         proposal_id = self.proposal_id()

@@ -561,7 +561,7 @@ class CarryCandidateTest(CarryHarness):
         self.assertEqual(sorted(entry["recipient"] for entry in dms), [DEVELOPER, OTHER])
         for entry in dms:
             self.assertIn("remain <hours> <valid|reduced|extend>", entry["message"])
-            self.assertIn("last known", entry["message"])
+            self.assertIn("آخرین مقدار", entry["message"])
         jane_dm = next(entry for entry in dms if entry["recipient"] == DEVELOPER)
         self.assertLess(
             jane_dm["message"].index("jane.doe-T1"),
@@ -814,7 +814,7 @@ class CarryReportTest(CarryHarness):
                 entry,
             )
         self.assertIn("PROJ-103", reports[0]["message"])
-        self.assertIn("needs a vault link", reports[0]["message"])
+        self.assertIn("نیاز به پیوند با vault", reports[0]["message"])
 
         record = self.record()
         self.assertEqual(record["report"]["message_id"], "carry-report-1")
@@ -864,7 +864,7 @@ class CarrySweepTest(CarryHarness):
         self.assertEqual(len(self.reports()), 1)
         developer_dms = self.dms()
         self.assertEqual(len(developer_dms), 1)
-        self.assertIn("carry-over review", developer_dms[0]["message"].lower())
+        self.assertIn("بازبینی انتقال", developer_dms[0]["message"])
         self.assertIn(f"ref: nabat-reminder/{SPRINT}:{DEVELOPER}:carry_open:", developer_dms[0]["message"])
         self.assertEqual(len(self.admin_dms()), 1)
         entries = self.ledger_entries("carry_open")
@@ -892,7 +892,7 @@ class CarrySweepTest(CarryHarness):
         reply_dms = [
             item
             for item in self.dms()
-            if "carry-over reply" in item["message"].lower()
+            if ":carry_reply:" in item["message"]
         ]
         self.assertEqual(len(reply_dms), 1)
         self.assertIn(f"{DEVELOPER}-T1", reply_dms[0]["message"])
@@ -916,7 +916,7 @@ class CarrySweepTest(CarryHarness):
         self.assertEqual(self.ledger_entries("carry_reply"), [])
         admin_messages = [item["message"] for item in self.admin_dms()]
         self.assertTrue(
-            any("Carry-over proposals wait" in message for message in admin_messages),
+            any(":carry_decision_open:" in message for message in admin_messages),
             admin_messages,
         )
 

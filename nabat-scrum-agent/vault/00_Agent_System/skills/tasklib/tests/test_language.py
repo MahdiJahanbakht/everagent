@@ -63,6 +63,21 @@ class FormatTest(unittest.TestCase):
             language.format_date(date(2026, 12, 8), today=TODAY),
         )
 
+    def test_a_deadline_adds_jalali_and_keeps_the_clock_latin(self):
+        self.assertEqual(
+            language.format_moment("2026-12-10T23:59:00+03:30", today=TODAY),
+            "2026-12-10 (۱۹ آذر) 23:59",
+        )
+
+    def test_a_date_only_deadline_has_no_clock(self):
+        self.assertEqual(
+            language.format_moment("2026-12-10", today=TODAY),
+            "2026-12-10 (۱۹ آذر)",
+        )
+
+    def test_an_empty_moment_is_the_dash(self):
+        self.assertEqual(language.format_moment(None), "—")
+
     def test_the_iso_half_stays_latin_and_machine_readable(self):
         formatted = language.format_date(date(2026, 12, 8), today=TODAY)
         iso, label = formatted.split(" (")

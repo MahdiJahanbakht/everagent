@@ -294,13 +294,13 @@ class DescriptionTest(WriterHarness):
         self.assertEqual(lines[1], "Nabat-Estimate: 6h")
         self.assertEqual(lines[2], "Nabat-Remaining: 6h")
         self.assertEqual(lines[3], "")
-        self.assertEqual(lines[4], "## Cause")
+        self.assertEqual(lines[4], "## علت")
         self.assertEqual(lines[5], "A short sprint must not be planned like a long one.")
         self.assertEqual(lines[6], "")
-        self.assertEqual(lines[7], "## Proposed Solution")
+        self.assertEqual(lines[7], "## راه‌حل پیشنهادی")
         self.assertEqual(lines[8], "Derive capacity from the real window.")
         self.assertEqual(lines[9], "")
-        self.assertEqual(lines[10], "## Acceptance Criteria")
+        self.assertEqual(lines[10], "## معیارهای پذیرش")
         self.assertEqual(lines[11], "- Part 1 works.")
 
     def test_half_hours_render_with_one_decimal(self):
@@ -983,7 +983,7 @@ class UpdateExistingTest(WriterHarness):
         self.assertEqual(update["issue_key"], "PROJ-100")
         description = update["fields"]["description"]
         self.assertTrue(description.startswith("Human note above the block."))
-        self.assertIn("## Cause\nA short sprint must not be planned like a long one.", description)
+        self.assertIn("## علت\nA short sprint must not be planned like a long one.", description)
         self.assertEqual(description.count("Nabat-Draft-ID:"), 1)
         self.assertEqual(len(self.calls("jira_add_issues_to_sprint")), 1)
 

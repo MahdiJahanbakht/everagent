@@ -113,8 +113,8 @@ def overload(
         record = apply(planned, identity.actor_role)
         capacity_commands._validate(planned, path)
         return envelope.ok(
-            f"dry run: would record overload consent for {developer_name} · "
-            f"{sprint_ref['name']} ({record['gap_hours']}h gap)",
+            f"اجرای آزمایشی: تأیید اضافه‌بار برای {developer_name} · "
+            f"{sprint_ref['name']} ({record['gap_hours']}h فاصله) ثبت می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -159,8 +159,8 @@ def overload(
         plan_version=record["plan_version"],
     )
     return envelope.ok(
-        f"Overload consent recorded for {developer_name} · {sprint_ref['name']}: "
-        f"{record['gap_hours']}h over capacity for {record['plan_version']}",
+        f"تأیید اضافه‌بار برای {developer_name} · {sprint_ref['name']} ثبت شد: "
+        f"{record['gap_hours']}h بیش از ظرفیت برای {record['plan_version']}",
         data=plan_commands.plan_data(path, metadata),
         warnings=warnings,
     )

@@ -32,8 +32,11 @@ class SprintKickoffScopeTest(unittest.TestCase):
 
     def test_scrum_kickoff_refuses_task_blocks_with_a_task_intake_pointer(self):
         self.assertIn("task-intake", self.text)
-        self.assertRegex(self.lower, r"refuse[sd]?\b.{0,80}task block")
-        self.assertRegex(self.lower, r"task block.{0,120}task-intake")
+        self.assertRegex(self.lower, r"(refuse[sd]?\b[\s\S]{0,80}task block|تسک اسکرام)")
+        self.assertRegex(
+            self.lower,
+            r"(task block[\s\S]{0,120}task-intake|تسک اسکرام[\s\S]{0,120}task-intake)",
+        )
 
     def test_scrum_kickoff_never_names_a_jira_task_write_tool(self):
         for forbidden in (

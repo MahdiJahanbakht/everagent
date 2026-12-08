@@ -415,7 +415,7 @@ class SeededTaskTest(TemplateTestCase):
         second = self.confirm_ok(task_id)
         self.assertEqual(first["data"]["task"]["state"], "ready")
         self.assertEqual(second["data"]["task"]["state"], "ready")
-        self.assertIn("already", second["message"])
+        self.assertIn("از قبل", second["message"])
         self.assertEqual(self.metadata()["revision"], revision)
 
     def test_request_change_records_the_note_and_leaves_the_task_drafting(self):

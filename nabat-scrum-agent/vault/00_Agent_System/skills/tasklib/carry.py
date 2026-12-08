@@ -878,9 +878,9 @@ def render_dm(
     reply_deadline: datetime | None,
 ) -> str:
     lines = [
-        f"# {sprint} carry-over review",
+        f"{language.HEADINGS['carry_review']} {sprint}",
         "",
-        f"{developer}, two working days before close. Reply for each task:",
+        f"{developer}، دو روز کاری تا بستن اسپرینت مانده. برای هر تسک پاسخ بده:",
         f"`{REPLY_FORM}`",
         "",
     ]
@@ -889,16 +889,16 @@ def render_dm(
             [
                 f"- {candidate.get('task_id')} · {candidate.get('jira_key')} · "
                 f"{candidate.get('title')}",
-                f"  original {hours(candidate.get('original_hours'))} · "
-                f"last known {hours(candidate.get('last_known_remaining'))} · "
+                f"  اصلی {hours(candidate.get('original_hours'))} · "
+                f"آخرین مقدار {hours(candidate.get('last_known_remaining'))} · "
                 f"{candidate.get('jira_status_category')}",
             ]
         )
     lines.extend(
         [
             "",
-            f"Reply by {isoformat(reply_deadline) or 'the deadline'}.",
-            "Jira carry is automatic; a reduced or extended estimate needs manager approval.",
+            f"تا {language.format_moment(reply_deadline) if reply_deadline else 'مهلت'} پاسخ بده.",
+            "انتقال در Jira خودکار است؛ تخمین کاهش‌یافته یا افزایش‌یافته تأیید مدیر می‌خواهد.",
         ]
     )
     return "\n".join(lines)
@@ -914,11 +914,11 @@ def render_report(
 ) -> str:
     developers = developers_of(candidates)
     lines = [
-        f"# {sprint} carry-over review",
+        f"{language.HEADINGS['carry_review']} {sprint}",
         "",
-        f"Sprint: {sprint} · close tick {isoformat(close_tick)} · "
-        f"candidates {len(candidates)} · developers {len(developers)}",
-        f"Unmatched: {len(unmatched)}",
+        f"اسپرینت: {sprint} · تیک بستن {isoformat(close_tick)} · "
+        f"کاندیدها {len(candidates)} · توسعه‌دهندگان {len(developers)}",
+        f"بی‌تطبیق: {len(unmatched)}",
         "",
     ]
     rows = [
@@ -932,25 +932,25 @@ def render_report(
         )
         for candidate in candidates
     ]
-    lines.extend(_table(("Developer", "Task", "Jira", "Original", "Last known", "Status"), rows))
+    lines.extend(_table(("مسئول", "تسک", "Jira", "اصلی", "آخرین مقدار", "وضعیت"), rows))
     lines.append("")
     lines.append(
-        "Each developer has been asked for progress, remaining hours, and validity."
+        "از هر توسعه‌دهنده دربارهٔ پیشرفت، ساعت باقی‌مانده و اعتبار پرسیده شده است."
     )
     if reply_deadline is not None:
-        lines.append(f"Reply deadline: {isoformat(reply_deadline)}.")
+        lines.append(f"مهلت پاسخ: {language.format_moment(reply_deadline)}.")
     if unmatched:
         described = ", ".join(
             f"{item.get('jira_key')} ({_unmatched_phrase(str(item.get('reason')))})"
             for item in unmatched
         )
-        lines.append(f"Unmatched: {described}.")
+        lines.append(f"بی‌تطبیق: {described}.")
     else:
-        lines.append("Unmatched: none.")
+        lines.append("بی‌تطبیق: موردی نیست.")
     lines.extend(
         [
             "",
-            "Jira carry is automatic. Only a reduced or extended estimate needs approval.",
+            "انتقال در Jira خودکار است. فقط تخمین کاهش‌یافته یا افزایش‌یافته تأیید می‌خواهد.",
         ]
     )
     return "\n".join(lines)
@@ -958,10 +958,10 @@ def render_report(
 
 def _unmatched_phrase(reason: str) -> str:
     return {
-        "needs_vault_link": "needs a vault link",
-        "needs_assignee": "needs a mapped assignee",
-        "closed": "closed before the open",
-        "moved_sprint": "moved to another sprint",
+        "needs_vault_link": "نیاز به پیوند با vault دارد",
+        "needs_assignee": "نیاز به مسئول نگاشت‌شده دارد",
+        "closed": "پیش از باز شدن بسته شد",
+        "moved_sprint": "به اسپرینت دیگری منتقل شد",
     }.get(reason, reason)
 
 

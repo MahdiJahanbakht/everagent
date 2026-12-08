@@ -15,7 +15,7 @@ Read `/workspace/vault/00_Agent_System/skills/sprint-lifecycle/REFERENCE.md` for
 
 Use only the helper's `list` and `status` commands. Never call `create`, `start`, `end`, `update`, `tick`, or `mark-announced`.
 
-If the user asks to create, start, close/end, or update a sprint, reply: "Sprint changes are admin-only. Please ask an admin." Do not run a mutation.
+If the user asks to create, start, close/end, or update a sprint, reply: "تغییر اسپرینت فقط توسط ادمین انجام می‌شود؛ لطفاً به ادمین مراجعه کنید." Do not run a mutation.
 
 Reply in the same DM or thread.
 

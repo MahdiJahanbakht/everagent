@@ -74,7 +74,7 @@ def propose(
     expired = result.get("expired") or []
     if effective_dry_run:
         return envelope.ok(
-            "dry run: fault detection planned the proposal set and wrote nothing",
+            "اجرای آزمایشی: تشخیص ایراد پیشنهادها را ساخت و چیزی ننوشت",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -82,8 +82,8 @@ def propose(
             warnings=warnings,
         )
     message = (
-        f"Fault detection for {result['sprint']}: {len(created)} new proposal(s)"
-        + (f", {len(expired)} expired" if expired else "")
+        f"تشخیص ایراد برای {result['sprint']}: {len(created)} پیشنهاد تازه"
+        + (f"، {len(expired)} منقضی" if expired else "")
     )
     return envelope.ok(message, data=result, warnings=warnings)
 
@@ -98,7 +98,7 @@ def pending(
     _admin(actor, env)
     result = faults.pending(vault, now=faults.parse_moment(now_value) if now_value else None)
     return envelope.ok(
-        f"{result['count']} open fault proposal(s) · admin-only, never in a team channel",
+        f"{result['count']} پیشنهاد ایراد باز · فقط ادمین، هرگز در کانال تیم",
         data=result,
     )
 
@@ -131,7 +131,7 @@ def decide(
     warnings = list(state.warnings) + list(result.get("warnings") or [])
     if effective_dry_run:
         return envelope.ok(
-            "dry run: the fault decision was checked and nothing was written",
+            "اجرای آزمایشی: تصمیم ایراد بررسی شد و چیزی نوشته نشد",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -140,13 +140,13 @@ def decide(
         )
     if decision == "record":
         message = (
-            f"Recorded {result.get('severity')} fault for {result['proposal_id']}; "
-            "one neutral DM was sent to the developer"
+            f"ایراد {result.get('severity')} برای {result['proposal_id']} ثبت شد؛ "
+            "یک پیام مستقیم بی‌طرف برای توسعه‌دهنده فرستاده شد"
         )
     else:
         message = (
-            f"Dismissed {result['proposal_id']}; the ledger changed, no developer "
-            f"DM was sent, cooldown until {result.get('cooldown_until_sprint')}"
+            f"{result['proposal_id']} رد شد؛ دفتر تغییر کرد، پیامی برای توسعه‌دهنده "
+            f"فرستاده نشد، دوره خنک‌شدن تا {result.get('cooldown_until_sprint')}"
         )
     return envelope.ok(message, data=result, warnings=warnings)
 
@@ -181,7 +181,7 @@ def correct(
         warnings.append(str(result["warning"]))
     if effective_dry_run:
         return envelope.ok(
-            "dry run: the fault correction was checked and nothing was written",
+            "اجرای آزمایشی: اصلاح ایراد بررسی شد و چیزی نوشته نشد",
             code="DRY_RUN",
             dry_run=True,
             details=result,
@@ -189,7 +189,7 @@ def correct(
             warnings=warnings,
         )
     if result.get("state") == "retracted":
-        message = f"Retracted {result['proposal_id']}; history and the closed snapshot are untouched"
+        message = f"{result['proposal_id']} پس گرفته شد؛ تاریخچه و تصویر بسته‌شده دست‌نخورده‌اند"
     else:
-        message = f"Corrected {result['proposal_id']} to severity {result.get('severity')}"
+        message = f"{result['proposal_id']} به شدت {result.get('severity')} اصلاح شد"
     return envelope.ok(message, data=result, warnings=warnings)

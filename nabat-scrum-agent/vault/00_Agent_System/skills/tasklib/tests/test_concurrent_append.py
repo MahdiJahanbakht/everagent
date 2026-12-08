@@ -85,7 +85,7 @@ class ConcurrentAppendTest(CliTestCase):
         text = notes[0].read_text(encoding="utf-8")
         for index in range(12):
             self.assertIn(f"jane.doe-T{index}", text)
-        self.assertEqual(text.count("Jira write permission failure"), 12)
+        self.assertEqual(text.count("خطای دسترسی نوشتن Jira"), 12)
 
         queue_path = (
             self.vault / "02_Daily_Reports" / "team-metrics" / ".sync-queue" / "jane.doe.json"

@@ -404,9 +404,9 @@ def _nudge_admins(
 
 def _primary_nudge_text(sprint: str) -> str:
     return (
-        f"Nabat · {sprint} manager review\n"
-        "The primary report is posted in the management channel. Decide per "
-        "developer: accept <developer>, edit <task-id> <field> <value>, or "
+        f"Nabat · {sprint} بازبینی مدیر\n"
+        "گزارش اصلی در کانال مدیریت منتشر شد. برای هر توسعه‌دهنده تصمیم بگیرید: "
+        "accept <developer>، edit <task-id> <field> <value>، یا "
         "send-back <developer> <note>."
     )
 
@@ -611,7 +611,7 @@ def _open_core(
 
     if send_at > now:
         return envelope.ok(
-            f"Manager review for {sprint_name} is scheduled for {_iso(send_at)}",
+            f"بازبینی مدیر برای {sprint_name} برای {_iso(send_at)} زمان‌بندی شد",
             data={
                 **base_data,
                 "status": "scheduled",
@@ -639,7 +639,7 @@ def _open_core(
                 )
                 if transport_status == "partial":
                     return envelope.ok(
-                        f"Manager review for {sprint_name} is stored; the management post failed",
+                        f"بازبینی مدیر برای {sprint_name} ذخیره شد؛ ارسال به کانال مدیریت ناموفق بود",
                         data={**base_data, "status": "partial", "transport_status": "partial", "sent": False},
                         warnings=warnings,
                     )
@@ -648,7 +648,7 @@ def _open_core(
                 )
                 warnings.extend(nudge_warnings)
                 return envelope.ok(
-                    f"Manager review for {sprint_name} was posted",
+                    f"بازبینی مدیر برای {sprint_name} منتشر شد",
                     data={
                         **base_data,
                         "status": "resent",
@@ -777,7 +777,7 @@ def _open_core(
     }
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would open a {kind} manager review for {sprint_name}",
+            f"اجرای آزمایشی: بازبینی مدیر از نوع {kind} برای {sprint_name} باز می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [planned]},
@@ -864,11 +864,11 @@ def _open_core(
         transport=transport_status,
     )
     message = (
-        f"{sprint_name}: opened a {kind} manager review for "
-        f"{len(batches)} developer(s) with {len(exceptions)} exception(s)"
+        f"{sprint_name}: بازبینی مدیر از نوع {kind} برای "
+        f"{len(batches)} توسعه‌دهنده با {len(exceptions)} استثنا باز شد"
     )
     if transport_status == "partial":
-        message += "; the report is stored but the management post is retrying"
+        message += "؛ گزارش ذخیره شده و ارسال دوباره تلاش می‌شود"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -1209,7 +1209,7 @@ def _build_adhoc(
     readiness = review_engine.Readiness(
         developer=developer,
         status="ready",
-        detail=f"{len(selected)} ad-hoc task(s) ready",
+        detail=f"{len(selected)} تسک موردی آماده",
         tasks=list(selected),
         metadata=metadata,
     )
@@ -1232,15 +1232,15 @@ def _adhoc_dm_text(
     sprint: str, developer: str, batch: Mapping[str, Any]
 ) -> str:
     lines = [
-        f"Nabat · {sprint} ad-hoc review",
-        f"{developer} added work during the active sprint:",
+        f"Nabat · {sprint} بازبینی موردی",
+        f"{developer} در میانه اسپرینت فعال کار اضافه کرد:",
     ]
     for item in batch.get("tasks") or []:
         lines.append(f"- {item.get('id')} · {_hours_text(item.get('hours'))}")
     lines.append(
-        "Decide privately: review accept --developer "
+        "به‌صورت خصوصی تصمیم بگیرید: review accept --developer "
         f"{developer} | review edit | review send-back | review cancel-task. "
-        "Never posted to a team channel."
+        "هرگز در کانال تیم منتشر نمی‌شود."
     )
     return "\n".join(lines)
 
@@ -1352,7 +1352,7 @@ def open_adhoc(
     }
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would open an ad-hoc review for {developer_name} · {sprint_name}",
+            f"اجرای آزمایشی: بازبینی موردی برای {developer_name} · {sprint_name} باز می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [planned]},
@@ -1474,11 +1474,11 @@ def open_adhoc(
         "review": _batch_data(batch),
     }
     message = (
-        f"{sprint_name}: opened an ad-hoc review for {developer_name} with "
-        f"{len(planned['task_ids'])} task(s)"
+        f"{sprint_name}: بازبینی موردی برای {developer_name} با "
+        f"{len(planned['task_ids'])} تسک باز شد"
     )
     if transport_status == "partial":
-        message += "; one or more admin DMs failed and will be retried"
+        message += "؛ یک یا چند پیام مدیر ناموفق بود و دوباره تلاش می‌شود"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -1967,7 +1967,7 @@ def accept(
             sprint_started_at=sprint_started_at,
         )
         return envelope.ok(
-            f"dry run: would accept {developer_name} · {context['name']}",
+            f"اجرای آزمایشی: {developer_name} · {context['name']} تأیید می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2093,11 +2093,11 @@ def accept(
         )
         data["write"] = write
     message = (
-        f"Accepted {developer_name} · {context['name']}: "
-        f"{len(decided.get('tasks') or [])} task(s) approved, consent recorded"
+        f"{developer_name} · {context['name']}: تأیید شد؛ "
+        f"{len(decided.get('tasks') or [])} تسک تأیید و رکورد تأیید ثبت شد"
     )
     if write is not None:
-        message += f"; immediate write {write['status']}"
+        message += f"؛ نوشتن فوری {write['status']}"
     return envelope.ok(message, data=data)
 
 
@@ -2223,7 +2223,7 @@ def accept_all(
                 }
             )
         return envelope.ok(
-            f"dry run: would accept {len(results)} batch(es) · {sprint_name}",
+            f"اجرای آزمایشی: {len(results)} دسته · {sprint_name} تأیید می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": results},
@@ -2330,7 +2330,7 @@ def accept_all(
         )
     diagnostics.log("review.accepted_all", sprint=sprint_name, batches=len(results))
     return envelope.ok(
-        f"Accepted every open batch · {sprint_name} ({len(results)} developer(s))",
+        f"همه دسته‌های باز تأیید شد · {sprint_name} ({len(results)} توسعه‌دهنده)",
         data=data,
     )
 
@@ -2419,9 +2419,9 @@ def _apply_edit(
     )
     developer = str(target.get("developer") or metadata.get("developer"))
     amendment = (
-        f"Amendment — {admin} edited {task_id} {field}: "
+        f"اصلاحیه — {admin} تسک {task_id} را ویرایش کرد ({field}): "
         f"{_render_value(old)} → {_render_value(parsed)}. "
-        f"Current plan version: {plan_version_after}."
+        f"نسخه برنامه فعلی: {plan_version_after}."
     )
     _decision_notice(
         record,
@@ -2431,9 +2431,9 @@ def _apply_edit(
         kind="amendment",
     )
     developer_message = (
-        f"{context['name']}: the manager edited your task {task_id} ({field}). "
-        f"Before: {_render_value(old)}. After: {_render_value(parsed)}. "
-        "The plan was re-hashed; you do not need to re-approve. Reply if you object."
+        f"{context['name']}: مدیر تسک {task_id} شما را ویرایش کرد ({field}). "
+        f"پیش از: {_render_value(old)}. پس از: {_render_value(parsed)}. "
+        "برنامه دوباره هش شد؛ نیازی به تأیید دوباره نیست. اگر مخالفید پاسخ دهید."
     )
     return {
         "developer": developer,
@@ -2540,7 +2540,7 @@ def edit(
             config_path=config_path,
         )
         return envelope.ok(
-            f"dry run: would edit {task_id} {field}",
+            f"اجرای آزمایشی: {task_id} {field} ویرایش می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2614,8 +2614,8 @@ def edit(
         paused=outcome["paused"],
     )
     return envelope.ok(
-        f"Edited {task_id} {field} for {developer} · {sprint_name}"
-        + ("; the batch is paused for fresh overload consent" if outcome["paused"] else ""),
+        f"{task_id} {field} برای {developer} ویرایش شد · {sprint_name}"
+        + ("؛ دسته برای تأیید تازه اضافه‌بار متوقف شد" if outcome["paused"] else ""),
         data=_edit_data(draft_file=draft_file, metadata=metadata, outcome=outcome),
     )
 
@@ -2667,9 +2667,9 @@ def _apply_send_back(
             developer=str(target.get("developer")),
             kind="round_cap",
             detail=(
-                f"{target.get('developer')} reached the "
-                f"{review_engine.MAX_REFINEMENT_ROUNDS}-refinement cap; an admin must "
-                "accept, edit, or cancel"
+                f"{target.get('developer')} به سقف "
+                f"{review_engine.MAX_REFINEMENT_ROUNDS} دور اصلاح رسید؛ مدیر باید "
+                "تأیید، ویرایش یا لغو کند"
             ),
             at=at,
         )
@@ -2681,21 +2681,21 @@ def _apply_send_back(
     developer = str(target.get("developer"))
     if escalate:
         developer_message = (
-            f"{sprint}: refinement round {refinement_rounds} is the last one. Your plan "
-            "stays in refinement and an admin will make the final accept/edit/cancel "
-            f"decision. Manager note: {note}"
+            f"{sprint}: دور اصلاح {refinement_rounds} آخرین دور است. برنامه شما "
+            "در حال اصلاح می‌ماند و مدیر تصمیم نهایی تأیید/ویرایش/لغو را می‌گیرد. "
+            f"یادداشت مدیر: {note}"
         )
     else:
         developer_message = (
-            f"{sprint}: your plan was sent back for refinement (round {round_number}, "
-            f"refinement {refinement_rounds} of "
-            f"{review_engine.MAX_REFINEMENT_ROUNDS}). Manager note: {note}. Update the "
-            "tasks and submit again."
+            f"{sprint}: برنامه شما برای اصلاح بازگردانده شد (دور {round_number}، "
+            f"اصلاح {refinement_rounds} از "
+            f"{review_engine.MAX_REFINEMENT_ROUNDS}). یادداشت مدیر: {note}. تسک‌ها را "
+            "به‌روز کنید و دوباره بفرستید."
         )
     notice = (
-        f"{admin} sent back {developer} · round {round_number} · "
-        f"refinement {refinement_rounds}"
-        + (" · refinement cap escalated" if escalate else "")
+        f"{admin} بازگرداند {developer} · دور {round_number} · "
+        f"اصلاح {refinement_rounds}"
+        + (" · سقف اصلاح ارجاع شد" if escalate else "")
         + f": {note}"
     )
     _decision_notice(record, review_id=target.get("review_id"), at=at, text=notice)
@@ -2808,7 +2808,7 @@ def send_back(
             sprint=sprint_name,
         )
         return envelope.ok(
-            f"dry run: would send back {developer_name} · {sprint_name}",
+            f"اجرای آزمایشی: {developer_name} · {sprint_name} بازگردانده می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -2909,8 +2909,8 @@ def send_back(
             data=data,
         )
     return envelope.ok(
-        f"Sent back {developer_name} · {sprint_name} · round {round_number} "
-        f"(refinement {refinement_rounds} of {review_engine.MAX_REFINEMENT_ROUNDS})",
+        f"{developer_name} · {sprint_name} بازگردانده شد · دور {round_number} "
+        f"(اصلاح {refinement_rounds} از {review_engine.MAX_REFINEMENT_ROUNDS})",
         data=data,
     )
 
@@ -2986,8 +2986,8 @@ def _apply_cancel_task(
     else:
         target["state"] = _batch_state(metadata, target)
     notice = (
-        f"{admin} cancelled {task_id}: {reason}"
-        + ("; the batch is closed" if not remaining else "")
+        f"{admin} لغو کرد {task_id}: {reason}"
+        + ("؛ دسته بسته شد" if not remaining else "")
     )
     _decision_notice(record, review_id=target.get("review_id"), at=at, text=notice)
     return {
@@ -3076,7 +3076,7 @@ def cancel_task(
             config_path=config_path,
         )
         return envelope.ok(
-            f"dry run: would cancel {task_id}",
+            f"اجرای آزمایشی: {task_id} لغو می‌شد",
             code="DRY_RUN",
             dry_run=True,
             details={
@@ -3148,8 +3148,8 @@ def cancel_task(
         empty=not outcome["remaining"],
     )
     return envelope.ok(
-        f"Cancelled {task_id} · {sprint_name}"
-        + ("; the batch is closed" if not outcome["remaining"] else ""),
+        f"{task_id} لغو شد · {sprint_name}"
+        + ("؛ دسته بسته شد" if not outcome["remaining"] else ""),
         data={
             key: outcome[key]
             for key in ("task_id", "reason", "remaining", "review_id", "plan_version", "batch_state", "closed")
@@ -3229,12 +3229,12 @@ def expire(
     }
     if not open_batches and not pending:
         return envelope.ok(
-            f"{sprint_name} has no undecided consent to expire", data=data
+            f"{sprint_name} تأیید تصمیم‌نشده‌ای برای انقضا ندارد", data=data
         )
     if moment.date() < context["end_date"]:
         data["skipped"] = "before_close"
         return envelope.ok(
-            f"{sprint_name} has not reached close; no consent expired", data=data
+            f"{sprint_name} هنوز به پایان نرسیده؛ هیچ تأییدی منقضی نشد", data=data
         )
 
     planned = [
@@ -3266,7 +3266,7 @@ def expire(
     )
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would expire {len(planned)} consent item(s) · {sprint_name}",
+            f"اجرای آزمایشی: {len(planned)} مورد تأیید منقضی می‌شد · {sprint_name}",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": planned},
@@ -3340,8 +3340,8 @@ def expire(
         assignments=assignments_expired,
     )
     return envelope.ok(
-        f"Expired {len(expired_ids)} undecided batch(es) and "
-        f"{len(expired_tasks)} task(s) · {sprint_name}",
+        f"{len(expired_ids)} دسته بی‌تصمیم و "
+        f"{len(expired_tasks)} تسک منقضی شد · {sprint_name}",
         data={**data, "expired": expired_ids, "tasks": expired_tasks},
     )
 
@@ -3383,7 +3383,7 @@ def show(
             item for item in data["developers"] if item.get("developer") == target
         ]
     return envelope.ok(
-        f"Manager review for {context['name']}: {data['open_batches']} open batch(es)",
+        f"بازبینی مدیر برای {context['name']}: {data['open_batches']} دسته باز",
         data=data,
     )
 
@@ -3410,8 +3410,8 @@ def status(
     data["message_id"] = primary.get("message_id")
     data["permalink"] = primary.get("permalink")
     return envelope.ok(
-        f"{context['name']}: {data['open_batches']} open, "
-        f"{data['accepted_batches']} accepted, {len(data['exceptions'])} exception(s)",
+        f"{context['name']}: {data['open_batches']} باز، "
+        f"{data['accepted_batches']} تأییدشده، {len(data['exceptions'])} استثنا",
         data=data,
     )
 
@@ -3455,7 +3455,7 @@ def exempt(
 
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would exempt {target} from review · {sprint_name}",
+            f"اجرای آزمایشی: {target} از بازبینی معاف می‌شد · {sprint_name}",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": [{"action": "exempt", "path": str(path), "entry": entry}]},
@@ -3466,6 +3466,6 @@ def exempt(
         _save_exemptions(vault, sprint_name, document)
     diagnostics.log("review.exempted", sprint=sprint_name, developer=target, admin=admin_name)
     return envelope.ok(
-        f"Exempted {target} from manager review · {sprint_name}",
+        f"{target} از بازبینی مدیر معاف شد · {sprint_name}",
         data={"path": str(path), "exemption": entry},
     )

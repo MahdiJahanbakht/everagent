@@ -35,27 +35,27 @@ EXPIRY_HOURS = 24
 MAX_ATTEMPTS = 2
 
 QUESTION = {
-    "title": "What is the task title? Send one line of 1–255 characters.",
-    "assignee": "Who owns this task? Send a mapped Mattermost username, or `me`.",
-    "cause": "Why does this work matter? Send one or two sentences.",
-    "proposed_solution": "How should this be solved? Send one or two sentences.",
+    "title": "عنوان تسک چیست؟ یک خط با 1 تا 255 نویسه بفرستید.",
+    "assignee": "مسئول این تسک کیست؟ یک نام کاربری ثبت‌شده در Mattermost یا `me` بفرستید.",
+    "cause": "این کار چرا اهمیت دارد؟ یک یا دو جمله بفرستید.",
+    "proposed_solution": "این کار چطور باید حل شود؟ یک یا دو جمله بفرستید.",
     "acceptance_criteria": (
-        "What must be true when this is done? Send one or more criteria, "
-        "one per line or separated by `;`."
+        "وقتی این کار تمام شد چه چیزی باید درست باشد؟ یک یا چند معیار بفرستید، "
+        "هر کدام در یک خط یا جداشده با `;`."
     ),
     "hours_needed": (
-        "How many hours will this take? Send a positive number in steps of 0.5, "
-        "for example 4 or 4.5."
+        "این کار چند ساعت طول می‌کشد؟ یک عدد مثبت با گام 0.5 بفرستید، "
+        "مثلاً 4 یا 4.5."
     ),
 }
 
 ACCEPTED = {
-    "title": "one line of 1–255 characters",
-    "assignee": "a mapped Mattermost username",
-    "cause": "one or more non-empty sentences",
-    "proposed_solution": "one or more non-empty sentences",
-    "acceptance_criteria": "one or more non-empty criteria",
-    "hours_needed": "a positive number in steps of 0.5",
+    "title": "یک خط با 1 تا 255 نویسه",
+    "assignee": "یک نام کاربری ثبت‌شده در Mattermost",
+    "cause": "یک یا چند جمله غیرخالی",
+    "proposed_solution": "یک یا چند جمله غیرخالی",
+    "acceptance_criteria": "یک یا چند معیار غیرخالی",
+    "hours_needed": "یک عدد مثبت با گام 0.5",
 }
 
 _AUDIT_RESET_ACTIONS = (
@@ -85,7 +85,7 @@ class FieldValueError(Exception):
         self.code = code
         self.field = field
         self.what_failed = what_failed
-        self.accepted = accepted or ACCEPTED.get(field, "a corrected value")
+        self.accepted = accepted or ACCEPTED.get(field, "یک مقدار اصلاح‌شده")
         self.value = value
 
 
@@ -379,12 +379,12 @@ def proposal_text(field: str, value: Any) -> str:
 
 def failure_message(error: FieldValueError, *, task_id: str | None) -> str:
     next_action = (
-        f"send the answer again, or `task edit --task-id {task_id} --field {error.field} "
-        "--value <value>`"
+        f"دوباره پاسخ را بفرستید، یا `task edit --task-id {task_id} --field {error.field} "
+        "--value <value>` را بزنید"
         if task_id
-        else "send the answer again"
+        else "دوباره پاسخ را بفرستید"
     )
-    return f"{error.what_failed}; accepted: {error.accepted}; next: {next_action}"
+    return f"{error.what_failed}؛ پذیرفته‌شده: {error.accepted}؛ قدم بعدی: {next_action}"
 
 
 # ── Pending view, expiry, and refresh ───────────────────────────────────────
@@ -471,11 +471,11 @@ def _next_action(
     action: Any, parked: bool, task_id: Any, field: Any
 ) -> str | None:
     if parked:
-        return f"send `task edit --task-id {task_id} --field {field} --value <value>` when ready"
+        return f"وقتی آماده بودید `task edit --task-id {task_id} --field {field} --value <value>` را بفرستید"
     if action == "intake_question":
-        return "answer this question with `pending answer --value <value> --confirm`"
+        return "به این پرسش با `pending answer --value <value> --confirm` پاسخ دهید"
     if action:
-        return f"answer the {action} question"
+        return f"به پرسش {action} پاسخ دهید"
     return None
 
 
