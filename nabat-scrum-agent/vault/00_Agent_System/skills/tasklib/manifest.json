@@ -678,7 +678,7 @@
     },
     {
       "name": "templates verify",
-      "skill": "sprint-lifecycle",
+      "skill": "task-scheduler",
       "summary": "Offline strict validation of the five artifact contracts and, with --all, every live Draft, review, carry, dedup, metrics, snapshot, and fault-ledger file: schema, enums, derived invariants, heading order, append-only prefixes, cross-file references, and template-version compatibility.",
       "mutates": false,
       "requires_feature": false,
