@@ -259,6 +259,12 @@ def write(
 
 
 def _registered_sprints(vault: Path) -> list[str]:
+    """Sprints the writer can act on: active and Scrum.
+
+    A planned, completed, or Kanban sprint is not a preflight failure; the
+    writer simply owns none of it (Kanban keeps the legacy path). The smoke
+    reports what it could write, not a hard failure for every other sprint.
+    """
     import yaml
 
     path = Path(vault) / SPRINT_ROOT / "sprint-registry.yaml"
@@ -270,8 +276,13 @@ def _registered_sprints(vault: Path) -> list[str]:
         return []
     names: list[str] = []
     for entry in raw.get("sprints") or []:
-        if isinstance(entry, Mapping) and str(entry.get("name") or "").strip():
-            names.append(str(entry["name"]))
+        if not isinstance(entry, Mapping) or not str(entry.get("name") or "").strip():
+            continue
+        if str(entry.get("status") or "").lower() != "active":
+            continue
+        if str(entry.get("method") or "scrum").lower() != "scrum":
+            continue
+        names.append(str(entry["name"]))
     return names
 
 

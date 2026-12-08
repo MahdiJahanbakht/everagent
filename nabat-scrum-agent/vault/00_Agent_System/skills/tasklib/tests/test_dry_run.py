@@ -148,3 +148,22 @@ class FailClosedSwitchTest(CliTestCase):
             payload = self.ok("feature", "show")
             self.assertEqual(payload["data"]["mode"], "off", name)
             self.assertFalse(payload["data"].get("enabled", False), name)
+
+
+class SmokeScopeTest(SmokeCase):
+    def test_a_planned_sprint_is_not_a_preflight_failure(self):
+        harness = self.writer()
+        harness.seed([harness.task(number=1)])
+        # Registry stays planned: the writer owns no planned sprint.
+        payload = harness.payload(self.smoke(harness), 0)
+        self.assertEqual(payload["code"], "DRY_RUN")
+        self.assertEqual(payload["data"]["sprints"], [])
+        self.assertEqual(self.write_calls(harness), [])
+
+    def test_a_kanban_sprint_is_skipped(self):
+        harness = self.writer()
+        harness.seed([harness.task(number=1)])
+        harness.activate(method="kanban")
+        payload = harness.payload(self.smoke(harness), 0)
+        self.assertEqual(payload["code"], "DRY_RUN")
+        self.assertEqual(payload["data"]["sprints"], [])
