@@ -59,52 +59,6 @@ Common options:
 
 Every command prints JSON on success and `ERROR: ...` on stderr with exit code 2. Relay the error and change nothing.
 
-### Lifecycle tick helper
-
-`python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/tick.py <tick|catch-up|status> [options]`
-
-The thin entry point over `tasklib ... scheduler tick|catch-up|status`. It prints
-one JSON envelope and uses the same exit codes.
-
-| Command | Purpose |
-|---|---|
-| `tick [--now ISO] [--dry-run]` | Run the deterministic 00:05 tick: registry transition, carry close, review expiry, Jira migration, writer, carry import, announcements/anomalies, one commit. |
-| `catch-up [--reason startup\|sweep] [--now ISO] [--dry-run]` | Run one tick only when `last_tick_at` is missing or older than 25 hours. `--reason sweep` additionally requires a due sprint that is still `planned`. A second call is a no-op. |
-| `status` | Read the switch, the scheduler state, and the notification ledger summary. |
-
-`01_Sprints/.scheduler-state.yaml` (written atomically, one record lock):
-
-```yaml
-schema_version: 1
-last_tick_at: "2026-12-03T00:05:00+03:30"
-last_tick_result: ok          # ok | partial | dry_run
-last_sweep_at: "2026-12-03T09:00:00+03:30"
-last_sweep_result: ok
-late_tick_minutes: 1440
-last_anomaly_fingerprint: "<sha256>"   # avoids re-posting the same anomaly
-```
-
-The container entrypoint runs `catch-up --reason startup` before the gateway.
-The tick and the sweep share one global scheduler lock (`01_Sprints/.locks/scheduler`);
-a held lock exits without sending or writing and waits for the next cron run.
-`--dry-run` and the `dry_run` switch compute the whole tick, including the
-registry plan on a throwaway copy, and write/send nothing.
-
-**Failure behavior.** A failed registry step stops the tick. A failed Jira
-migration leaves the sprint active in the vault, keeps its tasks `approved`, and
-skips that sprint's writer for the run. A failed task write stays `approved` with
-`write_status: failed`. A failed carry import keeps the Jira carry and records
-`vault_sync: pending`. A failed announcement leaves the `announcements` flag
-false. Every failure is in the envelope and retried by the next tick; none rolls
-back a step that already succeeded.
-
-**Edge shapes.** No active/planned sprint: no-op plus a `no_open_sprint` anomaly.
-Provisional Draft: admins are nudged, nothing is written. Kanban: no Jira sprint
-and no writer (legacy path). Overlapping non-completed sprints: `active_conflict`,
-nothing written, admins asked. Adjacent sprints: one tick closes, starts,
-migrates, writes, imports, and announces both. Zero-task sprint: no writer and
-no reminders.
-
 **Validation** (enforced by the helper):
 
 - `end_date` is after `start_date`; a same-day sprint is invalid.
@@ -196,13 +150,11 @@ The registry is already updated when the tick prints `transitions` or `rollovers
 ## Files the skill owns
 
 - `01_Sprints/sprint-registry.yaml` — all sprint state.
-- `01_Sprints/.scheduler-state.yaml` — last tick/sweep clocks and results (runtime).
 - `00_Agent_System/skills/sprint-lifecycle/sprint_state.py` — the sprint state helper.
-- `00_Agent_System/skills/sprint-lifecycle/tick.py` — the 00:05 tick / catch-up entry point.
 - `00_Agent_System/skills/sprint-lifecycle/test_sprint_state.py` — sprint state helper tests.
 - `00_Agent_System/skills/sprint-lifecycle/jira_board.py` — Jira scrum board resolution (ID precedence, aliases, normalized names).
 - `00_Agent_System/skills/sprint-lifecycle/test_jira_board.py` — board resolution regression tests.
 
 `check-sprint-status` is the read-only, all-users skill. It calls this helper's `list` and `status` commands and never mutates the registry.
 
-The per-sprint vault folder and its metadata stay with `sprint-kickoff`; task plans and capacity stay with `task-intake` and `task-approval`. The sprint `name` is a label; renaming a sprint does not rename a folder that `sprint-kickoff` already created.
+Sprint plans (tasks, capacity, the per-sprint vault folder) stay with `sprint-kickoff`. The sprint `name` is a label; renaming a sprint does not rename a folder that `sprint-kickoff` already created.

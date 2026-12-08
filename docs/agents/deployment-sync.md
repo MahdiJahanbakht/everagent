@@ -16,13 +16,7 @@ and the vault (`nabat/nabat-knowledge`).
   `nabat-scrum-agent/vault/`, and the live vault is clean at `origin/main`.
 
 Runtime-only vault files stay out of this mirror: `01_Sprints/sprint-registry.yaml`
-(sprint state), `01_Sprints/.task-feature.yaml` (the admin-written feature
-switch, intentionally uncommitted per D16), `01_Sprints/.scheduler-state.yaml`
-(tick bookkeeping), `01_Sprints/.locks/` (advisory lock files),
-`02_Daily_Reports/` (generated reports), and `__pycache__/`. Do not restore
-the feature switch with `git checkout`: it is not tracked, so re-run
-`task feature mode` (or restore a backup) instead. See
-`docs/runbooks/task-management-rollout.md` §7.
+(sprint state), `02_Daily_Reports/` (generated reports), `__pycache__/`.
 
 ## Sync a change
 

@@ -56,13 +56,6 @@ Read the last report in `02_Daily_Reports/` (if it exists) to identify:
 #### 1e. Agent-Side Operational Failures
 Read any notes in `02_Daily_Reports/agent-failures/` from the last 48 hours. These record permission or integration failures that left the agent's own work partially complete (for example, a sprint in the vault but not on the Jira board). Include unresolved items in the report so management sees them even if the immediate alert was missed.
 
-#### 1f. Fault Proposals (12:00, no new cron)
-This run is also the **only** fault-detection trigger. Do not wait for a separate job and do not add one.
-
-1. Refresh the private logs first: `metrics sync --actor scheduler --sprint "<Sprint name>"`.
-2. Run `faults propose --sprint "<Sprint name>" --actor scheduler --now <ISO>`. It detects the three repeated patterns, appends evidence-only proposals to the manager-only ledger, expires stale proposals, and DMs every admin except the subject. Relay one line: how many proposals were created or expired. Never reveal a proposal, a subject, a type, or an evidence id in the report body or a team channel.
-3. Continue the report even when `faults propose` reports a warning: a failed DM leaves the proposal in the ledger, so tell an admin to read `faults pending`; do not resend by hand. Do not invent a proposal, decide one, or record a fault here.
-
 ### Step 2 — Build the Report
 
 Use the template from `99_Templates/daily-management-report-template.md` and fill it in:
@@ -121,21 +114,6 @@ List MRs waiting for review, sorted by wait time (longest first). Flag any excee
 #### Developer Clarifications
 Synthesize DM replies from the last 48 hours. This section is the **most important** — it provides management with verified context, not guesses. Format:
 - **[Developer Name]** on **PROJ-XX**: "[paraphrased or quoted developer input]"
-
-#### Process Metrics (management)
-
-Run `metrics daily --actor <admin> --sprint "<Sprint name>"` and paste its
-`data.section` into the report. It carries the team totals, the 48-hour
-movement, and only the developer rows whose signal crossed a threshold (intake
-deadline missed, review escalated, two or more send-backs, peer expiry, carry
-unclarified, write stuck, fault recorded). Do not add a ranking, a raw log, or
-any metric in a team channel. If the helper reports no crossed exceptions, keep
-the "No crossed exceptions" line; if metrics are unavailable, say so and do not
-invent numbers.
-
-Fault proposals are **admin-only and DM-only**. Do not paste `faults pending`
-into the report, the management channel, or a team channel. The 12:00 detection
-step DMs admins directly; the report may say only that detection ran.
 
 #### Summary
 Write a 2-3 sentence executive summary:

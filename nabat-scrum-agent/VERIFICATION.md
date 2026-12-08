@@ -30,49 +30,7 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section jira
 docker compose exec nabat-scrum-agent /app/verify.sh --section mattermost
 docker compose exec nabat-scrum-agent /app/verify.sh --section rbac
 docker compose exec nabat-scrum-agent /app/verify.sh --section llm
-docker compose exec nabat-scrum-agent /app/verify.sh --section tasks
 ```
-
-### Task Helper Gate (`--section tasks`)
-
-The `tasks` section is the hard gate for the per-user task flow. It runs offline
-and fails the suite on any red check:
-
-- Unit suites: `tasklib` and `sprint-lifecycle` (both discover targets).
-- `templates verify --all --strict` against `$VAULT_PATH`: the five artifact
-  contracts plus every live Draft, manager review, carry-over review, dedup log,
-  metrics log, sprint snapshot, and fault ledger. Schema, enums, derived
-  invariants, heading order, append-only prefixes, hashes, cross-file
-  references, and `template_version` compatibility are all enforced. A warning
-  is a failure under `--strict`.
-- Single-writer: no runtime file outside `tasklib/writer.py` and
-  `transports/jira_write.py` names a Jira task-write tool, and nothing outside
-  `transports/mattermost.py` posts to the Mattermost REST API. `verify.sh
-  --self-test` plants one of each and proves the check catches it.
-- Feature switch: the effective mode must parse to `off`, `dry_run`, or `live`;
-  a temp-vault probe proves unknown and unreadable both read as `off`.
-- Writer dry-run: `tasks write --all --dry-run` plans every registered sprint
-  and writes nothing. An unreachable Jira MCP is a warning; a reachable Jira
-  whose preflight or marker search fails is a hard failure. A feature switch
-  that is off makes the smoke a no-op.
-
-```bash
-# Prove the static check itself
-./verify.sh --self-test
-
-# Just the task gate
-VAULT_PATH=/workspace/vault ./verify.sh --section tasks
-```
-
-Manual additions for the same flow:
-
-- [ ] `01_Sprints/.task-feature.yaml` reads `off` on a fresh deploy and both
-      cron jobs are no-ops.
-- [ ] Run the kill-switch drill in `docs/runbooks/task-management-rollout.md`
-      against a vault copy; the switch disables and re-enables cleanly and no
-      artifact changes while off.
-- [ ] `docs/runbooks/task-management-rollout.md` exists in the code repo and
-      the sign-off table is filled before the flow is called production-ready.
 
 ## Manual Verification
 
@@ -245,13 +203,12 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] The daily management report lists unresolved agent permission failures under "Agent Operational Blockers"
 
 ### 6. Sprint Kickoff (End-to-End)
-- [ ] Submit sprint metadata via Mattermost; the agent registers it and scaffolds the vault folder
-- [ ] The team announcement says only "planning opened" and contains no task counts
-- [ ] A Scrum kickoff that receives task blocks refuses them with a one-line `task-intake` pointer and performs no task or Jira write
-- [ ] The 00:05 tick posts the task-bearing kickoff summary after the writer and overview
-- [ ] A Kanban kickoff stays on the guarded legacy branch and is not reachable for Scrum
-- [ ] `feature guard --sprint <name>` reports the new flow at or above the cutover and the legacy path below it or when the feature is off
-- [ ] A Jira permission denial leaves the vault registration and scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
+- [ ] Submit a test sprint plan via Mattermost
+- [ ] Agent validates and reports any issues
+- [ ] Jira tasks are created/updated correctly
+- [ ] Sprint folder scaffolded in the vault
+- [ ] Kickoff summary posted in team channel
+- [ ] A Jira permission denial leaves the vault scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
 
 ### 7. Nightly Audit (Simulated)
 - [ ] Manually trigger the nightly audit skill

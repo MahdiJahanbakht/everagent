@@ -1,8 +1,7 @@
 # Sprint Input Template
 
-> Fill in this template to kick off a new sprint. Submit the sprint metadata to
-> Nabat-Scrum-Agent via the `sprint-kickoff` admin command in Mattermost. Task
-> blocks go to `task-intake` in DM, never to `sprint-kickoff`.
+> Fill in this template to kick off a new sprint. Submit to Nabat-Scrum-Agent via
+> the `sprint-kickoff` admin command in Mattermost.
 
 ---
 
@@ -34,8 +33,6 @@ Scrum
 |           |                |       |
 
 ## Tasks
-
-<!-- Send these blocks to task-intake in DM. sprint-kickoff refuses them. -->
 
 <!-- Copy this block for each task. All fields are required. -->
 

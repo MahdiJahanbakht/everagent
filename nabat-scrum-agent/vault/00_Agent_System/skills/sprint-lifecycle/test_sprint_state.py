@@ -3,7 +3,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -489,45 +488,6 @@ class SprintStateTest(unittest.TestCase):
     def test_unknown_sprint_is_an_error(self):
         error = self.fail_cli("status", "--number", "99", "--today", "2026-01-01")
         self.assertIn("not found", error)
-
-    def test_concurrent_creates_are_serialized_by_the_shared_lock(self):
-        first = date(2026, 1, 5)
-        windows = [
-            (
-                (first + timedelta(days=index * 14)).isoformat(),
-                (first + timedelta(days=index * 14 + 13)).isoformat(),
-            )
-            for index in range(5)
-        ]
-        processes = [
-            subprocess.Popen(
-                [
-                    sys.executable,
-                    str(SCRIPT),
-                    "create",
-                    "--start",
-                    start,
-                    "--end",
-                    end,
-                    "--today",
-                    "2026-01-01",
-                    "--registry",
-                    str(self.registry),
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            for start, end in windows
-        ]
-        for process in processes:
-            stdout, stderr = process.communicate(timeout=60)
-            self.assertEqual(process.returncode, 0, stderr)
-            json.loads(stdout)
-
-        sprints = self.load()["sprints"]
-        self.assertEqual(len(sprints), 5)
-        self.assertEqual(sorted(sprint["number"] for sprint in sprints), [1, 2, 3, 4, 5])
 
 
 if __name__ == "__main__":
