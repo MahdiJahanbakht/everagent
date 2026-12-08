@@ -969,6 +969,11 @@
       "exit_code": 2,
       "description": "The sprint is completed or past its end date; a peer request cannot be opened."
     },
+    "SPRINT_CLOSED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint is completed; a peer request cannot be accepted, countered, counter-accepted, or declined, and no task is created or changed."
+    },
     "REQUEST_SPRINT_MISMATCH": {
       "ok": false,
       "exit_code": 2,

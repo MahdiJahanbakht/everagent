@@ -1050,6 +1050,35 @@ class CheckpointTest(IntakeTestCase):
         self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 task cancelled")
 
 
+    def test_a_checkpoint_never_stages_an_unrelated_vault_file(self):
+        import subprocess
+
+        subprocess.run(
+            ["git", "init", "-q", str(self.vault)], check=True, capture_output=True
+        )
+        unrelated = self.vault / "00_Agent_System" / "SOUL.md"
+        unrelated.parent.mkdir(parents=True, exist_ok=True)
+        unrelated.write_text("# Core memory\n\nA hand edit that is not the helper's.\n")
+
+        self.make_ready()
+
+        status = subprocess.run(
+            ["git", "-C", str(self.vault), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("00_Agent_System/", status.stdout)
+        committed = subprocess.run(
+            ["git", "-C", str(self.vault), "show", "--name-only", "--format=", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn("00_Agent_System/SOUL.md", committed.stdout)
+        self.assertIn("01_Sprints/", committed.stdout)
+
+
 class AuditRevisionTest(IntakeTestCase):
     def test_every_turn_bumps_the_revision_and_appends_one_audit_entry(self):
         self.add_ok("--title", GOOD["title"])

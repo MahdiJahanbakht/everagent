@@ -653,6 +653,13 @@ def apply_expire(
         }
     )
     metadata["review"] = review
+    _recompute_planned(metadata)
+    _finish(metadata, actor="scheduler")
+    return ids
+
+
+def _recompute_planned(metadata: dict[str, Any]) -> None:
+    """Refresh planned hours and utilization after a close-time cancellation."""
     planned = 0.0
     for task in metadata.get("tasks") or []:
         if not isinstance(task, Mapping) or task.get("state") == "cancelled":
@@ -669,8 +676,47 @@ def apply_expire(
         metadata["utilization_pct"] = None
     if metadata.get("capacity_status") == "computed":
         metadata["capacity_status"] = "stale"
-    _finish(metadata, actor="scheduler")
-    return ids
+
+
+def apply_assignment_expire(
+    metadata: dict[str, Any],
+    task_ids: Iterable[str],
+    *,
+    at: str,
+    reason: str = "consent_expired",
+) -> list[str]:
+    """Cancel unconfirmed manager-assigned tasks at the close tick.
+
+    A manager-assigned task never entered a review batch, so there is no batch
+    record to close; the Draft audit is the evidence, exactly like an expired
+    undecided batch. It is never written and never carried.
+    """
+    wanted = {str(item) for item in task_ids}
+    expired: list[str] = []
+    for task in metadata.get("tasks") or []:
+        if not isinstance(task, dict) or str(task.get("id")) not in wanted:
+            continue
+        if task.get("state") == "cancelled":
+            continue
+        task["state"] = "cancelled"
+        task["updated_at"] = at
+        task["updated_by"] = "scheduler"
+        _audit(
+            metadata,
+            actor="scheduler",
+            role="scheduler",
+            action="review.expired",
+            detail=(
+                "manager-assigned task expired at close "
+                f"({reason}); assignee confirmation was pending"
+            ),
+            task_id=str(task.get("id")),
+        )
+        expired.append(str(task.get("id")))
+    if expired:
+        _recompute_planned(metadata)
+        _finish(metadata, actor="scheduler")
+    return expired
 
 
 def _audit(

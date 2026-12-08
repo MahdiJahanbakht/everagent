@@ -31,6 +31,7 @@ from . import (
     atomic,
     checkpoint,
     dedup as dedup_engine,
+    locking,
     model,
     plan as plan_engine,
     review as review_engine,
@@ -1890,15 +1891,13 @@ def write_agent_failure_note(
             + ", ".join(f"{name}={value}" for name, value in deliverables.items() if value)
             + ".\n"
         )
-        if path.is_file():
-            existing = path.read_text(encoding="utf-8")
-            path.write_text(existing + line, encoding="utf-8")
-        else:
-            path.write_text(
-                "# Agent failures\n\nPermission or integration failures that left work partial.\n\n"
-                + line,
-                encoding="utf-8",
-            )
+        header = (
+            "# Agent failures\n\n"
+            "Permission or integration failures that left work partial.\n\n"
+        )
+        with locking.lock_for(path):
+            existing = path.read_text(encoding="utf-8") if path.is_file() else header
+            atomic.atomic_write_text(path, existing + line)
         return str(path)
     except OSError:
         return None

@@ -162,21 +162,25 @@ class CutoverGuardTest(CliTestCase):
         self.assertIs(data["legacy_owns"], True)
         self.assertIs(data["legacy_writes"], False)
 
-    def test_live_without_a_cutover_leaves_the_new_flow_in_charge(self):
-        self.ok(
-            "feature",
-            "mode",
-            "--mode",
-            "live",
-            "--actor",
-            "admin",
-            env=self.admin_env(),
+    def test_live_without_a_cutover_is_refused_and_the_flow_stays_off(self):
+        payload = self.payload(
+            self.vault_cli(
+                "feature",
+                "mode",
+                "--mode",
+                "live",
+                "--actor",
+                "admin",
+                env=self.admin_env(),
+            ),
+            4,
         )
 
+        self.assertEqual(payload["code"], "USAGE_ERROR")
         data = self.guard("Sprint-12")
-
-        self.assertEqual(data["owner"], "task-flow")
-        self.assertIs(data["new_flow_writes"], True)
+        self.assertEqual(data["mode"], "off")
+        self.assertEqual(data["owner"], "sprint-kickoff")
+        self.assertIs(data["new_flow_writes"], False)
 
     def test_live_predicts_the_next_number_for_an_unregistered_sprint(self):
         self.make_live(12)

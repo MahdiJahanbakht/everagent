@@ -423,7 +423,11 @@ class AdjacentTickTest(TickHarness):
         messages = [post["message"] for post in self.team_posts()]
         self.assertEqual(len(messages), 2, self.history())
         self.assertTrue(any(OLD in message and "ended" in message for message in messages))
-        self.assertTrue(any(NEW in message and "active" in message for message in messages))
+        start_message = next(
+            message for message in messages if NEW in message and "active" in message
+        )
+        self.assertIn("1 approved/written", start_message)
+        self.assertIn("6h", start_message)
         self.assertTrue(self.registry_sprint(OLD)["announcements"]["end"])
         self.assertTrue(self.registry_sprint(NEW)["announcements"]["start"])
 
@@ -468,6 +472,302 @@ class AdjacentTickTest(TickHarness):
         self.assertEqual(writes_after, writes_before)
         self.assertEqual(len(self.history()), history_before)
         self.assertEqual(self.state()["last_tick_at"], "2026-12-03T00:35:00+03:30")
+
+
+class LatePrimaryConsentTest(TickHarness):
+    def test_a_late_primary_accept_writes_immediately_through_the_one_writer(self):
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    OLD_START,
+                    OLD_END,
+                    status="active",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+        self.seed_draft(OLD, DEVELOPER, [self.task()])
+        self.payload(
+            self.vault_cli(
+                "review",
+                "open",
+                "--sprint",
+                OLD,
+                "--actor",
+                ADMIN,
+                "--now",
+                "2026-12-02T12:00:00+03:30",
+                "--no-send",
+                env=self.env(),
+            ),
+            0,
+        )
+
+        payload = self.payload(
+            self.vault_cli(
+                "review",
+                "accept",
+                "--sprint",
+                OLD,
+                "--admin",
+                ADMIN,
+                "--developer",
+                DEVELOPER,
+                "--now",
+                "2026-12-03T10:00:00+03:30",
+                env=self.env(),
+            ),
+            0,
+        )
+
+        self.assertTrue(payload["data"]["late"])
+        self.assertEqual(payload["data"]["write"]["mode"], "immediate")
+        self.assertEqual(payload["data"]["write"]["counts"]["written"], 1)
+        _metadata, task = self.draft_task(OLD)
+        self.assertEqual(task["state"], "written")
+        self.assertEqual(task["jira"]["write_status"], "written")
+        self.assertEqual(len(self.calls("jira_create_issue")), 1)
+
+    def test_a_batch_before_the_start_is_not_written_by_the_accept(self):
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    OLD_START,
+                    OLD_END,
+                    status="active",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+        self.seed_draft(OLD, DEVELOPER, [self.task()])
+        self.payload(
+            self.vault_cli(
+                "review",
+                "open",
+                "--sprint",
+                OLD,
+                "--actor",
+                ADMIN,
+                "--now",
+                "2026-12-02T12:00:00+03:30",
+                "--no-send",
+                env=self.env(),
+            ),
+            0,
+        )
+
+        payload = self.payload(
+            self.vault_cli(
+                "review",
+                "accept",
+                "--sprint",
+                OLD,
+                "--admin",
+                ADMIN,
+                "--developer",
+                DEVELOPER,
+                "--now",
+                "2026-11-20T10:00:00+03:30",
+                env=self.env(),
+            ),
+            0,
+        )
+
+        self.assertFalse(payload["data"]["late"])
+        self.assertIsNone(payload["data"].get("write"))
+        self.assertEqual(self.calls("jira_create_issue"), [])
+
+
+class ManagerAssignedExpiryTickTest(TickHarness):
+    def test_the_close_tick_expires_an_unconfirmed_manager_assignment(self):
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    "2026-12-01",
+                    "2026-12-20",
+                    status="active",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+        self.ok(
+            "task",
+            "assign",
+            "--sprint",
+            OLD,
+            "--admin",
+            ADMIN,
+            "--assignee",
+            DEVELOPER,
+            "--title",
+            "Wire the webhook",
+            "--cause",
+            "Payments are not reconciled.",
+            "--proposed-solution",
+            "Parse and reconcile.",
+            "--criterion",
+            "It reconciles.",
+            "--hours",
+            "6",
+            "--now",
+            "2026-12-03T10:00:00+03:30",
+            "--no-send",
+            env=self.env(),
+        )
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    "2026-12-01",
+                    "2026-12-20",
+                    status="completed",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+
+        payload = self.tick_ok("2026-12-21T00:05:00+03:30")
+
+        self.assertIn(f"{DEVELOPER}-T1", payload["data"]["review_expire"][0]["tasks"])
+        _metadata, task = self.draft_task(OLD)
+        self.assertEqual(task["state"], "cancelled")
+        self.assertEqual(task["origin"], "manager-assigned")
+        self.assertIn("consent_expired", _metadata["audit"][-1]["detail"])
+
+
+class AwaitingConsentTickTest(TickHarness):
+    def test_the_0005_tick_sends_the_awaiting_consent_nudge(self):
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    "2026-12-01",
+                    "2026-12-20",
+                    status="active",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+        self.seed_draft(OLD, DEVELOPER, [self.task()])
+        self.payload(
+            self.vault_cli(
+                "review",
+                "open",
+                "--sprint",
+                OLD,
+                "--actor",
+                ADMIN,
+                "--now",
+                "2026-12-02T12:00:00+03:30",
+                "--no-send",
+                env=self.env(),
+            ),
+            0,
+        )
+
+        payload = self.tick_ok("2026-12-05T00:05:00+03:30")
+
+        admins = self.dms(ADMIN)
+        self.assertEqual(len(admins), 1, self.history())
+        self.assertIn("review waiting", admins[0]["message"])
+        self.assertEqual(
+            [item["action"] for item in payload["data"]["awaiting_consent"]], ["sent"]
+        )
+        ledger = yaml.safe_load(
+            (self.sprint_root / OLD / "planning" / "notifications.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        entries = {entry["key"]: entry for entry in ledger["entries"]}
+        entry = entries[f"{OLD}:{ADMIN}:awaiting_consent:2026-12-05:0005"]
+        self.assertEqual(entry["state"], "sent")
+        self.assertEqual(entry["window"], "outside")
+
+        self.tick_ok("2026-12-05T00:35:00+03:30")
+        self.assertEqual(len(self.dms(ADMIN)), 1, self.history())
+
+
+class CutoverTickTest(TickHarness):
+    def active_below_cutover(self):
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    "2026-12-01",
+                    "2026-12-20",
+                    status="planned",
+                )
+            ]
+        )
+        self.seed_draft(OLD, DEVELOPER, [self.task()])
+        self.payload(
+            self.vault_cli(
+                "review",
+                "open",
+                "--sprint",
+                OLD,
+                "--actor",
+                ADMIN,
+                "--now",
+                "2026-12-02T12:00:00+03:30",
+                "--no-send",
+                env=self.env(),
+            ),
+            0,
+        )
+        self.ok(
+            "review",
+            "accept",
+            "--sprint",
+            OLD,
+            "--admin",
+            ADMIN,
+            "--developer",
+            DEVELOPER,
+            "--now",
+            "2026-12-02T13:00:00+03:30",
+            env=self.env(),
+        )
+        self.write_registry(
+            [
+                self.sprint(
+                    11,
+                    OLD,
+                    "2026-12-01",
+                    "2026-12-20",
+                    status="active",
+                    jira_sprint_id="7",
+                )
+            ]
+        )
+
+    def test_the_tick_skips_a_writer_below_the_cutover(self):
+        self.active_below_cutover()
+        self.feature_mode("live", cutover=12)
+
+        payload = self.tick_ok()
+
+        self.assertEqual(self.calls("jira_create_issue"), [])
+        self.assertEqual(payload["data"]["writer"][0]["skipped"]["reason"], "below_cutover")
+        self.assertEqual(payload["data"]["counts"]["written"], 0)
+
+    def test_the_tick_writes_at_the_cutover(self):
+        self.active_below_cutover()
+        self.feature_mode("live", cutover=11)
+
+        payload = self.tick_ok()
+
+        self.assertEqual(payload["data"]["counts"]["written"], 1)
+        self.assertEqual(len(self.calls("jira_create_issue")), 1)
 
 
 class MigrationFailureTest(TickHarness):
@@ -640,6 +940,14 @@ class CarryCloseAndImportTest(TickHarness):
         self.assertEqual(len(carried), 1, successor.get("tasks"))
         self.assertEqual(carried[0]["origin"], "carried")
         self.assertEqual(carried[0]["state"], "written")
+
+        start_message = next(
+            post["message"]
+            for post in self.team_posts()
+            if NEW in post["message"] and "active" in post["message"]
+        )
+        self.assertIn("carried over", start_message)
+        self.assertIn("1 carried over", start_message)
 
         # The expired task is cancelled and never carried.
         expired_metadata, expired_task = self.draft_task(OLD, OTHER)

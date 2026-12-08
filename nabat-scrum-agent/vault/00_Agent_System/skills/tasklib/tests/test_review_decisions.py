@@ -84,6 +84,97 @@ class DecisionHarness(ReviewHarness):
         )
 
 
+class SelfDecisionTest(DecisionHarness):
+    """D17: an admin never decides a task they develop, created, or own."""
+
+    def as_admin(self, admin, *args, env=None):
+        return self.vault_cli(*args, "--admin", admin, env=env or self.env())
+
+    def accept_as(self, admin, developer, *extra, env=None):
+        return self.as_admin(
+            admin,
+            "review",
+            "accept",
+            "--sprint",
+            SPRINT,
+            "--developer",
+            developer,
+            *extra,
+            env=env,
+        )
+
+    def test_the_developing_admin_is_excluded_and_another_admin_decides(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.open_ok()
+
+        excluded = self.payload(
+            self.accept_as(ADMIN, ADMIN, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
+            2,
+        )
+        self.assertEqual(excluded["code"], "SELF_DECISION_EXCLUDED")
+        self.assertEqual(excluded["details"]["role"], "developer")
+        self.assertEqual(excluded["details"]["available_admins"], [DEVELOPER])
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
+
+        accepted = self.payload(
+            self.accept_as(DEVELOPER, ADMIN, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
+            0,
+        )
+        self.assertIs(accepted["ok"], True, accepted)
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        self.assertEqual(metadata["tasks"][0]["state"], "approved")
+        self.assertEqual(metadata["tasks"][0]["manager_consent_by"], DEVELOPER)
+
+    def test_a_single_admin_developer_reports_the_deadlock_and_approves_nothing(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.open_ok()
+
+        deadlock = self.payload(
+            self.accept_as(ADMIN, ADMIN, env=self.env(MM_ADMIN_USERS=ADMIN)),
+            2,
+        )
+        self.assertEqual(deadlock["code"], "ADMIN_DEADLOCK")
+        self.assertEqual(deadlock["details"]["admins"], [ADMIN])
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
+        self.assertEqual(metadata["tasks"][0]["manager_consent"], "pending")
+
+    def test_an_admin_who_created_the_task_is_excluded(self):
+        task = self.task(DEVELOPER, creator=ADMIN, assignee=DEVELOPER)
+        self.seed(DEVELOPER, [task])
+        self.open_ok()
+
+        excluded = self.payload(
+            self.accept_as(ADMIN, DEVELOPER, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
+            2,
+        )
+        self.assertEqual(excluded["code"], "SELF_DECISION_EXCLUDED")
+        self.assertEqual(excluded["details"]["role"], "creator")
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
+
+    def test_edit_send_back_cancel_and_accept_all_apply_the_same_exclusion(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.open_ok()
+        env = self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")
+
+        for args in (
+            ("review", "edit", "--task-id", f"{ADMIN}-T1", "--field", "title", "--value", "x"),
+            ("review", "send-back", "--developer", ADMIN, "--note", "split it"),
+            ("review", "cancel-task", "--task-id", f"{ADMIN}-T1", "--reason", "withdrawn"),
+            ("review", "accept-all",),
+        ):
+            payload = self.payload(self.as_admin(ADMIN, *args, "--sprint", SPRINT, env=env), 2)
+            self.assertEqual(payload["code"], "SELF_DECISION_EXCLUDED", args)
+
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
+        self.assertEqual(metadata["tasks"][0]["title"], ready_task(ADMIN)["title"])
+        batch = self.batch(ADMIN)
+        self.assertIsNone(batch["decision"])
+
+
 class EditTest(DecisionHarness):
     def test_edit_rehashes_the_plan_records_the_diff_and_audits(self):
         self.seed(DEVELOPER, [self.task(DEVELOPER, hours=6)])
@@ -243,9 +334,9 @@ class SendBackTest(DecisionHarness):
         self.assertEqual(metadata["audit"][-1]["action"], "review.sent_back")
         self.assertEqual(metadata["audit"][-1]["role"], "manager")
 
-    def test_three_refinement_rounds_escalate_on_the_fourth_send_back(self):
+    def test_the_third_send_back_escalates_and_a_fourth_open_is_rejected(self):
         self.seed(DEVELOPER, [self.task(DEVELOPER)])
-        for refinement in (1, 2, 3):
+        for refinement in (1, 2):
             self.open_ok(now="2026-12-03T10:00:00+03:30")
             payload = self.send_back_ok(DEVELOPER, f"Refinement {refinement} notes")
             self.assertEqual(payload["data"]["refinement_rounds"], refinement)
@@ -282,17 +373,20 @@ class SendBackTest(DecisionHarness):
                 env=self.env(),
             )
 
+        # Round 3 opens, then its send-back is the last one: it escalates
+        # immediately and no fourth round may open.
         self.open_ok(now="2026-12-03T10:00:00+03:30")
-        payload = self.payload(self.send_back(DEVELOPER, "Refinement 4 notes"), 2)
+        payload = self.payload(self.send_back(DEVELOPER, "Refinement 3 notes"), 2)
 
         self.assertEqual(payload["code"], "REFINEMENT_CAP_REACHED")
         self.assertTrue(payload["data"]["escalated"])
+        self.assertEqual(payload["data"]["refinement_rounds"], 3)
         metadata, _body = self.read_draft(SPRINT, DEVELOPER)
         self.assertTrue(metadata["review"]["escalated"])
         self.assertEqual(metadata["review"]["escalation_reason"], "round_cap")
-        self.assertEqual(metadata["review"]["refinement_rounds"], 4)
+        self.assertEqual(metadata["review"]["refinement_rounds"], 3)
         batch = self.review_record()["batches"][-1]
-        self.assertEqual(batch["round"], 4)
+        self.assertEqual(batch["round"], 3)
         self.assertEqual(batch["escalation"]["reason"], "round_cap")
         self.assertIsNone(batch["decision"])
         self.assertEqual(

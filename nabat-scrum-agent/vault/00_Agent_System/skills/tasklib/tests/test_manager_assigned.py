@@ -438,6 +438,54 @@ class AssignmentTest(ManagerAssignedHarness):
         self.assertEqual(self.task()["hours_needed"], 4)
 
 
+class AssignmentExpiryTest(ManagerAssignedHarness):
+    def expire(self, now=f"{END}T09:00:00+03:30"):
+        return self.vault_cli(
+            "review", "expire", "--sprint", SPRINT, "--now", now, env=self.env()
+        )
+
+    def test_an_unconfirmed_assignment_expires_at_close_without_a_review_record(self):
+        self.assign_ok()
+        self.assertFalse(
+            (self.sprint_root / SPRINT / "planning" / "manager-review.md").exists()
+        )
+        revision = self.metadata()["revision"]
+
+        payload = self.payload(self.expire(), 0)
+
+        self.assertIs(payload["ok"], True, payload)
+        self.assertEqual(payload["data"]["expired"], [])
+        self.assertEqual(payload["data"]["tasks"], [f"{DEVELOPER}-T1"])
+        task = self.task()
+        self.assertEqual(task["state"], "cancelled")
+        self.assertEqual(task["assignee_confirmation"]["state"], "pending")
+        self.assertEqual(
+            [entry for entry in self.metadata()["audit"] if entry.get("task_id") == f"{DEVELOPER}-T1"][
+                -1
+            ]["action"],
+            "review.expired",
+        )
+        self.assertIn(
+            "consent_expired",
+            [entry for entry in self.metadata()["audit"] if entry.get("task_id") == f"{DEVELOPER}-T1"][
+                -1
+            ]["detail"],
+        )
+
+        after = self.payload(self.expire(f"{END}T10:00:00+03:30"), 0)
+        self.assertEqual(after["data"]["tasks"], [])
+        self.assertEqual(self.metadata()["revision"], revision + 1)
+
+    def test_a_confirmed_assignment_is_not_expired(self):
+        self.assign_ok()
+        self.confirm_ok(f"{DEVELOPER}-T1")
+
+        payload = self.payload(self.expire(), 0)
+
+        self.assertEqual(payload["data"]["tasks"], [])
+        self.assertEqual(self.task()["state"], "approved")
+
+
 class AssigneeDecisionTest(ManagerAssignedHarness):
     def test_only_the_named_assignee_may_confirm_or_decline(self):
         self.assign_ok()

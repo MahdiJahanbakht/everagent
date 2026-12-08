@@ -635,6 +635,85 @@ class PeerHarness(CliTestCase):
         self.assertEqual(payload["data"]["request"]["state"], "cancelled")
         self.assertEqual(payload["data"]["request"]["cancellation_reason"], "sprint_closed")
 
+    def close_sprint(self, status="completed"):
+        self.write_registry([
+            {
+                "number": 12,
+                "name": SPRINT,
+                "goal": "Closed",
+                "start_date": "2026-12-05",
+                "end_date": "2026-12-16",
+                "status": status,
+                "method": "scrum",
+            }
+        ])
+
+    def test_a_completed_sprint_refuses_accept_counter_and_decline(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.close_sprint()
+
+        for args in (
+            ("request", "accept", "--request-id", "jane.doe-R1", "--actor", TARGET),
+            ("request", "counter", "--request-id", "jane.doe-R1", "--hours", "6", "--actor", TARGET),
+            ("request", "decline", "--request-id", "jane.doe-R1", "--actor", TARGET),
+        ):
+            payload = self.fail(
+                "SPRINT_CLOSED",
+                *args,
+                "--sprint",
+                SPRINT,
+                "--now",
+                "2026-12-17T09:00:00+03:30",
+                env=self.env(),
+            )
+            self.assertEqual(payload["details"]["status"], "completed")
+
+        target, _body = self.read_draft(SPRINT, TARGET)
+        self.assertEqual([task["id"] for task in target["tasks"]], ["john.smith-T1"])
+        self.assertEqual(self.request()["state"], "pending_target")
+
+    def test_a_completed_sprint_refuses_accept_counter(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.ok(
+            "request",
+            "counter",
+            "--sprint",
+            SPRINT,
+            "--request-id",
+            "jane.doe-R1",
+            "--hours",
+            "6",
+            "--actor",
+            TARGET,
+            "--now",
+            NOW,
+            env=self.env(),
+        )
+        self.close_sprint()
+
+        payload = self.fail(
+            "SPRINT_CLOSED",
+            "request",
+            "accept-counter",
+            "--sprint",
+            SPRINT,
+            "--request-id",
+            "jane.doe-R1",
+            "--actor",
+            DEVELOPER,
+            "--now",
+            "2026-12-17T09:00:00+03:30",
+            env=self.env(),
+        )
+        self.assertEqual(payload["details"]["status"], "completed")
+        target, _body = self.read_draft(SPRINT, TARGET)
+        self.assertEqual([task["id"] for task in target["tasks"]], ["john.smith-T1"])
+        self.assertEqual(self.request()["state"], "target_countered")
+
     def test_kanban_sprints_are_refused_and_open_requests_cancelled(self):
         self.init_draft(DEVELOPER)
         self.seed_target(6)

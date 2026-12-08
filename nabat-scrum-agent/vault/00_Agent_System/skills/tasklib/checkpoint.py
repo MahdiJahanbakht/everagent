@@ -30,6 +30,9 @@ EVENTS = (
 
 _GIT_TIMEOUT = 20
 _AUTHOR = ("-c", "user.name=nabat-intake", "-c", "user.email=nabat-intake@localhost")
+# Only these paths belong to the intake helper. Staging the whole vault would
+# sweep in core-memory edits and another developer's in-flight Draft.
+OPERATIONAL_PATHS = ("01_Sprints", "02_Daily_Reports")
 
 
 def message(developer: str, sprint: str, event: str) -> str:
@@ -96,9 +99,19 @@ def checkpoint(
         if not _has_changes(vault):
             return ["checkpoint skipped: no vault changes to commit"]
 
-        staged = _run(vault, "add", "-A")
+        paths = [name for name in OPERATIONAL_PATHS if (vault / name).exists()]
+        if not paths:
+            return [
+                "checkpoint skipped: no operational vault changes to commit"
+            ]
+        staged = _run(vault, "add", "-A", "--", *paths)
         if staged.returncode != 0:
             return [f"checkpoint skipped: git add failed ({staged.stderr.strip()})"]
+        pending = _run(vault, "diff", "--cached", "--quiet")
+        if pending.returncode == 0:
+            return [
+                "checkpoint skipped: no operational vault changes to commit"
+            ]
 
         committed = _run(vault, *_AUTHOR, "commit", "-m", message(developer, sprint, event))
         if committed.returncode != 0:

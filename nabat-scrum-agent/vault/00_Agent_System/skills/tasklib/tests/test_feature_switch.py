@@ -45,6 +45,35 @@ class FeatureSwitchTest(CliTestCase):
         self.assertEqual(shown["data"]["source"], "file")
         self.assert_no_temp_files()
 
+    def test_live_requires_a_cutover_sprint_number(self):
+        payload = self.payload(
+            self.vault_cli(
+                "feature",
+                "mode",
+                "--mode",
+                "live",
+                "--actor",
+                "admin",
+                env=self.admin_env(),
+            ),
+            4,
+        )
+
+        self.assertEqual(payload["code"], "USAGE_ERROR")
+        self.assertEqual(payload["details"]["field"], "cutover_sprint_number")
+        self.assertFalse((self.sprint_root / ".task-feature.yaml").exists())
+
+    def test_live_reuses_the_existing_cutover_when_none_is_given(self):
+        self.feature_mode("live", cutover=7)
+
+        payload = self.ok(
+            "feature", "mode", "--mode", "live", "--actor", "admin", env=self.admin_env()
+        )
+
+        self.assertEqual(payload["data"]["cutover_sprint_number"], 7)
+        document = yaml.safe_load((self.sprint_root / ".task-feature.yaml").read_text())
+        self.assertEqual(document["cutover_sprint_number"], 7)
+
     def test_switch_change_keeps_a_history(self):
         self.feature_mode("dry_run")
         self.feature_mode("live")
@@ -87,6 +116,8 @@ class FeatureSwitchTest(CliTestCase):
             "live",
             "--actor",
             "admin",
+            "--cutover-sprint-number",
+            "7",
             "--dry-run",
             env=self.admin_env(),
         )
@@ -152,7 +183,8 @@ class FeatureSwitchTest(CliTestCase):
     def test_admin_can_repair_an_unreadable_switch(self):
         self.write_feature("mode: [unclosed\n")
         payload = self.ok(
-            "feature", "mode", "--mode", "live", "--actor", "admin", env=self.admin_env()
+            "feature", "mode", "--mode", "live", "--actor", "admin",
+            "--cutover-sprint-number", "7", env=self.admin_env()
         )
         self.assertEqual(payload["data"]["mode"], "live")
         self.assertTrue(payload["warnings"])
@@ -177,6 +209,8 @@ class FeatureSwitchTest(CliTestCase):
             "live",
             "--actor",
             "admin",
+            "--cutover-sprint-number",
+            "7",
             "--vault",
             str(vault),
             env=self.admin_env(),

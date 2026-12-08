@@ -927,6 +927,53 @@ def _build_reminders(
     return reminders, escalated, warnings
 
 
+def deliver_awaiting_consent(
+    vault: Path,
+    *,
+    now: datetime,
+    dry_run: bool,
+    config_path: str | None,
+    env: Mapping[str, str] | None,
+    transport: Any = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Send only the 00:05 awaiting-consent nudge; the tick calls this.
+
+    It is the one reminder allowed outside a preferred window, so the tick does
+    not need the whole sweep (and must not run catch-up from inside itself).
+    """
+    source = dict(env) if env is not None else dict(os.environ)
+    admins = rbac.admins(source)
+    if not admins:
+        return [], []
+    bridge = transport
+    if bridge is None and not dry_run:
+        bridge = mattermost.transport_for(source)
+    team = draft_commands.load_team_mapping(vault)
+    contexts, warnings = _load_contexts(vault, now=now, config_path=config_path)
+    results: list[dict[str, Any]] = []
+    for context in contexts:
+        local_now = now.astimezone(context["timezone"])
+        record = review_commands.load_review(
+            review_commands.review_path(vault, str(context["name"]))
+        )
+        reminders = _awaiting_consent_reminders(
+            context, record, admins, team, now=local_now
+        )
+        if not reminders:
+            continue
+        processed, process_warnings = _process(
+            vault,
+            context,
+            reminders,
+            now=local_now,
+            dry_run=dry_run,
+            transport=bridge,
+        )
+        results.extend(processed)
+        warnings.extend(process_warnings)
+    return results, warnings
+
+
 def sweep(
     vault: Path,
     *,

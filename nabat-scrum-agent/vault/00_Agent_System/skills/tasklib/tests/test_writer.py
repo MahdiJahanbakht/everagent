@@ -902,6 +902,42 @@ class OrderingAndIsolationTest(WriterHarness):
         self.assertEqual(statuses[f"{DEVELOPER}-T2"], "written")
 
 
+class CutoverWriteTest(WriterHarness):
+    def test_a_sprint_below_the_cutover_is_skipped(self):
+        self.seed([self.task()])
+        self.activate()
+        self.feature_mode("live", cutover=13)
+
+        payload = self.write_ok()
+
+        self.assertEqual(payload["data"]["skipped"]["reason"], "below_cutover")
+        self.assertEqual(payload["data"]["counts"]["written"], 0)
+        self.assertEqual(payload["data"]["results"], [])
+        self.assertEqual(self.calls("jira_create_issue"), [])
+        self.assertEqual(self.draft()["tasks"][0]["state"], "approved")
+
+    def test_a_sprint_at_the_cutover_is_written(self):
+        self.seed([self.task()])
+        self.activate()
+        self.feature_mode("live", cutover=12)
+
+        payload = self.write_ok()
+
+        self.assertNotIn("skipped", payload["data"])
+        self.assertEqual(payload["data"]["counts"]["written"], 1)
+        self.assertEqual(len(self.calls("jira_create_issue")), 1)
+
+    def test_a_sprint_above_the_cutover_is_written(self):
+        self.seed([self.task()])
+        self.activate()
+        self.feature_mode("live", cutover=11)
+
+        payload = self.write_ok()
+
+        self.assertEqual(payload["data"]["counts"]["written"], 1)
+        self.assertEqual(len(self.calls("jira_create_issue")), 1)
+
+
 class UpdateExistingTest(WriterHarness):
     def test_an_update_appends_the_managed_block_below_human_text(self):
         task = self.task(

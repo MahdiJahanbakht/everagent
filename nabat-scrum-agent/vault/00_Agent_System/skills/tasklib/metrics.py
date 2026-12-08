@@ -680,20 +680,21 @@ def record_append_failure(vault: Path, subject: str, event: Mapping[str, Any]) -
     """Remember a failed append so the next sync can replay and report it."""
     username = _safe_user(subject)
     path = queue_path(vault, username)
-    queue = _read_queue(vault, username) or {
-        "subject": username,
-        "sprint": event.get("sprint"),
-        "sprint_number": event.get("sprint_number"),
-        "event_ids": [],
-        "first_at": event.get("at") or _now(),
-    }
-    ids = queue.setdefault("event_ids", [])
-    event_id = str(event.get("event_id") or "")
-    if event_id and event_id not in ids:
-        ids.append(event_id)
     try:
-        atomic.atomic_write_text(path, json.dumps(queue, sort_keys=True) + "\n")
-    except OSError:
+        with locking.lock_for(path):
+            queue = _read_queue(vault, username) or {
+                "subject": username,
+                "sprint": event.get("sprint"),
+                "sprint_number": event.get("sprint_number"),
+                "event_ids": [],
+                "first_at": event.get("at") or _now(),
+            }
+            ids = queue.setdefault("event_ids", [])
+            event_id = str(event.get("event_id") or "")
+            if event_id and event_id not in ids:
+                ids.append(event_id)
+            atomic.atomic_write_text(path, json.dumps(queue, sort_keys=True) + "\n")
+    except (OSError, TaskError):
         # The queue is best effort; the audit is still the replay source.
         pass
 

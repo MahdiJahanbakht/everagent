@@ -104,7 +104,12 @@ class CliTestCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def feature_mode(self, mode="live", actor="admin") -> dict:
+    def feature_mode(self, mode="live", actor="admin", *, cutover=None) -> dict:
+        extra = (
+            ("--cutover-sprint-number", str(cutover if cutover is not None else 1))
+            if mode == "live"
+            else ()
+        )
         return self.ok(
             "feature",
             "mode",
@@ -112,6 +117,7 @@ class CliTestCase(unittest.TestCase):
             mode,
             "--actor",
             actor,
+            *extra,
             env=self.admin_env(actor),
         )
 

@@ -22,7 +22,8 @@ class EnvelopeTest(CliTestCase):
 
     def test_success_logs_go_to_stderr_only(self):
         result = self.vault_cli(
-            "feature", "mode", "--mode", "live", "--actor", "admin", env=self.admin_env()
+            "feature", "mode", "--mode", "live", "--actor", "admin",
+            "--cutover-sprint-number", "7", env=self.admin_env()
         )
         payload = self.payload(result, 0)
         self.assertIs(payload["ok"], True)
@@ -56,6 +57,8 @@ class EnvelopeTest(CliTestCase):
             "live",
             "--actor",
             "admin",
+            "--cutover-sprint-number",
+            "7",
             "--vault",
             str(not_a_directory),
             env=self.admin_env(),

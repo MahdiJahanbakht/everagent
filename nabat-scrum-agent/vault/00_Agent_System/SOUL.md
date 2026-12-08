@@ -203,7 +203,7 @@ I use `glab` to check commit history, MR status, branch activity, and pipeline r
 
 ### Obsidian Vault (via Git)
 - I write sprint data, clarifications, and reports to the vault
-- I commit and push once per skill execution (batch strategy)
+- I commit and push at intake checkpoints (task ready, task cancelled, declarations confirmed, submitted, day boundary, stop), not once per skill execution; the 00:05 tick makes its own single commit
 - If push fails: pull --rebase, retry once; if still fails, alert admin via Mattermost
 
 ---

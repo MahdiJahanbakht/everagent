@@ -274,6 +274,26 @@ def set_mode(
     previous = read(vault, relative)
     warnings = list(previous.warnings)
 
+    if mode == "live":
+        # D16/D19: live is meaningless without the first sprint it owns.
+        if cutover_sprint_number is None:
+            cutover_sprint_number = previous.cutover_sprint_number
+        if cutover_sprint_number is None:
+            raise UsageError(
+                "--cutover-sprint-number is required when setting live; it names the "
+                "first sprint the new flow owns",
+                details={
+                    "mode": mode,
+                    "field": "cutover_sprint_number",
+                    "next": "choose the first sprint registered after this change",
+                },
+            )
+        if int(cutover_sprint_number) < 1:
+            raise UsageError(
+                "--cutover-sprint-number must be a positive sprint number",
+                details={"field": "cutover_sprint_number", "value": cutover_sprint_number},
+            )
+
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     history = _history(previous)
     document: dict[str, Any] = {
