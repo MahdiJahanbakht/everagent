@@ -20,7 +20,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import dedup as dedup_engine
-from . import model, plan as plan_engine
+from . import language, model, plan as plan_engine
 from .model import digest_text
 
 SCHEMA_VERSION = 1
@@ -1120,54 +1120,54 @@ def render_record_body(record: Mapping[str, Any]) -> str:
     late = sum(1 for batch in batches if batch.get("late"))
 
     lines = [
-        f"# Manager Review — {_text(record.get('sprint'))}",
+        f"{language.HEADINGS['manager_review']} {_text(record.get('sprint'))}",
         "",
-        f"> Consent record for {_text(record.get('sprint'))} "
-        f"({_text(record.get('sprint_number'))}). Admin-only; not posted to the team channel.",
-        f"> Generated from frontmatter. Updated {_text(record.get('updated_at'))}.",
+        f"> سند تأیید برای {_text(record.get('sprint'))} "
+        f"({_text(record.get('sprint_number'))}). فقط برای ادمین؛ در کانال تیم منتشر نمی‌شود.",
+        f"> از روی frontmatter ساخته شده است. آخرین به‌روزرسانی {_text(record.get('updated_at'))}.",
         "",
-        "## Summary",
+        language.HEADINGS["summary"],
         "",
-        "| Field | Value |",
-        "|---|---|",
-        f"| Sprint | {_text(record.get('sprint'))} ({_text(record.get('sprint_number'))}) |",
+        language.FIELD_VALUE_HEADER,
+        language.TABLE_SEPARATOR,
+        f"| اسپرینت | {_text(record.get('sprint'))} ({_text(record.get('sprint_number'))}) |",
     ]
     if primary:
         link = primary.get("permalink") or ""
         lines.append(
-            f"| Primary report | {_text(primary.get('sent_at'))}"
+            f"| گزارش اصلی | {_text(primary.get('sent_at'))}"
             + (f" · [thread]({link})" if link else "")
             + " |"
         )
     else:
-        lines.append("| Primary report | — |")
+        lines.append("| گزارش اصلی | — |")
     lines.extend(
         [
-            f"| Developers in report | {len(batches) + (len(exceptions) if exceptions else 0)} |",
-            f"| Batches | {len(batches)} ({accepted} accepted, {sent_back} sent back, "
-            f"{open_batches} open) |",
-            f"| Exceptions | {len(exceptions)} |",
-            f"| Late consents | {late} |",
+            f"| توسعه‌دهندگان در گزارش | {len(batches) + (len(exceptions) if exceptions else 0)} |",
+            f"| دسته‌ها | {len(batches)} ({accepted} تأییدشده، {sent_back} بازگشتی، "
+            f"{open_batches} باز) |",
+            f"| استثناها | {len(exceptions)} |",
+            f"| تأییدهای دیرهنگام | {late} |",
             "",
-            "## Batches",
+            language.HEADINGS["batches"],
             "",
         ]
     )
 
     if not batches:
-        lines.extend(["_None._", ""])
+        lines.extend(["—", ""])
     for batch in batches:
-        decision = batch.get("decision") or "_Awaiting decision._"
+        decision = batch.get("decision") or "_در انتظار تصمیم._"
         lines.extend(
             [
                 f"### {_text(batch.get('review_id'))} — {_text(batch.get('developer'))} — "
                 f"{decision}",
                 "",
-                "| Field | Value |",
-                "|---|---|",
-                f"| Kind / round | {_text(batch.get('kind'))} / {_text(batch.get('round'))} |",
-                f"| State | {_text(batch.get('state'))} |",
-                f"| Plan version | {_text(batch.get('plan_version'))} |",
+                language.FIELD_VALUE_HEADER,
+                language.TABLE_SEPARATOR,
+                f"| نوع / دور | {_text(batch.get('kind'))} / {_text(batch.get('round'))} |",
+                f"| وضعیت | {_text(batch.get('state'))} |",
+                f"| نسخه برنامه | {_text(batch.get('plan_version'))} |",
             ]
         )
         snapshot = batch.get("capacity_snapshot") if isinstance(batch.get("capacity_snapshot"), Mapping) else {}
@@ -1176,16 +1176,16 @@ def render_record_body(record: Mapping[str, Any]) -> str:
         consent = snapshot.get("overload_consent") if isinstance(snapshot.get("overload_consent"), Mapping) else {}
         lines.extend(
             [
-                f"| Capacity | {_hours(counts.get('capacity_hours'))} · planned "
-                f"{_hours(planned.get('hours'))} · gap {_hours(planned.get('gap_hours'))} |",
-                f"| Overload consent | {str(bool(consent.get('consented'))).lower()} |",
-                f"| Decision | {_text(batch.get('decision'))} · {_text(batch.get('decided_by'))} · "
+                f"| ظرفیت | {_hours(counts.get('capacity_hours'))} · برنامه‌ریزی‌شده "
+                f"{_hours(planned.get('hours'))} · فاصله {_hours(planned.get('gap_hours'))} |",
+                f"| تأیید اضافه‌بار | {str(bool(consent.get('consented'))).lower()} |",
+                f"| تصمیم | {_text(batch.get('decision'))} · {_text(batch.get('decided_by'))} · "
                 f"{_text(batch.get('decided_at'))} |",
-                f"| Late | {str(bool(batch.get('late'))).lower()} |",
+                f"| دیرهنگام | {str(bool(batch.get('late'))).lower()} |",
                 "",
-                "#### Tasks",
+                "#### تسک‌ها",
                 "",
-                "| Task | Hours | Task hash | Decision |",
+                "| تسک | ساعت | هش تسک | تصمیم |",
                 "|---|---|---|---|",
             ]
         )
@@ -1197,14 +1197,14 @@ def render_record_body(record: Mapping[str, Any]) -> str:
                 f"| {_text(item.get('id'))} | {_hours(hours)} | {_text(item.get('task_hash'))} | "
                 f"{_text(item.get('decision'))} |"
             )
-        lines.extend(["", "#### Edits", ""])
+        lines.extend(["", language.HEADINGS["edits"], ""])
         edits = [item for item in batch.get("edits") or [] if isinstance(item, Mapping)]
         if not edits:
-            lines.append("_None._")
+            lines.append("—")
         else:
             lines.extend(
                 [
-                    "| At | By | Task | Field | From | To | Plan version after |",
+                    "| زمان | توسط | تسک | فیلد | از | به | نسخه برنامه پس از ویرایش |",
                     "|---|---|---|---|---|---|---|",
                 ]
             )
@@ -1225,16 +1225,16 @@ def render_record_body(record: Mapping[str, Any]) -> str:
                     )
                     + " |"
                 )
-        lines.extend(["", "#### Consent", ""])
+        lines.extend(["", language.HEADINGS["consent"], ""])
         if batch.get("consent"):
             lines.extend(["```yaml", *_yaml_block(batch.get("consent")), "```"])
         else:
-            lines.append("_Awaiting a decision._")
+            lines.append("_در انتظار تصمیم._")
         lines.append("")
 
-    lines.extend(["## Report log", ""])
+    lines.extend([language.HEADINGS["report_log"], ""])
     if not report_log:
-        lines.extend(["_None._", ""])
+        lines.extend(["—", ""])
     for entry in report_log:
         lines.extend(
             [
@@ -1249,12 +1249,12 @@ def render_record_body(record: Mapping[str, Any]) -> str:
         )
     lines.extend(
         [
-            "## Metrics captured",
+            language.HEADINGS["metrics_captured"],
             "",
-            "- Families emitted by this record: `review.*`, `notify.*`, `task.updated`, "
+            "- خانواده‌های ثبت‌شده در این سند: `review.*`، `notify.*`، `task.updated`، "
             "`task.cancelled`.",
-            "- Every decision appends its event through the metrics contract; this file "
-            "stores no metrics.",
+            "- هر تصمیم رویداد خود را از مسیر متریک ثبت می‌کند؛ این فایل هیچ متریکی "
+            "ذخیره نمی‌کند.",
             "",
         ]
     )

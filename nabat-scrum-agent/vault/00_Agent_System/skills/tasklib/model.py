@@ -19,6 +19,7 @@ from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import dedup as dedup_engine
+from . import language
 
 SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
@@ -1181,7 +1182,7 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     if rows:
         lines.extend("| " + " | ".join(_cell(cell) for cell in row) + " |" for row in rows)
     else:
-        lines.append("_None._")
+        lines.append("—")
     return lines
 
 
@@ -1244,37 +1245,37 @@ def render_body(draft: Mapping[str, Any]) -> str:
     )
 
     lines: list[str] = [
-        f"# Draft — {_text(draft.get('display_name'))} · {_text(draft.get('sprint'))}",
+        f"{language.HEADINGS['draft']} {_text(draft.get('display_name'))} · {_text(draft.get('sprint'))}",
         "",
-        "> Generated from frontmatter by the draft helper. Edit through Mattermost only.",
-        f"> Revision {_text(draft.get('revision'))} · updated {_text(draft.get('updated_at'))} by {_text(draft.get('updated_by'))}.",
+        "> این فایل از روی frontmatter و به‌صورت خودکار ساخته می‌شود؛ فقط از Mattermost ویرایش کنید.",
+        f"> نسخه {_text(draft.get('revision'))} · آخرین به‌روزرسانی {_text(draft.get('updated_at'))} توسط {_text(draft.get('updated_by'))}.",
         "",
-        "## Summary",
+        language.HEADINGS["summary"],
         "",
-        "| Field | Value |",
-        "|---|---|",
-        f"| State | {stored_state} — {stored_reason} |",
-        f"| Sprint | {_text(draft.get('sprint'))} ({_text(draft.get('sprint_number'))}) |",
-        f"| Registered | {_boolean(draft.get('sprint_registered'))} |",
-        f"| Tasks | {len(tasks)} ({written} written, {cancelled} cancelled) |",
-        f"| Planned / capacity | {_hours(planned)} / {_hours(capacity)} |",
-        f"| Capacity status | {_text(draft.get('capacity_status'))} |",
-        f"| Utilization | {_text(draft.get('utilization_pct'))}{'%' if _is_number(draft.get('utilization_pct')) else ''} |",
-        f"| Review | round {_text(review.get('round'))} · {_text(review.get('last_decision'))} · plan {_text(review.get('plan_version'))} |",
+        language.FIELD_VALUE_HEADER,
+        language.TABLE_SEPARATOR,
+        f"| وضعیت | {stored_state} — {stored_reason} |",
+        f"| اسپرینت | {_text(draft.get('sprint'))} ({_text(draft.get('sprint_number'))}) |",
+        f"| ثبت‌شده | {_boolean(draft.get('sprint_registered'))} |",
+        f"| تسک‌ها | {len(tasks)} ({written} نوشته‌شده، {cancelled} لغوشده) |",
+        f"| برنامه‌ریزی‌شده / ظرفیت | {_hours(planned)} / {_hours(capacity)} |",
+        f"| وضعیت ظرفیت | {_text(draft.get('capacity_status'))} |",
+        f"| درصد استفاده | {_text(draft.get('utilization_pct'))}{'%' if _is_number(draft.get('utilization_pct')) else ''} |",
+        f"| بازبینی | دور {_text(review.get('round'))} · {_text(review.get('last_decision'))} · نسخه برنامه {_text(review.get('plan_version'))} |",
         "",
-        "## Capacity",
+        language.HEADINGS["capacity"],
         "",
-        "| Workdays | Ceremony days | Declared off | Holidays | Capacity | Planned | Headroom | Overload consent |",
+        "| روزهای کاری | روزهای مراسم | مرخصی اعلام‌شده | تعطیلات | ظرفیت | برنامه‌ریزی‌شده | باقی‌مانده | تأیید اضافه‌بار |",
         "|---|---|---|---|---|---|---|---|",
         f"| {_text(basis.get('workdays'))} | {_text(basis.get('ceremony_days'))} | {_hours(basis.get('declared_off_hours'))} | {_hours(basis.get('holiday_hours'))} | {_hours(capacity)} | {_hours(planned)} | {_hours(headroom)} | {_boolean(consent.get('consented'))} |",
         "",
-        "### Declared days off",
+        language.HEADINGS["declared_days_off"],
         "",
     ]
     days_off = [day for day in draft.get("declared_days_off") or [] if isinstance(day, Mapping)]
     lines.extend(
         _table(
-            ("Date", "Hours", "Kind", "Reason", "Source"),
+            ("تاریخ", "ساعت", "نوع", "دلیل", "منبع"),
             [
                 (
                     _text(day.get("date")),
@@ -1288,32 +1289,32 @@ def render_body(draft: Mapping[str, Any]) -> str:
         )
     )
 
-    lines.extend(["", "## Tasks", ""])
+    lines.extend(["", language.HEADINGS["tasks"], ""])
     if tasks:
         for task in tasks:
             lines.extend(
                 [
                     f"### {_text(task.get('id'))} · {_text(task.get('title'))} — {_text(task.get('state'))}",
                     "",
-                    "| Field | Value |",
-                    "|---|---|",
-                    f"| Assignee | {_text(task.get('assignee'))} |",
-                    f"| Origin / phase | {_text(task.get('origin'))} / {_text(task.get('phase'))} |",
-                    f"| Hours | {_hours(task.get('hours_needed'))} |",
-                    f"| Dedup | {_text(task.get('dedup_status'))} · {_text(task.get('dedup_resolution'))} · ref {_text(task.get('dedup_log_ref'))} |",
-                    f"| Manager consent | {_text(task.get('manager_consent'))} · round {_text(task.get('manager_consent_round'))} · {_text(task.get('consent_source'))} |",
-                    f"| Jira | {_text(_mapping(task.get('jira')).get('key'))} · {_text(_mapping(task.get('jira')).get('write_status'))} · action {_text(_mapping(task.get('jira')).get('pending_action'))} |",
-                    f"| Carry | {_text(_mapping(task.get('carry')).get('status'))} · {_hours(_mapping(task.get('carry')).get('last_known_remaining'))} → {_hours(_mapping(task.get('carry')).get('proposed_remaining'))} |",
+                    language.FIELD_VALUE_HEADER,
+                    language.TABLE_SEPARATOR,
+                    f"| مسئول | {_text(task.get('assignee'))} |",
+                    f"| منشأ / مرحله | {_text(task.get('origin'))} / {_text(task.get('phase'))} |",
+                    f"| ساعت | {_hours(task.get('hours_needed'))} |",
+                    f"| تکراری‌زدایی | {_text(task.get('dedup_status'))} · {_text(task.get('dedup_resolution'))} · مرجع {_text(task.get('dedup_log_ref'))} |",
+                    f"| تأیید مدیر | {_text(task.get('manager_consent'))} · دور {_text(task.get('manager_consent_round'))} · {_text(task.get('consent_source'))} |",
+                    f"| Jira | {_text(_mapping(task.get('jira')).get('key'))} · {_text(_mapping(task.get('jira')).get('write_status'))} · اقدام {_text(_mapping(task.get('jira')).get('pending_action'))} |",
+                    f"| انتقال | {_text(_mapping(task.get('carry')).get('status'))} · {_hours(_mapping(task.get('carry')).get('last_known_remaining'))} → {_hours(_mapping(task.get('carry')).get('proposed_remaining'))} |",
                     "",
-                    "**Cause**",
+                    "**علت**",
                     "",
                     _text(task.get("cause")),
                     "",
-                    "**Proposed solution**",
+                    "**راه‌حل پیشنهادی**",
                     "",
                     _text(task.get("proposed_solution")),
                     "",
-                    "**Acceptance criteria**",
+                    "**معیارهای پذیرش**",
                     "",
                 ]
             )
@@ -1326,33 +1327,33 @@ def render_body(draft: Mapping[str, Any]) -> str:
                 lines.extend(f"- {criterion}" for criterion in criteria)
             else:
                 lines.append("—")
-            lines.extend(["", f"**Flags** — {_task_flags(task, draft)}", ""])
+            lines.extend(["", f"**نشانه‌ها** — {_task_flags(task, draft)}", ""])
     else:
-        lines.extend(["_None._", ""])
+        lines.extend(["—", ""])
 
-    lines.extend(["## Peer requests", ""])
+    lines.extend([language.HEADINGS["peer_requests"], ""])
     if requests:
         for request in requests:
             lines.extend(
                 [
                     f"### {_text(request.get('id'))} · → {_text(request.get('target'))} — {_text(request.get('state'))}",
                     "",
-                    "| Field | Value |",
-                    "|---|---|",
-                    f"| Task | {_text(request.get('task_id'))} |",
-                    f"| Hours | {_hours(request.get('hours_needed'))} |",
-                    f"| Deadline | {_text(request.get('deadline_at'))} |",
-                    f"| Manager consent | {_text(request.get('manager_consent'))} |",
+                    language.FIELD_VALUE_HEADER,
+                    language.TABLE_SEPARATOR,
+                    f"| تسک | {_text(request.get('task_id'))} |",
+                    f"| ساعت | {_hours(request.get('hours_needed'))} |",
+                    f"| مهلت | {_text(request.get('deadline_at'))} |",
+                    f"| تأیید مدیر | {_text(request.get('manager_consent'))} |",
                     "",
                 ]
             )
     else:
-        lines.extend(["_None._", ""])
+        lines.extend(["—", ""])
 
-    lines.extend(["## Deferred changes", ""])
+    lines.extend([language.HEADINGS["deferred_changes"], ""])
     lines.extend(
         _table(
-            ("At", "By", "Task", "Field", "Requested value", "Reason"),
+            ("زمان", "توسط", "تسک", "فیلد", "مقدار درخواستی", "دلیل"),
             [
                 (
                     _text(entry.get("at")),
@@ -1367,10 +1368,10 @@ def render_body(draft: Mapping[str, Any]) -> str:
         )
     )
 
-    lines.extend(["", "## Audit", ""])
+    lines.extend(["", language.HEADINGS["audit"], ""])
     lines.extend(
         _table(
-            ("Seq", "At", "By", "Role", "Action", "Task", "Detail"),
+            ("ردیف", "زمان", "توسط", "نقش", "اقدام", "تسک", "جزئیات"),
             [
                 (
                     _text(entry.get("seq")),
@@ -1389,12 +1390,12 @@ def render_body(draft: Mapping[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "## Metrics captured",
+            language.HEADINGS["metrics_captured"],
             "",
-            "- This artifact is not a metrics store. Every transition above emits one event to",
-            "  `02_Daily_Reports/team-metrics/<developer>.yaml` through the audit event catalogue.",
-            "- Families: `intake.*`, `review.*`, `task.*`, `peer.*`, `adhoc.*`, `carry.*`, `jira.write.*`.",
-            "- Free text (`progress_note`, `deferred.reason`) never enters the metrics log.",
+            "- این سند انبار متریک نیست. هر گذار بالا یک رویداد در",
+            "  `02_Daily_Reports/team-metrics/<developer>.yaml` ثبت می‌کند.",
+            "- خانواده‌ها: `intake.*`، `review.*`، `task.*`، `peer.*`، `adhoc.*`، `carry.*`، `jira.write.*`.",
+            "- متن آزاد (`progress_note`، `deferred.reason`) هرگز به دفتر متریک وارد نمی‌شود.",
             "",
         ]
     )

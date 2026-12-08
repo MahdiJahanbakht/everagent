@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import language
 from . import scheduler as calendar
 from .model import digest_text
 
@@ -184,7 +185,7 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     if rows:
         lines.extend("| " + " | ".join(_cell(cell) for cell in row) + " |" for row in rows)
     else:
-        lines.append("_None._")
+        lines.append("—")
     return lines
 
 
@@ -1047,29 +1048,29 @@ def render_body(record: Mapping[str, Any]) -> str:
     )
 
     lines = [
-        f"# Carry-Over Review — {_text(record.get('sprint'))}",
+        f"{language.HEADINGS['carry_review']} {_text(record.get('sprint'))}",
         "",
-        f"> Closing sprint {_text(record.get('sprint'))} ({_text(record.get('sprint_number'))}). "
-        f"Opened {_text(record.get('opened_at'))}; close tick {_text(record.get('close_tick'))}.",
-        "> Admin-only; never posted to the team channel.",
+        f"> اسپرینت در حال بسته‌شدن {_text(record.get('sprint'))} ({_text(record.get('sprint_number'))}). "
+        f"باز شده {_text(record.get('opened_at'))}؛ تیک بستن {_text(record.get('close_tick'))}.",
+        "> فقط برای ادمین؛ هرگز در کانال تیم منتشر نمی‌شود.",
         "",
-        "## Summary",
+        language.HEADINGS["summary"],
         "",
-        "| Field | Value |",
-        "|---|---|",
-        f"| Candidates | {len(candidates)} |",
-        f"| Awaiting clarification | {len(unproposed)} |",
-        f"| Decidable proposals | {len(proposals)} |",
-        f"| Approved changes | {approved} |",
-        f"| Unmatched | {len(unmatched)} |",
-        f"| Imported into | {_text(record.get('imported_into'))} |",
+        language.FIELD_VALUE_HEADER,
+        language.TABLE_SEPARATOR,
+        f"| کاندیدها | {len(candidates)} |",
+        f"| در انتظار شفاف‌سازی | {len(unproposed)} |",
+        f"| پیشنهادهای قابل تصمیم | {len(proposals)} |",
+        f"| تغییرهای تأییدشده | {approved} |",
+        f"| بی‌تطبیق | {len(unmatched)} |",
+        f"| واردشده به | {_text(record.get('imported_into'))} |",
         "",
-        "## Candidates",
+        language.HEADINGS["candidates"],
         "",
     ]
     lines.extend(
         _table(
-            ("Task", "Jira", "Assignee", "Original", "Last known", "Status", "Flags"),
+            ("تسک", "Jira", "مسئول", "اصلی", "آخرین مقدار", "وضعیت", "نشانه‌ها"),
             [
                 (
                     f"{item.get('task_id')} {item.get('title')}",
@@ -1084,19 +1085,19 @@ def render_body(record: Mapping[str, Any]) -> str:
             ],
         )
     )
-    lines.extend(["", "## Proposals", ""])
+    lines.extend(["", language.HEADINGS["proposals"], ""])
     lines.extend(
         _table(
             (
-                "Task",
-                "Kind",
-                "Original",
-                "Last known",
-                "Proposed",
-                "Source",
-                "Replied",
-                "Decision",
-                "Apply",
+                "تسک",
+                "نوع",
+                "اصلی",
+                "آخرین مقدار",
+                "پیشنهادی",
+                "منبع",
+                "پاسخ",
+                "تصمیم",
+                "اعمال",
             ),
             [
                 (
@@ -1114,22 +1115,22 @@ def render_body(record: Mapping[str, Any]) -> str:
             ],
         )
     )
-    lines.extend(["", "### Progress notes", ""])
+    lines.extend(["", language.HEADINGS["progress_notes"], ""])
     if not proposals:
-        lines.append("_None._")
+        lines.append("—")
     for item in proposals:
         lines.extend(
             [
-                f"**{item.get('task_id')}** — {_text(item.get('progress_note'), '_No progress note._')}  ",
-                f"Blocked: {_text(item.get('blocked_reason'))} · "
-                f"Scope: {_text(item.get('scope_note'))}",
+                f"**{item.get('task_id')}** — {_text(item.get('progress_note'), '_یادداشتی ثبت نشده است._')}  ",
+                f"مسدود: {_text(item.get('blocked_reason'))} · "
+                f"دامنه: {_text(item.get('scope_note'))}",
                 "",
             ]
         )
-    lines.extend(["", "## Unmatched", ""])
+    lines.extend(["", language.HEADINGS["unmatched"], ""])
     lines.extend(
         _table(
-            ("Jira", "Summary", "Reason", "Flagged"),
+            ("Jira", "خلاصه", "دلیل", "علامت‌خورده"),
             [
                 (
                     str(item.get("jira_key")),
@@ -1141,7 +1142,7 @@ def render_body(record: Mapping[str, Any]) -> str:
             ],
         )
     )
-    lines.extend(["", "## Imports", ""])
+    lines.extend(["", language.HEADINGS["imports"], ""])
     import_rows: list[tuple[str, str, str, str, str, str]] = []
     for entry in imports:
         for task in entry.get("tasks") or []:
@@ -1158,13 +1159,13 @@ def render_body(record: Mapping[str, Any]) -> str:
                 )
     lines.extend(
         _table(
-            ("Successor", "Imported at", "Old task", "New task", "Jira", "Status"),
+            ("اسپرینت بعدی", "زمان ورود", "تسک قدیمی", "تسک جدید", "Jira", "وضعیت"),
             import_rows,
         )
     )
-    lines.extend(["", "## Report log", ""])
+    lines.extend(["", language.HEADINGS["report_log"], ""])
     if not report_log:
-        lines.append("_None._")
+        lines.append("—")
     for entry in report_log:
         lines.extend(
             [
@@ -1176,10 +1177,10 @@ def render_body(record: Mapping[str, Any]) -> str:
                 "",
             ]
         )
-    lines.extend(["", "## Audit", ""])
+    lines.extend(["", language.HEADINGS["audit"], ""])
     lines.extend(
         _table(
-            ("Seq", "At", "By", "Role", "Action", "Task", "Detail"),
+            ("ردیف", "زمان", "توسط", "نقش", "اقدام", "تسک", "جزئیات"),
             [
                 (
                     str(item.get("seq")),
@@ -1197,11 +1198,11 @@ def render_body(record: Mapping[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "## Metrics captured",
+            language.HEADINGS["metrics_captured"],
             "",
-            "- Families emitted by this record: `carry.*`, `task.carried_in`, `task.carried_out`,",
-            "  `jira.write.*`, `notify.*`.",
-            "- The record stores no metrics; the metrics log is appended by the helper at each transition.",
+            "- خانواده‌های ثبت‌شده در این سند: `carry.*`، `task.carried_in`، `task.carried_out`،",
+            "  `jira.write.*`، `notify.*`.",
+            "- این سند متریک ذخیره نمی‌کند؛ دفتر متریک در هر گذار توسط helper به‌روز می‌شود.",
             "",
         ]
     )

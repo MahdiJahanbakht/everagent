@@ -31,6 +31,7 @@ from . import (
     atomic,
     checkpoint,
     dedup as dedup_engine,
+    language,
     locking,
     model,
     plan as plan_engine,
@@ -1673,9 +1674,9 @@ def update_overview(
                 [
                     f"# {sprint_name}",
                     "",
-                    "## Tasks",
+                    language.HEADINGS["tasks"],
                     "",
-                    "| # | Key | Title | Assignee | Hours | Status |",
+                    "| # | کلید | عنوان | مسئول | ساعت | وضعیت |",
                     "|---|-----|-------|----------|-------|--------|",
                     f"| 1 | {key} | {title} | {assignee} | {hours} | To Do |",
                     "",
@@ -1691,7 +1692,7 @@ def update_overview(
         if not line.strip().startswith("|"):
             continue
         cells = _split_row(line)
-        lowered = [cell.lower() for cell in cells]
+        lowered = [language.OVERVIEW_ALIASES.get(cell.lower(), cell.lower()) for cell in cells]
         if "key" in lowered and "status" in lowered:
             header_index = index
             header = cells
@@ -1700,9 +1701,9 @@ def update_overview(
         lines.extend(
             [
                 "",
-                "## Tasks",
+                language.HEADINGS["tasks"],
                 "",
-                "| # | Key | Title | Assignee | Hours | Status |",
+                "| # | کلید | عنوان | مسئول | ساعت | وضعیت |",
                 "|---|-----|-------|----------|-------|--------|",
                 f"| 1 | {key} | {title} | {assignee} | {hours} | To Do |",
                 "",
@@ -1711,7 +1712,7 @@ def update_overview(
         atomic.atomic_write_text(path, "\n".join(lines))
         return
 
-    lowered = [cell.lower() for cell in header]
+    lowered = [language.OVERVIEW_ALIASES.get(cell.lower(), cell.lower()) for cell in header]
     index_of = {name: position for position, name in enumerate(lowered)}
     cursor = header_index + 1
     if cursor < len(lines) and re.fullmatch(r"[|\-: ]+", lines[cursor].strip()):

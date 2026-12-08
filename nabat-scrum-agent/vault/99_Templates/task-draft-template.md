@@ -385,99 +385,99 @@ re-hashed by the review flow. `deferred` entries carry `at`, `by`, `task_id`,
 ## Rendered body skeleton
 
 Required headings, in order. The helper regenerates the whole body; a section
-with no rows renders a single `_None._` line so the shape is stable.
+with no rows renders a single `—` line so the shape is stable.
 
 ```markdown
-# Draft — {{display_name}} · {{sprint}}
+# پیش‌نویس — {{display_name}} · {{sprint}}
 
-> Generated from frontmatter by the draft helper. Edit through Mattermost only.
-> Revision {{revision}} · updated {{updated_at}} by {{updated_by}}.
+> این فایل از روی frontmatter و به‌صورت خودکار ساخته می‌شود؛ فقط از Mattermost ویرایش کنید.
+> نسخه {{revision}} · آخرین به‌روزرسانی {{updated_at}} توسط {{updated_by}}.
 
-## Summary
+## خلاصه
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| State | {{state}} — {{state_reason}} |
-| Sprint | {{sprint}} ({{sprint_number}}) |
-| Registered | {{sprint_registered}} |
-| Tasks | {{task_count}} ({{written_count}} written, {{cancelled_count}} cancelled) |
-| Planned / capacity | {{planned_hours}}h / {{capacity_hours}}h |
-| Capacity status | {{capacity_status}} |
-| Utilization | {{utilization_pct}}% |
-| Review | round {{review.round}} · {{review.last_decision}} · plan {{review.plan_version}} |
+| وضعیت | {{state}} — {{state_reason}} |
+| اسپرینت | {{sprint}} ({{sprint_number}}) |
+| ثبت‌شده | {{sprint_registered}} |
+| تسک‌ها | {{task_count}} ({{written_count}} نوشته‌شده، {{cancelled_count}} لغوشده) |
+| برنامه‌ریزی‌شده / ظرفیت | {{planned_hours}}h / {{capacity_hours}}h |
+| وضعیت ظرفیت | {{capacity_status}} |
+| درصد استفاده | {{utilization_pct}}% |
+| بازبینی | دور {{review.round}} · {{review.last_decision}} · نسخه برنامه {{review.plan_version}} |
 
-## Capacity
+## ظرفیت
 
-| Workdays | Ceremony days | Declared off | Holidays | Capacity | Planned | Headroom | Overload consent |
+| روزهای کاری | روزهای مراسم | مرخصی اعلام‌شده | تعطیلات | ظرفیت | برنامه‌ریزی‌شده | باقی‌مانده | تأیید اضافه‌بار |
 |---|---|---|---|---|---|---|---|
 | {{capacity_basis.workdays}} | {{capacity_basis.ceremony_days}} | {{capacity_basis.declared_off_hours}}h | {{capacity_basis.holiday_hours}}h | {{capacity_hours}}h | {{planned_hours}}h | {{headroom_hours}}h | {{overload_consent.consented}} |
 
-### Declared days off
+### روزهای مرخصی اعلام‌شده
 
-| Date | Hours | Kind | Reason | Source |
+| تاریخ | ساعت | نوع | دلیل | منبع |
 |---|---|---|---|---|
 
-## Tasks
+## تسک‌ها
 
 ### {{task.id}} · {{task.title}} — {{task.state}}
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| Assignee | {{task.assignee}} |
-| Origin / phase | {{task.origin}} / {{task.phase}} |
-| Hours | {{task.hours_needed}}h |
-| Dedup | {{task.dedup_status}} · {{task.dedup_resolution}} · ref {{task.dedup_log_ref}} |
-| Manager consent | {{task.manager_consent}} · round {{task.manager_consent_round}} · {{task.consent_source}} |
-| Jira | {{task.jira.key}} · {{task.jira.write_status}} · action {{task.jira.pending_action}} |
-| Carry | {{task.carry.status}} · {{task.carry.last_known_remaining}}h → {{task.carry.proposed_remaining}}h |
+| مسئول | {{task.assignee}} |
+| منشأ / مرحله | {{task.origin}} / {{task.phase}} |
+| ساعت | {{task.hours_needed}}h |
+| تکراری‌زدایی | {{task.dedup_status}} · {{task.dedup_resolution}} · مرجع {{task.dedup_log_ref}} |
+| تأیید مدیر | {{task.manager_consent}} · دور {{task.manager_consent_round}} · {{task.consent_source}} |
+| Jira | {{task.jira.key}} · {{task.jira.write_status}} · اقدام {{task.jira.pending_action}} |
+| انتقال | {{task.carry.status}} · {{task.carry.last_known_remaining}}h → {{task.carry.proposed_remaining}}h |
 
-**Cause**
+**علت**
 
 {{task.cause}}
 
-**Proposed solution**
+**راه‌حل پیشنهادی**
 
 {{task.proposed_solution}}
 
-**Acceptance criteria**
+**معیارهای پذیرش**
 
 - {{criterion}}
 
-**Flags** — {{task_flags}}
+**نشانه‌ها** — {{task_flags}}
 
-## Peer requests
+## درخواست‌های همتا
 
 ### {{request.id}} · → {{request.target}} — {{request.state}}
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| Task | {{request.task_id}} |
-| Hours | {{request.hours_needed}}h |
-| Deadline | {{request.deadline_at}} |
-| Manager consent | {{request.manager_consent}} |
+| تسک | {{request.task_id}} |
+| ساعت | {{request.hours_needed}}h |
+| مهلت | {{request.deadline_at}} |
+| تأیید مدیر | {{request.manager_consent}} |
 
-## Deferred changes
+## تغییرات تعویق‌افتاده
 
-| At | By | Task | Field | Requested value | Reason |
+| زمان | توسط | تسک | فیلد | مقدار درخواستی | دلیل |
 |---|---|---|---|---|---|
 
-## Audit
+## حسابرسی
 
-| Seq | At | By | Role | Action | Task | Detail |
+| ردیف | زمان | توسط | نقش | اقدام | تسک | جزئیات |
 |---|---|---|---|---|---|---|
 
-## Metrics captured
+## متریک‌های ثبت‌شده
 
-- This artifact is not a metrics store. Every transition above emits one event to
-  `02_Daily_Reports/team-metrics/<developer>.yaml` through the audit event catalogue.
-- Families: `intake.*`, `review.*`, `task.*`, `peer.*`, `adhoc.*`, `carry.*`, `jira.write.*`.
-- Free text (`progress_note`, `deferred.reason`) never enters the metrics log.
+- این سند انبار متریک نیست. هر گذار بالا یک رویداد در
+  `02_Daily_Reports/team-metrics/<developer>.yaml` ثبت می‌کند.
+- خانواده‌ها: `intake.*`، `review.*`، `task.*`، `peer.*`، `adhoc.*`، `carry.*`، `jira.write.*`.
+- متن آزاد (`progress_note`، `deferred.reason`) هرگز به دفتر متریک وارد نمی‌شود.
 ```
 
 - `{{...}}` are render placeholders, never stored. The helper resolves them from
   the frontmatter.
 - Nulls render as `—`; booleans render as `true`/`false`; hours render `6h` or
-  `4.5h`; an empty list or table renders `_None._`.
+  `4.5h`; an empty list or table renders `—`.
 - `task_flags` is generated, not stored: `overload`, `dedup_escalated`,
   `frozen`, `late_consent`, `self_consented`, `peer_assigned`,
   `carry_unclarified`, `write_failed`, `write_gated`.

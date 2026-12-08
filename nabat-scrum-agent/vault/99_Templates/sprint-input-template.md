@@ -1,71 +1,72 @@
-# Sprint Input Template
+# قالب ورودی اسپرینت
 
-> Fill in this template to kick off a new sprint. Submit the sprint metadata to
-> Nabat-Scrum-Agent via the `sprint-kickoff` admin command in Mattermost. Task
-> blocks go to `task-intake` in DM, never to `sprint-kickoff`.
+> این قالب را برای شروع اسپرینت تازه پر کنید. فراداده اسپرینت را با فرمان
+> ادمینی `sprint-kickoff` در Mattermost برای Nabat-Scrum-Agent بفرستید. بلوک‌های
+> تسک به `task-intake` در پیام مستقیم می‌روند، هرگز به `sprint-kickoff`.
 
 ---
 
-## Sprint Name
-<!-- Must match the Jira sprint name exactly. Used for the vault folder name. -->
+## نام اسپرینت
+<!-- باید دقیقاً با نام اسپرینت در Jira یکی باشد. برای نام پوشه در vault استفاده می‌شود. -->
 
 Sprint-
 
-## Sprint Goal
-<!-- One clear sentence describing what this sprint achieves. -->
+## هدف اسپرینت
+<!-- یک جمله روشن که بگوید این اسپرینت چه چیزی را محقق می‌کند. -->
 
 
 
-## Sprint Method
-<!-- Scrum (default) or Kanban. Kanban iterations do not create a Jira sprint. -->
+## روش اسپرینت
+<!-- Scrum (پیش‌فرض) یا Kanban. تکرارهای Kanban اسپرینت Jira نمی‌سازند. -->
 
 Scrum
 
-## Sprint Duration
-- **Start Date:** YYYY-MM-DD
-- **End Date:** YYYY-MM-DD
-  <!-- Close date: the sprint is completed at 00:05 on this date. Must be after Start Date. -->
+## بازه اسپرینت
+- **تاریخ شروع:** YYYY-MM-DD
+- **تاریخ پایان:** YYYY-MM-DD
+  <!-- تاریخ بستن: اسپرینت در ساعت 00:05 این تاریخ کامل می‌شود. باید بعد از تاریخ شروع باشد. -->
+  <!-- تاریخ جلالی هم پذیرفته است: مثلاً ۱۹ آذر یا ۱۴۰۵/۰۹/۱۹ -->
 
-## Team Capacity
-<!-- Total available developer-hours for this sprint. -->
+## ظرفیت تیم
+<!-- مجموع ساعت‌های در دسترس توسعه‌دهندگان در این اسپرینت. -->
 
-| Developer | Available Hours | Notes |
+| توسعه‌دهنده | ساعت در دسترس | یادداشت |
 |-----------|----------------|-------|
 |           |                |       |
 
-## Tasks
+## تسک‌ها
 
-<!-- Send these blocks to task-intake in DM. sprint-kickoff refuses them. -->
+<!-- این بلوک‌ها را در پیام مستقیم به task-intake بفرستید. sprint-kickoff آن‌ها را رد می‌کند. -->
 
-<!-- Copy this block for each task. All fields are required. -->
+<!-- برای هر تسک یک نسخه از این بلوک را کپی کنید. همه فیلدها الزامی‌اند. -->
 
-### Task: [Title]
-- **Assignee:** [Jira username]
-- **Cause:** [Why this task exists — the problem or trigger]
-- **Proposed Solution:** [How this task will be solved]
-- **Acceptance Criteria:**
-  - [ ] [Criterion 1]
-  - [ ] [Criterion 2]
-- **Hours Needed:** [Estimated hours]
-
----
-
-### Task: [Title]
-- **Assignee:** [Jira username]
-- **Cause:** [Why this task exists — the problem or trigger]
-- **Proposed Solution:** [How this task will be solved]
-- **Acceptance Criteria:**
-  - [ ] [Criterion 1]
-  - [ ] [Criterion 2]
-- **Hours Needed:** [Estimated hours]
+### تسک: [عنوان]
+- **مسئول:** [نام کاربری Jira]
+- **علت:** [چرا این تسک وجود دارد — مشکل یا محرک]
+- **راه‌حل پیشنهادی:** [این تسک چطور حل می‌شود]
+- **معیارهای پذیرش:**
+  - [ ] [معیار ۱]
+  - [ ] [معیار ۲]
+- **ساعت مورد نیاز:** [ساعت تخمینی]
 
 ---
 
-## Risks & Dependencies
-<!-- Known risks, external dependencies, or blockers going into this sprint. -->
+### تسک: [عنوان]
+- **مسئول:** [نام کاربری Jira]
+- **علت:** [چرا این تسک وجود دارد — مشکل یا محرک]
+- **راه‌حل پیشنهادی:** [این تسک چطور حل می‌شود]
+- **معیارهای پذیرش:**
+  - [ ] [معیار ۱]
+  - [ ] [معیار ۲]
+- **ساعت مورد نیاز:** [ساعت تخمینی]
+
+---
+
+## ریسک‌ها و وابستگی‌ها
+<!-- ریسک‌های شناخته‌شده، وابستگی‌های بیرونی یا موانع ورود به این اسپرینت. -->
 
 -
 
-## Notes
-<!-- Any additional context for the Scrum Master. -->
+## یادداشت‌ها
+<!-- هر زمینه اضافه برای اسکرام مستر. -->
 

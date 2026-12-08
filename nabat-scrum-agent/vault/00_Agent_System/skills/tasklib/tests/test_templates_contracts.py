@@ -85,20 +85,22 @@ class InvalidContractsTest(ContractsTestCase):
     def test_a_contract_with_a_missing_heading_fails(self):
         path = self.contract("manager-plan-review")
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("## Batches", "## Sections"), encoding="utf-8")
+        path.write_text(text.replace("## دسته‌ها", "## بخش‌ها"), encoding="utf-8")
         payload = self.verify(exit_code=2)
         self.assertEqual(payload["code"], "TEMPLATE_INVALID")
-        issues = json.dumps(payload["data"]["errors"])
-        self.assertIn("heading", issues)
-        self.assertIn("## Batches", issues)
+        errors = payload["data"]["errors"]
+        self.assertTrue(
+            any(issue["code"] == "CONTRACT_HEADING_MISSING" for issue in errors), errors
+        )
+        self.assertTrue(any("دسته" in issue["message"] for issue in errors), errors)
 
     def test_a_contract_with_headings_out_of_order_fails(self):
         path = self.contract("task-draft")
         text = path.read_text(encoding="utf-8")
         reordered = (
-            text.replace("## Capacity", "## TMP_CAPACITY")
-            .replace("## Summary", "## Capacity")
-            .replace("## TMP_CAPACITY", "## Summary")
+            text.replace("## ظرفیت", "## TMP_CAPACITY")
+            .replace("## خلاصه", "## ظرفیت")
+            .replace("## TMP_CAPACITY", "## خلاصه")
         )
         path.write_text(reordered, encoding="utf-8")
         payload = self.verify(exit_code=2)

@@ -31,6 +31,7 @@ SKILLS_DIR = Path(__file__).resolve().parents[1]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
+from tasklib import language  # noqa: E402
 from tasklib.atomic import atomic_write_text  # noqa: E402
 from tasklib.errors import TaskError  # noqa: E402
 from tasklib.locking import lock_for  # noqa: E402
@@ -295,12 +296,12 @@ def _parse_task_table(text: str) -> tuple[str, str, list[str], int] | None:
         if not line.strip().startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        lower = [cell.lower() for cell in cells]
-        if "key" not in lower or "status" not in lower:
+        canonical = [language.OVERVIEW_ALIASES.get(cell.lower(), cell.lower()) for cell in cells]
+        if "key" not in canonical or "status" not in canonical:
             continue
 
-        key_index = lower.index("key")
-        status_index = lower.index("status")
+        key_index = canonical.index("key")
+        status_index = canonical.index("status")
         separator = ""
         if index + 1 < len(lines) and re.fullmatch(
             r"[|\-: ]+", lines[index + 1].strip()
@@ -335,6 +336,18 @@ def _extract_keys(header: str, rows: list[str], key_index: int) -> list[str]:
     return keys
 
 
+def _localize_overview_header(header: str) -> str:
+    """Rewrite a known overview header in Persian; unknown cells stay as-is."""
+    cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+    translated = [
+        language.OVERVIEW_COLUMNS.get(
+            language.OVERVIEW_ALIASES.get(cell.lower(), cell.lower()), cell
+        )
+        for cell in cells
+    ]
+    return "| " + " | ".join(translated) + " |"
+
+
 def _carry_vault_tasks(
     args: argparse.Namespace, old: dict, new: dict
 ) -> list[str]:
@@ -346,10 +359,10 @@ def _carry_vault_tasks(
     if not clarifications.exists():
         atomic_write_text(
             clarifications,
-            f"# Daily Clarifications — {new['name']}\n\n"
-            "> Developer responses to audit DMs are logged here chronologically.\n\n"
+            f"{language.HEADINGS['daily_clarifications']} {new['name']}\n\n"
+            "> پاسخ توسعه‌دهندگان به پیام‌های مستقیمِ حسابرسی، به ترتیب زمان اینجا ثبت می‌شود.\n\n"
             "---\n\n"
-            "<!-- Entries are appended by the nightly-audit-and-ping skill -->\n",
+            "<!-- ورودی‌ها را مهارت nightly-audit-and-ping اضافه می‌کند -->\n",
         )
 
     new_overview = new_dir / "00_Sprint_Overview.md"
@@ -357,7 +370,7 @@ def _carry_vault_tasks(
         parsed = _parse_task_table(new_overview.read_text(encoding="utf-8"))
         return _extract_keys(parsed[0], parsed[2], parsed[3]) if parsed else []
 
-    header = "| # | Key | Title | Assignee | Hours | Status |"
+    header = "| # | کلید | عنوان | مسئول | ساعت | وضعیت |"
     separator = "|---|-----|-------|----------|-------|--------|"
     rows: list[str] = []
     key_index = 1
@@ -366,16 +379,17 @@ def _carry_vault_tasks(
         parsed = _parse_task_table(old_overview.read_text(encoding="utf-8"))
         if parsed:
             header, separator, rows, key_index = parsed
+            header = _localize_overview_header(header)
 
     goal = new.get("goal") or "—"
     content = [
         f"# {new['name']}",
         "",
-        f"**Sprint:** #{new['number']}",
-        f"**Goal:** {goal}",
-        f"**Duration:** {new['start_date']} → {new['end_date']}",
+        f"**اسپرینت:** #{new['number']}",
+        f"**هدف:** {goal}",
+        f"**بازه:** {new['start_date']} → {new['end_date']}",
         "",
-        f"## Tasks carried over from {old['name']}",
+        f"{language.HEADINGS['carried_over']} {old['name']}",
         "",
     ]
     if rows:
@@ -384,13 +398,13 @@ def _carry_vault_tasks(
             content.append(separator)
         content.extend(rows)
     else:
-        content.append("No unfinished tasks were carried over.")
+        content.append("تسک ناتمامی منتقل نشد.")
     content.extend(
         [
             "",
-            "## Notes",
+            language.HEADINGS["notes"],
             "",
-            "Auto-created because no next sprint was scheduled. Review the goal and reassign any work.",
+            "این اسپرینت خودکار ساخته شد چون اسپرینت بعدی زمان‌بندی نشده بود. هدف را بازبینی و کارها را دوباره تخصیص دهید.",
             "",
         ]
     )

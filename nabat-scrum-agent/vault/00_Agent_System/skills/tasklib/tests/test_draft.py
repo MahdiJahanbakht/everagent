@@ -93,11 +93,11 @@ class DraftInitTest(DraftTestCase):
         self.assertTrue(metadata["created_at"])
         self.assertTrue(metadata["updated_at"])
 
-        self.assertTrue(body.startswith("# Draft — Jane Doe · Sprint-12"))
-        self.assertIn("Revision 1", body)
-        self.assertIn("## Summary", body)
-        self.assertIn("## Tasks", body)
-        self.assertIn("## Audit", body)
+        self.assertTrue(body.startswith("# پیش‌نویس — Jane Doe · Sprint-12"))
+        self.assertIn("نسخه 1", body)
+        self.assertIn("## خلاصه", body)
+        self.assertIn("## تسک‌ها", body)
+        self.assertIn("## حسابرسی", body)
         self.assert_no_temp_files(path.parent)
 
     def test_show_reads_the_parsed_draft_and_derived_state(self):
@@ -502,23 +502,23 @@ class DraftBodyTest(DraftTestCase):
     def test_generated_body_matches_the_frontmatter(self):
         self.init()
         metadata, body = self.read_draft(self.SPRINT, self.DEVELOPER)
-        self.assertEqual(body.splitlines()[0], "# Draft — Jane Doe · Sprint-12")
+        self.assertEqual(body.splitlines()[0], "# پیش‌نویس — Jane Doe · Sprint-12")
         self.assertIn(
-            f"> Revision 1 · updated {metadata['updated_at']} by jane.doe.", body
+            f"> نسخه 1 · آخرین به‌روزرسانی {metadata['updated_at']} توسط jane.doe.", body
         )
-        self.assertIn("| State | drafting — no tasks yet |", body)
-        self.assertIn("| Sprint | Sprint-12 (12) |", body)
-        self.assertIn("| Registered | true |", body)
-        self.assertIn("| Tasks | 0 (0 written, 0 cancelled) |", body)
-        self.assertIn("| Planned / capacity | 0h / — |", body)
-        self.assertIn("| Utilization | — |", body)
-        self.assertIn("| Review | round 1 · — · plan — |", body)
+        self.assertIn("| وضعیت | drafting — no tasks yet |", body)
+        self.assertIn("| اسپرینت | Sprint-12 (12) |", body)
+        self.assertIn("| ثبت‌شده | true |", body)
+        self.assertIn("| تسک‌ها | 0 (0 نوشته‌شده، 0 لغوشده) |", body)
+        self.assertIn("| برنامه‌ریزی‌شده / ظرفیت | 0h / — |", body)
+        self.assertIn("| درصد استفاده | — |", body)
+        self.assertIn("| بازبینی | دور 1 · — · نسخه برنامه — |", body)
         self.assertIn("| — | — | — | — | — | 0h | — | false |", body)
-        self.assertIn("## Declared days off", body)
-        self.assertIn("_None._", body)
+        self.assertIn("### روزهای مرخصی اعلام‌شده", body)
+        self.assertIn("## تسک‌ها\n\n—", body)
         self.assertIn("| 1 |", body)
         self.assertIn("intake.started", body)
-        self.assertIn("## Metrics captured", body)
+        self.assertIn("## متریک‌های ثبت‌شده", body)
 
     def test_hand_edited_body_is_reported_and_never_trusted(self):
         self.init()

@@ -25,6 +25,71 @@ from .errors import UsageError
 
 DEFAULT_TIMEZONE = "Asia/Tehran"
 
+# Artifact headings, shared by the renderers and the contract validator so a
+# rendered body and its contract can never drift apart.
+HEADINGS = {
+    # Draft
+    "draft": "# پیش‌نویس —",
+    "summary": "## خلاصه",
+    "capacity": "## ظرفیت",
+    "declared_days_off": "### روزهای مرخصی اعلام‌شده",
+    "tasks": "## تسک‌ها",
+    "peer_requests": "## درخواست‌های همتا",
+    "deferred_changes": "## تغییرات تعویق‌افتاده",
+    "audit": "## حسابرسی",
+    "metrics_captured": "## متریک‌های ثبت‌شده",
+    # Manager review
+    "manager_review": "# بازبینی مدیر —",
+    "batches": "## دسته‌ها",
+    "report_log": "## گزارش ارسال",
+    # Carry-over review
+    "carry_review": "# بازبینی انتقال —",
+    "candidates": "## کاندیدها",
+    "proposals": "## پیشنهادها",
+    "progress_notes": "### یادداشت‌های پیشرفت",
+    "unmatched": "## بی‌تطبیق",
+    "imports": "## واردشده‌ها",
+    # Dedup log
+    "dedup_log": "# گزارش تکراری‌زدایی —",
+    "entries": "## ورودی‌ها",
+    # Sprint overview and clarifications
+    "carried_over": "## تسک‌های منتقل‌شده از",
+    "notes": "## یادداشت‌ها",
+    "daily_clarifications": "# شفاف‌سازی‌های روزانه —",
+    # Subsections shared by more than one artifact
+    "edits": "#### ویرایش‌ها",
+    "consent": "#### تأیید",
+}
+
+# The field/value table shape used by the Draft and the manager review.
+FIELD_VALUE_HEADER = "| عنوان | مقدار |"
+TABLE_SEPARATOR = "|---|---|"
+
+# Sprint overview columns: canonical key -> the Persian label written now.
+OVERVIEW_COLUMNS = {
+    "key": "کلید",
+    "title": "عنوان",
+    "assignee": "مسئول",
+    "hours": "ساعت",
+    "status": "وضعیت",
+}
+
+# Both the English header written before the switch and the Persian one written
+# now map to the same canonical key, so an older sprint overview still parses.
+OVERVIEW_ALIASES = {
+    "#": "#",
+    "key": "key",
+    "کلید": "key",
+    "title": "title",
+    "عنوان": "title",
+    "assignee": "assignee",
+    "مسئول": "assignee",
+    "hours": "hours",
+    "ساعت": "hours",
+    "status": "status",
+    "وضعیت": "status",
+}
+
 # The Iranian calendar month names, in order. The tuple, not the library
 # locale, is authoritative: ``jdatetime``'s English ``%B`` must never leak.
 PERSIAN_MONTHS = (

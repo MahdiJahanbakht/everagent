@@ -36,7 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic
+from . import atomic, language
 from .errors import TaskError
 from .transports.jira import JiraTransport, JiraUnavailable
 
@@ -504,16 +504,16 @@ def render_log(metadata: Mapping[str, Any]) -> str:
     """Render the generated body; frontmatter stays canonical."""
     entries = [entry for entry in metadata.get("entries") or [] if isinstance(entry, Mapping)]
     lines = [
-        f"# Dedup Log — {metadata.get('sprint')}",
+        f"{language.HEADINGS['dedup_log']} {metadata.get('sprint')}",
         "",
-        "> Append-only. Corrections are new entries, never edits. Admin-only.",
-        "> One entry per task search or decision. Generated from frontmatter by the dedup helper.",
+        "> فقط افزودنی است. اصلاح‌ها ورودی تازه‌اند، نه ویرایش. فقط برای ادمین.",
+        "> برای هر جست‌وجو یا تصمیم یک ورودی. از روی frontmatter ساخته می‌شود.",
         "",
-        "## Entries",
+        language.HEADINGS["entries"],
         "",
     ]
     if not entries:
-        lines.extend(["_No entries yet._", ""])
+        lines.extend(["—", ""])
     for entry in entries:
         token = entry.get("decision") or entry.get("status")
         lines.append(f"### {entry.get('log_id')} · {entry.get('task_id')} · {token}")
@@ -532,12 +532,12 @@ def render_log(metadata: Mapping[str, Any]) -> str:
         lines.append("")
     lines.extend(
         [
-            "## Metrics captured",
+            language.HEADINGS["metrics_captured"],
             "",
-            "- This log is audit data, not a metrics store. It feeds `intake.dedup_clarified`",
-            "  and `intake.dedup_escalated` on the task's metrics log.",
-            "- No titles, candidate summaries, or rationale text enter the metrics log; only ids,",
-            "  counts, decision enums, and timestamps.",
+            "- این گزارش داده حسابرسی است، نه انبار متریک. رویدادهای `intake.dedup_clarified`",
+            "  و `intake.dedup_escalated` را در دفتر متریک تسک ثبت می‌کند.",
+            "- هیچ عنوان، خلاصه کاندید یا متن دلیلی وارد دفتر متریک نمی‌شود؛ فقط شناسه‌ها،",
+            "  شمارش‌ها، مقادیر تصمیم و زمان‌ها.",
             "",
         ]
     )

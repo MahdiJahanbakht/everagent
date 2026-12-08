@@ -285,7 +285,7 @@ class PersistenceTest(CapacityTestCase):
 
         path = self.draft_path("Sprint-12", DEVELOPER)
         body = path.read_text(encoding="utf-8").split("---", 2)[2]
-        self.assertIn("| Capacity status | computed |", body)
+        self.assertIn("| وضعیت ظرفیت | computed |", body)
         self.assertIn("| 10 | 1 |", body)
 
     def test_draft_show_renders_the_capacity_view(self):

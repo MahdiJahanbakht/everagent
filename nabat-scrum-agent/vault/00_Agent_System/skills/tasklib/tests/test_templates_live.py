@@ -192,14 +192,14 @@ class DraftValidationTest(LiveHarness):
     def test_a_missing_body_heading_is_named(self):
         path = self.empty_draft()
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("## Summary", "## Overview"), encoding="utf-8")
+        path.write_text(text.replace("## خلاصه", "## مرور"), encoding="utf-8")
         payload = self.verify_fail()
         self.assertTrue(self.issues(payload, code="HEADING_MISSING"), payload)
 
     def test_an_outdated_body_is_a_warning_without_strict(self):
         path = self.empty_draft()
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("> Generated", "> Hand edited"), encoding="utf-8")
+        path.write_text(text.replace("> این فایل", "> دست‌کاری‌شده"), encoding="utf-8")
         strict = self.payload(self.verify(), 2)
         self.assertTrue(self.issues(strict, code="STRICT_BODY_OUTDATED"), strict)
         loose = self.payload(
@@ -303,7 +303,7 @@ class ReviewValidationTest(LiveHarness):
         self.empty_draft()
         path = self.empty_review()
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("## Report log", "## Sent reports"), encoding="utf-8")
+        path.write_text(text.replace("## گزارش ارسال", "## گزارش‌های ارسالی"), encoding="utf-8")
         payload = self.verify_fail()
         self.assertTrue(self.issues(payload, code="HEADING_MISSING"), payload)
 

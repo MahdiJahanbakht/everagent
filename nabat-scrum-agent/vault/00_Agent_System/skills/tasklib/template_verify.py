@@ -21,7 +21,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import model
+from . import language, model
 
 TEMPLATES_DIR = "99_Templates"
 SPRINT_ROOT = "01_Sprints"
@@ -43,39 +43,39 @@ class Heading:
 # The executable form of each contract's rendered body. A live body must carry
 # these headings in this order; a contract must declare them in its skeleton.
 DRAFT_HEADINGS = (
-    Heading(1, "# Draft —"),
-    Heading(2, "## Summary"),
-    Heading(2, "## Capacity"),
-    Heading(3, "### Declared days off"),
-    Heading(2, "## Tasks"),
-    Heading(2, "## Peer requests"),
-    Heading(2, "## Deferred changes"),
-    Heading(2, "## Audit"),
-    Heading(2, "## Metrics captured"),
+    Heading(1, language.HEADINGS["draft"]),
+    Heading(2, language.HEADINGS["summary"]),
+    Heading(2, language.HEADINGS["capacity"]),
+    Heading(3, language.HEADINGS["declared_days_off"]),
+    Heading(2, language.HEADINGS["tasks"]),
+    Heading(2, language.HEADINGS["peer_requests"]),
+    Heading(2, language.HEADINGS["deferred_changes"]),
+    Heading(2, language.HEADINGS["audit"]),
+    Heading(2, language.HEADINGS["metrics_captured"]),
 )
 REVIEW_HEADINGS = (
-    Heading(1, "# Manager Review —"),
-    Heading(2, "## Summary"),
-    Heading(2, "## Batches"),
-    Heading(2, "## Report log"),
-    Heading(2, "## Metrics captured"),
+    Heading(1, language.HEADINGS["manager_review"]),
+    Heading(2, language.HEADINGS["summary"]),
+    Heading(2, language.HEADINGS["batches"]),
+    Heading(2, language.HEADINGS["report_log"]),
+    Heading(2, language.HEADINGS["metrics_captured"]),
 )
 CARRY_HEADINGS = (
-    Heading(1, "# Carry-Over Review —"),
-    Heading(2, "## Summary"),
-    Heading(2, "## Candidates"),
-    Heading(2, "## Proposals"),
-    Heading(3, "### Progress notes"),
-    Heading(2, "## Unmatched"),
-    Heading(2, "## Imports"),
-    Heading(2, "## Report log"),
-    Heading(2, "## Audit"),
-    Heading(2, "## Metrics captured"),
+    Heading(1, language.HEADINGS["carry_review"]),
+    Heading(2, language.HEADINGS["summary"]),
+    Heading(2, language.HEADINGS["candidates"]),
+    Heading(2, language.HEADINGS["proposals"]),
+    Heading(3, language.HEADINGS["progress_notes"]),
+    Heading(2, language.HEADINGS["unmatched"]),
+    Heading(2, language.HEADINGS["imports"]),
+    Heading(2, language.HEADINGS["report_log"]),
+    Heading(2, language.HEADINGS["audit"]),
+    Heading(2, language.HEADINGS["metrics_captured"]),
 )
 DEDUP_HEADINGS = (
-    Heading(1, "# Dedup Log —"),
-    Heading(2, "## Entries"),
-    Heading(2, "## Metrics captured"),
+    Heading(1, language.HEADINGS["dedup_log"]),
+    Heading(2, language.HEADINGS["entries"]),
+    Heading(2, language.HEADINGS["metrics_captured"]),
 )
 
 

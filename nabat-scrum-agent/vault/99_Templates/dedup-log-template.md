@@ -100,23 +100,23 @@ Fields:
 ## Rendered body skeleton
 
 ````markdown
-# Dedup Log — {{sprint}}
+# گزارش تکراری‌زدایی — {{sprint}}
 
-> Append-only. Corrections are new entries, never edits. Admin-only.
-> One entry per task, including "no candidates". Generated from frontmatter by the dedup helper.
+> فقط افزودنی است. اصلاح‌ها ورودی تازه‌اند، نه ویرایش. فقط برای ادمین.
+> برای هر تسک یک ورودی، از جمله «بدون کاندید». از روی frontmatter ساخته می‌شود.
 
-## Entries
+## ورودی‌ها
 
 ### {{entry.log_id}} · {{entry.task_id}} · {{entry.decision}}
 
 {{compact line or fenced full block}}
 
-## Metrics captured
+## متریک‌های ثبت‌شده
 
-- This log is audit data, not a metrics store. It feeds `intake.dedup_clarified` and
-  `intake.dedup_escalated` on the task's metrics log.
-- No titles, candidate summaries, or rationale text enter the metrics log; only ids, counts,
-  decision enums, and timestamps.
+- این گزارش داده حسابرسی است، نه انبار متریک. رویدادهای `intake.dedup_clarified` و
+  `intake.dedup_escalated` را در دفتر متریک تسک ثبت می‌کند.
+- هیچ عنوان، خلاصه کاندید یا متن دلیلی وارد دفتر متریک نمی‌شود؛ فقط شناسه‌ها، شمارش‌ها،
+  مقادیر تصمیم و زمان‌ها.
 ````
 
 The compact line is exactly:

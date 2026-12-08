@@ -7,12 +7,15 @@ never reaches a Jira field unconverted.
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
 import jdatetime
+
+from .support import TEMPLATES_DIR
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
@@ -151,6 +154,20 @@ class RoundTripTest(unittest.TestCase):
             self.assertEqual(language.parse_date(phrase), day, phrase)
             formatted = language.format_date(day, today=start)
             self.assertTrue(formatted.startswith(day.isoformat() + " ("), formatted)
+
+
+class TemplateLanguageTest(unittest.TestCase):
+    """The two templates a person fills in are Persian, not English."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+    def test_human_templates_carry_persian(self):
+        for name in (
+            "sprint-input-template.md",
+            "daily-management-report-template.md",
+        ):
+            text = (TEMPLATES_DIR / name).read_text(encoding="utf-8")
+            self.assertTrue(self.PERSIAN.search(text), name)
 
 
 if __name__ == "__main__":

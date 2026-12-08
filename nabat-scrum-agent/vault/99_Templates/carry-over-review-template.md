@@ -139,48 +139,48 @@ updated_at: "2026-11-28T00:08:00+03:30"
 ## Rendered body skeleton
 
 ````markdown
-# Carry-Over Review — {{sprint}}
+# بازبینی انتقال — {{sprint}}
 
-> Closing sprint {{sprint}} ({{sprint_number}}). Opened {{opened_at}}; close tick {{close_tick}}.
-> Admin-only; never posted to the team channel.
+> اسپرینت در حال بسته‌شدن {{sprint}} ({{sprint_number}}). باز شده {{opened_at}}؛ تیک بستن {{close_tick}}.
+> فقط برای ادمین؛ هرگز در کانال تیم منتشر نمی‌شود.
 
-## Summary
+## خلاصه
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| Candidates | {{candidate_count}} |
-| Awaiting clarification | {{unclarified_count}} |
-| Decidable proposals | {{proposed_count}} |
-| Approved changes | {{approved_count}} |
-| Unmatched | {{unmatched_count}} |
-| Imported into | {{imported_sprint}} |
+| کاندیدها | {{candidate_count}} |
+| در انتظار شفاف‌سازی | {{unclarified_count}} |
+| پیشنهادهای قابل تصمیم | {{proposed_count}} |
+| تغییرهای تأییدشده | {{approved_count}} |
+| بی‌تطبیق | {{unmatched_count}} |
+| واردشده به | {{imported_sprint}} |
 
-## Candidates
+## کاندیدها
 
-| Task | Jira | Assignee | Original | Last known | Status | Flags |
+| تسک | Jira | مسئول | اصلی | آخرین مقدار | وضعیت | نشانه‌ها |
 |---|---|---|---|---|---|---|
 
-## Proposals
+## پیشنهادها
 
-| Task | Kind | Original | Last known | Proposed | Source | Replied | Decision | Apply |
+| تسک | نوع | اصلی | آخرین مقدار | پیشنهادی | منبع | پاسخ | تصمیم | اعمال |
 |---|---|---|---|---|---|---|---|---|
 
-### Progress notes
+### یادداشت‌های پیشرفت
 
 **{{task_id}}** — {{progress_note}}  
-Blocked: {{blocked_reason}} · Scope: {{scope_note}}
+مسدود: {{blocked_reason}} · دامنه: {{scope_note}}
 
-## Unmatched
+## بی‌تطبیق
 
-| Jira | Summary | Reason | Flagged |
+| Jira | خلاصه | دلیل | علامت‌خورده |
 |---|---|---|---|
 
-## Imports
+## واردشده‌ها
 
-| Successor | Imported at | Old task | New task | Jira | Status |
+| اسپرینت بعدی | زمان ورود | تسک قدیمی | تسک جدید | Jira | وضعیت |
 |---|---|---|---|---|---|
 
-## Report log
+## گزارش ارسال
 
 ### {{entry.kind}} — {{entry.at}}
 
@@ -188,22 +188,22 @@ Blocked: {{blocked_reason}} · Scope: {{scope_note}}
 {{entry.text}}
 ```
 
-## Audit
+## حسابرسی
 
-| Seq | At | By | Role | Action | Task | Detail |
+| ردیف | زمان | توسط | نقش | اقدام | تسک | جزئیات |
 |---|---|---|---|---|---|---|
 
-## Metrics captured
+## متریک‌های ثبت‌شده
 
-- Families emitted by this record: `carry.*`, `task.carried_in`, `task.carried_out`,
-  `jira.write.*`, `notify.*`.
-- The record stores no metrics; the metrics log is appended by the helper at each transition.
+- خانواده‌های ثبت‌شده در این سند: `carry.*`، `task.carried_in`، `task.carried_out`،
+  `jira.write.*`، `notify.*`.
+- این سند متریک ذخیره نمی‌کند؛ دفتر متریک در هر گذار توسط helper به‌روز می‌شود.
 ````
 
 ## Placeholders and example rows
 
 - `{{...}}` are render placeholders resolved from frontmatter; never stored.
-- `_None._` renders for an empty section; a candidate without a proposal renders `—` in the
+- `—` renders for an empty section; a candidate without a proposal renders `—` in the
   proposal table.
 - The sample `01_Sprints/Sprint-11/planning/carry-over-review.md` is the reference rendering
   with one applied reduction, one rejected/blocked item, one unclarified item, and one

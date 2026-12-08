@@ -144,52 +144,52 @@ updated_at: "2026-11-26T11:00:00+03:30"
 ## Rendered body skeleton
 
 ````markdown
-# Manager Review — {{sprint}}
+# بازبینی مدیر — {{sprint}}
 
-> Consent record for {{sprint}} ({{sprint_number}}). Admin-only; not posted to the team channel.
-> Generated from frontmatter. Updated {{updated_at}}.
+> سند تأیید برای {{sprint}} ({{sprint_number}}). فقط برای ادمین؛ در کانال تیم منتشر نمی‌شود.
+> از روی frontmatter ساخته شده است. آخرین به‌روزرسانی {{updated_at}}.
 
-## Summary
+## خلاصه
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| Sprint | {{sprint}} ({{sprint_number}}) |
-| Primary report | {{primary_report.sent_at}} · [thread]({{primary_report.permalink}}) |
-| Developers in report | {{developer_count}} |
-| Batches | {{batch_count}} ({{accepted_count}} accepted, {{sent_back_count}} sent back, {{open_count}} open) |
-| Exceptions | {{exception_count}} |
-| Late consents | {{late_count}} |
+| اسپرینت | {{sprint}} ({{sprint_number}}) |
+| گزارش اصلی | {{primary_report.sent_at}} · [thread]({{primary_report.permalink}}) |
+| توسعه‌دهندگان در گزارش | {{developer_count}} |
+| دسته‌ها | {{batch_count}} ({{accepted_count}} تأییدشده، {{sent_back_count}} بازگشتی، {{open_count}} باز) |
+| استثناها | {{exception_count}} |
+| تأییدهای دیرهنگام | {{late_count}} |
 
-## Batches
+## دسته‌ها
 
 ### {{batch.review_id}} — {{batch.developer}} — {{batch.decision}}
 
-| Field | Value |
+| عنوان | مقدار |
 |---|---|
-| Kind / round | {{batch.kind}} / {{batch.round}} |
-| Plan version | {{batch.plan_version}} |
-| Capacity | {{batch.capacity_snapshot.counts.capacity_hours}}h · planned {{batch.capacity_snapshot.planned.hours}}h · gap {{batch.capacity_snapshot.planned.gap_hours}}h |
-| Overload consent | {{batch.capacity_snapshot.overload_consent.consented}} |
-| Decision | {{batch.decision}} · {{batch.decided_by}} · {{batch.decided_at}} |
-| Late | {{batch.late}} |
+| نوع / دور | {{batch.kind}} / {{batch.round}} |
+| نسخه برنامه | {{batch.plan_version}} |
+| ظرفیت | {{batch.capacity_snapshot.counts.capacity_hours}}h · برنامه‌ریزی‌شده {{batch.capacity_snapshot.planned.hours}}h · فاصله {{batch.capacity_snapshot.planned.gap_hours}}h |
+| تأیید اضافه‌بار | {{batch.capacity_snapshot.overload_consent.consented}} |
+| تصمیم | {{batch.decision}} · {{batch.decided_by}} · {{batch.decided_at}} |
+| دیرهنگام | {{batch.late}} |
 
-#### Tasks
+#### تسک‌ها
 
-| Task | Hours | Task hash | Decision |
+| تسک | ساعت | هش تسک | تصمیم |
 |---|---|---|---|
 
-#### Edits
+#### ویرایش‌ها
 
-| At | By | Task | Field | From | To | Plan version after |
+| زمان | توسط | تسک | فیلد | از | به | نسخه برنامه پس از ویرایش |
 |---|---|---|---|---|---|---|
 
-#### Consent
+#### تأیید
 
 ```yaml
 {{batch.consent as YAML}}
 ```
 
-## Report log
+## گزارش ارسال
 
 ### {{entry.kind}} — {{entry.at}} — {{entry.review_id}}
 
@@ -197,10 +197,10 @@ updated_at: "2026-11-26T11:00:00+03:30"
 {{entry.text}}
 ```
 
-## Metrics captured
+## متریک‌های ثبت‌شده
 
-- Families emitted by this record: `review.*`, `notify.*`, `task.updated`, `task.cancelled`.
-- Every decision appends an event through the metrics contract; this file stores no metrics.
+- خانواده‌های ثبت‌شده در این سند: `review.*`، `notify.*`، `task.updated`، `task.cancelled`.
+- هر تصمیم رویداد خود را از مسیر متریک ثبت می‌کند؛ این فایل هیچ متریکی ذخیره نمی‌کند.
 ````
 
 ## Report shape sent to the management channel
