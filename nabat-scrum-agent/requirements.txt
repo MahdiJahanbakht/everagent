@@ -9,4 +9,7 @@ requests>=2.31
 # stay on the 1.x line that exports both names.
 mcp>=1.24,<2
 python-frontmatter>=1.0
+# Jalali <-> Gregorian conversion for team-facing dates
+# (docs/agents/language.md). Pure Python, no transitive dependencies.
+jdatetime>=6.1,<7
 tzdata>=2024.1

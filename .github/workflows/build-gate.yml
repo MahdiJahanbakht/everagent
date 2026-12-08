@@ -35,7 +35,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install test dependencies
-        run: pip install --disable-pip-version-check pyyaml python-frontmatter requests
+        run: pip install --disable-pip-version-check pyyaml python-frontmatter requests 'jdatetime>=6.1,<7'
 
       # The checkpoint, tick-commit and writer git-split scenarios drive a real
       # `git` binary; without it they fail as seven unrelated-looking errors.
@@ -50,3 +50,9 @@ jobs:
           python -m unittest discover -s . -p 'test_*.py'
           cd ../tasklib
           python cli.py templates verify --all --strict --vault "$PWD/../../.."
+
+      - name: Language policy is present and linked
+        run: |
+          test -f docs/agents/language.md
+          grep -q 'docs/agents/language.md' AGENTS.md
+          grep -q '_Persian_' GLOSSARY.md
