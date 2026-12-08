@@ -20,6 +20,13 @@ import yaml
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 TEMPLATES_DIR = Path(__file__).resolve().parents[4] / "99_Templates"
 
+# The deployment installs config.yaml at /app and the vault at /workspace/vault,
+# so the vault's parent directory is not the agent root there. Resolve the way
+# verify.sh does: CONFIG_FILE, then /app, then the checkout that holds the vault.
+CONFIG = Path(os.environ.get("CONFIG_FILE", "/app/config.yaml"))
+if not CONFIG.is_file():
+    CONFIG = Path(__file__).resolve().parents[5] / "config.yaml"
+
 ENVELOPE_FIELDS = [
     "ok",
     "code",
