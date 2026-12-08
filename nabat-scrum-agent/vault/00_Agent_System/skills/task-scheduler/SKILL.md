@@ -33,7 +33,7 @@ envelope.
 Helper:
 
 ```bash
-python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py
+python3 /workspace/vault/00_Agent_System/skills/task-scheduler/helper.py
 ```
 
 Always pass `--vault /workspace/vault` unless the container provides

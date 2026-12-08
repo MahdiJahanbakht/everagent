@@ -65,7 +65,7 @@ experience, not the enforcement.
 
 ## Commands
 
-Helper: `python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py`
+Helper: `python3 /workspace/vault/00_Agent_System/skills/task-intake/helper.py`
 
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`; the helper falls back to it. Read the one JSON envelope on stdout;

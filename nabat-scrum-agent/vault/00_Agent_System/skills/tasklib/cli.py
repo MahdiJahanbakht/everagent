@@ -41,6 +41,7 @@ from tasklib.commands import tick as tick_commands
 from tasklib.commands import submit as submit_commands
 from tasklib.commands import task as task_commands
 from tasklib.commands import template as template_commands
+from tasklib.commands import templates as templates_commands
 from tasklib.commands import write as write_commands
 from tasklib.errors import TaskError, UsageError
 
@@ -54,7 +55,54 @@ class Parser(argparse.ArgumentParser):
         raise UsageError(message, details={"usage": self.format_usage().strip()})
 
 
-def build_parser() -> Parser:
+def _subparsers(parser: Parser):
+    import argparse
+
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    return None
+
+
+def _prune_help(action, keep: set[str]) -> None:
+    """Keep argparse's --help listing in step with the pruned choices."""
+    choices = getattr(action, "_choices_actions", None)
+    if choices is None:
+        return
+    action._choices_actions[:] = [entry for entry in choices if entry.dest in keep]
+
+
+def _restrict_parser(parser: Parser, allowed: set[str]) -> None:
+    """Remove every command the owning skill does not register.
+
+    A skill entry point must not be able to dispatch a verb another skill owns;
+    argparse then rejects it as an unknown command before ``dispatch`` runs.
+    """
+    root_action = _subparsers(parser)
+    if root_action is None:
+        return
+    for group_name in list(root_action.choices):
+        group_parser = root_action.choices[group_name]
+        verbs_action = _subparsers(group_parser)
+        if verbs_action is None:
+            keep = group_name in allowed
+        else:
+            allowed_verbs = {
+                command.split(" ", 1)[1]
+                for command in allowed
+                if command.startswith(group_name + " ")
+            }
+            for verb in list(verbs_action.choices):
+                if verb not in allowed_verbs:
+                    del verbs_action.choices[verb]
+            _prune_help(verbs_action, set(verbs_action.choices))
+            keep = bool(verbs_action.choices)
+        if not keep:
+            del root_action.choices[group_name]
+    _prune_help(root_action, set(root_action.choices))
+
+
+def build_parser(skill: str | None = None) -> Parser:
     parser = Parser(prog=PROG, description="Deterministic helper runtime for the task flow.")
     root = parser.add_subparsers(dest="group", required=True)
 
@@ -563,7 +611,15 @@ def build_parser() -> Parser:
         "write", help="create, attach, and verify approved tasks exactly once"
     )
     tasks_write.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
-    tasks_write.add_argument("--sprint", required=True, help="registry sprint name or number")
+    tasks_write.add_argument(
+        "--sprint", default=None, help="registry sprint name or number (or use --all)"
+    )
+    tasks_write.add_argument(
+        "--all",
+        dest="all_sprints",
+        action="store_true",
+        help="one read-only pass over every registered sprint (dry-run smoke)",
+    )
     tasks_write.add_argument("--task", dest="task_id", default=None, help="one task id only")
     tasks_write.add_argument(
         "--late", action="store_true", help="flag the write as late manager consent"
@@ -644,6 +700,44 @@ def build_parser() -> Parser:
     template_reset.add_argument("--sprint", required=True, help="sprint name")
     template_reset.add_argument("--admin", required=True, help="Mattermost username of the admin")
     template_reset.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    templates_group = root.add_parser(
+        "templates", help="validate or migrate the vault artifact contracts (offline)"
+    )
+    templates_verbs = templates_group.add_subparsers(dest="verb", required=True)
+
+    templates_verify = templates_verbs.add_parser(
+        "verify", help="strictly validate the five contracts and every live artifact"
+    )
+    templates_verify.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    templates_verify.add_argument(
+        "--all",
+        dest="all_artifacts",
+        action="store_true",
+        help="also validate every live Draft, review, carry, dedup, metrics, snapshot, ledger",
+    )
+    templates_verify.add_argument(
+        "--strict", action="store_true", help="treat every warning as a failure"
+    )
+    templates_verify.add_argument(
+        "--template-dir", default=None, help="the contract directory (default: <vault>/99_Templates)"
+    )
+
+    templates_migrate = templates_verbs.add_parser(
+        "migrate", help="admin-only explicit migration of an older template_version"
+    )
+    templates_migrate.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    templates_migrate.add_argument(
+        "--all",
+        dest="all_artifacts",
+        action="store_true",
+        help="re-verify every live artifact after the migration (default)",
+    )
+    templates_migrate.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    templates_migrate.add_argument(
+        "--template-dir", default=None, help="the contract directory (default: <vault>/99_Templates)"
+    )
+    templates_migrate.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     pending = root.add_parser("pending", help="read or answer the one open intake question")
     pending_verbs = pending.add_subparsers(dest="verb", required=True)
@@ -1130,7 +1224,15 @@ def build_parser() -> Parser:
     )
     sample.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    if skill is not None:
+        _restrict_parser(parser, _allowed_commands(skill))
     return parser
+
+
+def _allowed_commands(skill: str) -> set[str]:
+    from .entrypoint import commands_for_skill
+
+    return set(commands_for_skill(skill))
 
 
 def dispatch(args: argparse.Namespace) -> envelope.Envelope:
@@ -1576,6 +1678,14 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
         )
 
     if args.group == "tasks" and args.verb == "write":
+        if getattr(args, "all_sprints", False):
+            return write_commands.write_all(
+                vault,
+                dry_run=args.dry_run,
+                config_path=args.config_path,
+            )
+        if not args.sprint:
+            raise UsageError("tasks write needs --sprint, or --all for the dry-run smoke")
         return write_commands.write(
             vault,
             sprint=args.sprint,
@@ -1636,6 +1746,23 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             admin=args.admin,
             dry_run=args.dry_run,
+        )
+
+    if args.group == "templates" and args.verb == "verify":
+        return templates_commands.verify(
+            vault,
+            all_artifacts=args.all_artifacts,
+            strict=args.strict,
+            template_dir=args.template_dir,
+        )
+
+    if args.group == "templates" and args.verb == "migrate":
+        return templates_commands.migrate(
+            vault,
+            actor=args.actor,
+            all_artifacts=args.all_artifacts,
+            dry_run=args.dry_run,
+            template_dir=args.template_dir,
         )
 
     if args.group == "pending" and args.verb == "show":
@@ -2042,9 +2169,9 @@ def _emit_failure(
     return exit_code
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, skill: str | None = None) -> int:
     registry = manifest.api()
-    parser = build_parser()
+    parser = build_parser(skill)
 
     try:
         args = parser.parse_args(argv)

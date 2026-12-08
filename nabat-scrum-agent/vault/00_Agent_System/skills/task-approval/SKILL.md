@@ -49,7 +49,7 @@ their own checks in later tickets.
 
 ## Commands
 
-Helper: `python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py`
+Helper: `python3 /workspace/vault/00_Agent_System/skills/task-approval/helper.py`
 
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`. Read the one JSON envelope on stdout; logs stay on stderr.
