@@ -995,6 +995,37 @@ class CarrySweepTest(CarryHarness):
         self.assertEqual(sent[0]["state"], "sent")
         self.assertEqual(len(self.dms()), 1)
 
+    def test_a_crash_between_the_carry_dm_and_ledger_write_is_recovered(self):
+        self.seed(tasks=[self.written_task(number=1)])
+        self.jira([self.issue("PROJ-101")])
+        self.mattermost(crash_after_dm=True)
+
+        crashed = self.sweep(TEN_OPEN)
+        self.assertNotEqual(crashed.returncode, 0)
+        delivery = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(delivery), 1)
+        self.assertEqual(delivery[0]["state"], "sending")
+        posts = self.dms()
+        self.assertEqual(len(posts), 1)
+        self.assertIn(f"ref: {delivery[0]['ref']}", posts[0]["message"])
+
+        self.mattermost()  # healthy again
+        self.sweep_ok("2026-12-01T09:11:00+03:30")
+
+        adopted = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(adopted), 1)
+        self.assertEqual(adopted[0]["state"], "sent")
+        self.assertEqual(adopted[0]["message_id"], posts[0]["id"])
+        self.assertEqual(len(self.dms()), 1)
+
     def test_no_backfill_after_the_reply_deadline(self):
         self.seed(tasks=[self.written_task(number=1)])
         self.jira([self.issue("PROJ-101")])
