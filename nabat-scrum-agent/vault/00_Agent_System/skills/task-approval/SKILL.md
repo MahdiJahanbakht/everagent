@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open` (`--kind adhoc` for mid-sprint work), `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, `carry status`, per-task `carry decide`, `carry apply`, and the scheduler-owned `carry import`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open` (`--kind adhoc` for mid-sprint work), `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, `carry status`, per-task `carry decide`, `carry apply`, and the scheduler-owned `carry import`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer, and the manager-only `faults pending`, `faults decide`, and `faults correct` consent surface. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -19,7 +19,10 @@ escalation decision (`request override`, `request extend`, `request cancel`),
 the whole carry-over flow (`carry open`, `carry collect` for the developer,
 `carry propose`, `carry status`, `carry decide`, `carry apply`), and the
 scheduler-owned `carry import` that lands the carried tasks in the successor
-Draft. Metrics/faults belong to a later ticket; do not invent those commands.
+Draft. The private metrics surface (`metrics user`, `metrics sprint`,
+`metrics team`, `metrics daily`) and the fault lifecycle (`faults pending`,
+`faults decide`, `faults correct`) are manager-only; never invent a counter, a
+proposal, or a decision.
 
 The review flow owns the batched manager report. It computes the active set and
 what "ready" means, sends the report at the right moment, opens primary,
@@ -83,6 +86,10 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Read one sprint's team counters (admin) | `metrics sprint --actor <admin> [--sprint "<Sprint name>"]` |
 | Read team totals and developer rows (admin) | `metrics team --actor <admin> [--sprint "<Sprint name>"]` |
 | Render the daily process-metrics section (admin) | `metrics daily --actor <admin> [--sprint "<Sprint name>"] [--now <ISO>]` |
+| List open fault proposals (admin) | `faults pending --actor <admin> [--now <ISO>]` |
+| Record or dismiss a fault proposal (admin) | `faults decide --proposal <id> --decision <record\|dismiss> --actor <admin> [--severity <low\|medium\|high>] [--reason-code <code>] [--now <ISO>] [--dry-run]` |
+| Correct or retract a recorded fault (admin) | `faults correct --proposal <id> --actor <admin> [--severity <low\|medium\|high> \| --retract] [--reason-code <code>] [--now <ISO>] [--dry-run]` |
+| Prune old metrics events (scheduler/admin) | `metrics prune --actor <scheduler\|admin> [--apply] [--now <ISO>]` |
 
 ## Manager review
 
@@ -476,10 +483,69 @@ section with `metrics daily` (team totals plus 48h movement and only the
 rows whose signal crossed a threshold — no ranking).
 
 The primary manager report carries the counter table and the admin-only
-pending-proposals section. Until the fault ledger exists, that section is
-empty; never invent a proposal or promise a pending fault. A non-manager gets
-`NOT_AUTHORIZED`, and a developer asking for another user's record gets the
-same refusal; `my metrics` in `task-intake` is the only self-view.
+pending-proposals section. `faults pending` returns only open, unexpired
+proposals with the proposal id, subject, type, severity, evidence count, and
+deadline; a dismissed or expired proposal never appears there and an open
+proposal never appears in the subject's `my metrics`. Never invent a proposal or
+promise a pending fault. A non-manager gets `NOT_AUTHORIZED`, and a developer
+asking for another user's record gets the same refusal; `my metrics` in
+`task-intake` is the only self-view.
+
+## Fault proposals and consent
+
+A fault is a **repeated, developer-attributable pattern**, never a single missed
+deadline, a blocked task, a scope change, an underestimate, a declined peer
+request, leave, or any agent/operational failure. Those stay process signals or
+system counters. Detection runs inside the existing 12:00 daily report through
+`faults propose`; it is not a new cron.
+
+The three types and their thresholds:
+
+- `commitment_pattern` — at least two **consecutive** sprints with a written
+  sprint-plan task that ended not Done, with no carry proposal and no accepted
+  clarification. A manager-cancelled task, a never-written task, and a
+  clarified-blocked task never contribute.
+- `responsiveness_pattern` — at least two sprints with a required workflow DM
+  unanswered after its escalation (intake day-2, carry grace, ad-hoc review).
+  Notices and reminders that needed no reply are excluded.
+- `peer_pattern` — at least two expired peer requests across at least two
+  sprints. An explicit decline is a valid choice and never counts.
+
+**Proposal.** `faults propose` appends one `proposed` history row to
+`02_Daily_Reports/team-metrics/fault-proposals.yaml` with ids-only evidence,
+sets a deadline two working days after delivery, and sends one private DM to
+**every admin except the subject**. The DM respects `preferred_dm_hours`. The
+ledger is manager-only, append-only at the history level, and never pruned.
+There is one open proposal per subject and type. If the subject is the only
+admin, the proposal expires undecided; there is no self-decision and no
+auto-record.
+
+**Decision.** `faults decide --proposal <id> --decision record|dismiss` is
+admin-only and first-wins. Severity defaults to `low` at the threshold, `medium`
+at three consecutive sprints, and `high` at four or more; an admin may set it
+explicitly on `record`.
+
+- `record` writes `fault.recorded` to the developer's metrics log and sends one
+  neutral DM with the type, severity, evidence summary, and the correction path.
+- `dismiss` writes only the ledger (a reason code is one of `not_a_fault`,
+  `insufficient_evidence`, `already_addressed`, `manager_discretion`), starts a
+  two-sprint cooldown, and sends **no** developer DM. A dismissed type may be
+  proposed again in the third sprint.
+- Silence at the deadline or sprint close expires the proposal: nothing is
+  recorded and the developer is not told.
+
+**Correction and appeal.** `faults correct` appends `fault.corrected` with a new
+severity or `fault.retracted` referencing `corrects_event_id`. History is never
+deleted, the latest state wins when rendering, and a closed sprint snapshot is
+untouched. A retraction excludes the fault from current and future counting but
+leaves the historical snapshot and ledger rows intact.
+
+**Privacy.** The ledger and every proposal DM are admin-only and DM-only.
+`fault.proposed` and `fault.dismissed` never enter the developer's log; only
+`fault.recorded`, `fault.corrected`, and `fault.retracted` do. Never post a
+proposal, a decision, a fault type, a severity, or an evidence id to a team
+channel. The subject must not receive a proposal DM, and an admin who is the
+subject cannot decide or correct it.
 
 **No team-channel output.** Metrics, counters, snapshots, fault proposals, and
 exception rows are DM/management-only. Never post a log, a counter table, a
@@ -507,6 +573,25 @@ ask an admin to retry the transition or edit the log.
   was attempted by a non-admin/non-scheduler; give one refusal and do not retry.
 - `SNAPSHOT_ALREADY_WRITTEN` — the sprint snapshot is immutable and already
   written by the close tick. Nothing changed; read it with `metrics team`.
+- `FAULT_PROPOSAL_NOT_FOUND` — no proposal has that id. Run `faults pending`;
+  do not invent one.
+- `FAULT_PROPOSAL_EXPIRED` — the deadline passed or the sprint closed. Nothing
+  was recorded and no developer DM was sent; do not retry.
+- `FAULT_ALREADY_DECIDED` — another admin decided first. Relay the stored state;
+  the first valid decision wins.
+- `FAULT_SELF_DECISION` — the admin is the subject. Exclude them; another admin
+  must decide, and if there is none the proposal expires.
+- `FAULT_COOLDOWN` — the dismissed type is still inside its two-sprint cooldown.
+  It may be proposed again in the third sprint.
+- `FAULT_INVALID_SEVERITY` — use `low`, `medium`, or `high`; nothing was written.
+- `FAULT_INVALID_REASON_CODE` — use `not_a_fault`, `insufficient_evidence`,
+  `already_addressed`, or `manager_discretion`.
+- `FAULT_CORRECTION_INVALID` — only a recorded or corrected fault can be
+  corrected or retracted, and its recorded event must resolve in the log.
+- `FAULT_LEDGER_INVALID` — the manager-only ledger is unreadable. Nothing was
+  appended and the proposal DM was not sent; escalate to an operator.
+- `PRUNE_RETENTION_INVALID` — the retention window is not a non-negative
+  integer; no log was pruned.
 - `FEATURE_DISABLED` — the task flow is off; no decision was recorded.
 - `DRY_RUN` — describe the planned decision from `details.planned`; nothing was
   written or sent.

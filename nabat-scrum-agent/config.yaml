@@ -239,6 +239,35 @@ dedup:
     - یا
     - یک
 
+# ── Metrics and faults (per-user task flow) ─────────────────────────────────
+# Read by the tasklib metrics and faults helpers, never by Hermes. An absent
+# block uses the same defaults. metrics.enabled: false stops new appends,
+# snapshots, proposals, and queries but leaves existing files readable.
+metrics:
+  enabled: true
+  retention_sprints: 12
+  snapshot_at_close: true
+  sync_before_daily_report: true
+
+# Faults are repeated patterns, not single events. Detection piggybacks on the
+# existing 12:00 daily report; there is no separate cron. Severity is derived
+# from the consecutive-sprint count and is editable by the deciding admin.
+faults:
+  proposal_hour: 12
+  decision_working_days: 2
+  reproposal_cooldown_sprints: 2
+  types:
+    commitment_pattern:
+      min_consecutive_sprints: 2
+    responsiveness_pattern:
+      min_sprints: 2
+    peer_pattern:
+      min_expired: 2
+      min_sprints: 2
+  severity:
+    medium_at_consecutive_sprints: 3
+    high_at_consecutive_sprints: 4
+
 # ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
 schedules:
   nightly-audit:

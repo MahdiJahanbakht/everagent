@@ -296,3 +296,53 @@ def daily(
         f"{len(data.get('exceptions') or [])} crossed exception(s)",
         data=data,
     )
+
+
+def prune(
+    vault: Path,
+    *,
+    actor: str | None = "scheduler",
+    now_value: str | None = None,
+    apply: bool = False,
+    dry_run: bool = False,
+    retention: int | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Retention housekeeping: keep the current plus the last N closed sprints.
+
+    Without ``--apply`` (or with ``--dry-run``) the command reports what would
+    be dropped and writes nothing. Snapshots and the fault ledger are never in
+    scope.
+    """
+    caller = rbac.normalize(actor) or "scheduler"
+    if caller not in ("scheduler", "system") and not rbac.is_admin(caller, env):
+        raise NotAuthorized(
+            "metrics prune is scheduler-owned; only the scheduler or an admin may run it",
+            details={"actor": caller, "authority": "scheduler|MM_ADMIN_USERS"},
+        )
+    state, effective_dry_run = feature.gate(vault, dry_run or not apply)
+    moment = _now_value(now_value)
+    result = metrics.prune(
+        vault,
+        now=moment.isoformat(),
+        apply=not effective_dry_run,
+        retention=retention,
+    )
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"dry run: prune would drop {sum(result['removed'].values())} event(s) "
+            "and wrote nothing",
+            code="DRY_RUN",
+            dry_run=True,
+            details=result,
+            data=result,
+            warnings=warnings,
+        )
+    dropped = sum(result["removed"].values())
+    return envelope.ok(
+        f"Pruned {dropped} event(s); the current sprint and the last "
+        f"{result['retention_sprints']} closed sprints are kept",
+        data=result,
+        warnings=warnings,
+    )
