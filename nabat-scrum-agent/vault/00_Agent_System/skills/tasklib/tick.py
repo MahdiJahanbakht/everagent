@@ -31,6 +31,7 @@ from . import (
     atomic,
     capacity as capacity_engine,
     carry as carry_engine,
+    feature,
     locking,
     metrics as metrics_engine,
     rbac,
@@ -786,13 +787,43 @@ def _hours_text(value: Any) -> str:
     return f"{int(number)}h" if number.is_integer() else f"{number}h"
 
 
-def render_start(sprint: Mapping[str, Any]) -> str:
+def _start_summary(vault: Path, sprint_name: str) -> dict[str, Any]:
+    """The task-bearing half of the start announcement (D17)."""
+    count = 0
+    hours = 0.0
+    carried = 0
+    for metadata in review_commands.load_drafts(vault, sprint_name).values():
+        for task in metadata.get("tasks") or []:
+            if not isinstance(task, Mapping) or task.get("state") == "cancelled":
+                continue
+            if task.get("origin") == "carried":
+                carried += 1
+            if task.get("state") in ("approved", "written"):
+                count += 1
+                value = task.get("hours_needed")
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    hours += float(value)
+    return {"approved": count, "hours": round(hours, 6), "carried": carried}
+
+
+def render_start(
+    sprint: Mapping[str, Any], summary: Mapping[str, Any] | None = None
+) -> str:
     goal = str(sprint.get("goal") or "").strip() or "—"
-    return (
+    text = (
         f"🏁 **Sprint {sprint.get('number')} — {sprint.get('name')}** is active "
         f"({sprint.get('start_date')} → {sprint.get('end_date')}).\n"
         f"**Goal:** {goal}"
     )
+    if summary is not None:
+        text += (
+            f"\n**Tasks:** {int(summary.get('approved') or 0)} approved/written · "
+            f"{_hours_text(summary.get('hours') or 0)}"
+        )
+        carried = int(summary.get("carried") or 0)
+        if carried:
+            text += f" · {carried} carried over"
+    return text
 
 
 def render_end(sprint: Mapping[str, Any]) -> str:
@@ -935,7 +966,7 @@ def announce(
             item["old"] = old_name
             text = render_rollover(old_live, live)
         elif event == "start":
-            text = render_start(live)
+            text = render_start(live, _start_summary(vault, name))
         else:
             text = render_end(live)
         if not dry_run:
@@ -1227,6 +1258,7 @@ def _run_locked(
             "review_expire": [],
             "migration": [],
             "writer": [],
+            "awaiting_consent": [],
             "carry_import": [],
             "metrics_snapshot": [],
             "announcements": [],
@@ -1337,6 +1369,25 @@ def _run_locked(
                 continue
             if not sprint.get("jira_sprint_id"):
                 continue
+            guard = feature.guard(vault, name)
+            if not guard["new_flow_owns"]:
+                writer_results.append(
+                    {
+                        "sprint": name,
+                        "counts": {},
+                        "results": [],
+                        "skipped": {
+                            "reason": "below_cutover"
+                            if guard.get("mode") == "live"
+                            else "legacy_sprint_kickoff",
+                            "owner": guard["owner"],
+                            "cutover_sprint_number": guard.get(
+                                "cutover_sprint_number"
+                            ),
+                        },
+                    }
+                )
+                continue
             try:
                 result = write_commands.write(
                     vault,
@@ -1364,6 +1415,31 @@ def _run_locked(
                         "next": "the next tick retries",
                     }
                 )
+
+    # 4b. The 00:05 awaiting-consent nudge. It is the only message allowed
+    #     outside preferred windows; the sweep owns every other reminder.
+    awaiting_consent: list[dict[str, Any]] = []
+    try:
+        from .commands import scheduler as scheduler_commands
+
+        awaiting_consent, nudge_warnings = scheduler_commands.deliver_awaiting_consent(
+            vault,
+            now=now,
+            dry_run=dry_run,
+            config_path=config_path,
+            env=env,
+            transport=transport,
+        )
+        warnings.extend(nudge_warnings)
+    except TaskError as exc:
+        warnings.append(f"awaiting-consent nudge failed ({exc.message})")
+        extra_anomalies.append(
+            {
+                "type": "awaiting_consent_failed",
+                "message": exc.message,
+                "next": "the 09:00 sweep retries",
+            }
+        )
 
     # 5. Carry import into the successor Draft (or awaiting_next_sprint).
     carry_imports: list[dict[str, Any]] = []
@@ -1518,6 +1594,7 @@ def _run_locked(
         "review_expire": reviews_expired,
         "migration": migrations,
         "writer": writer_results,
+        "awaiting_consent": awaiting_consent,
         "carry_import": carry_imports,
         "metrics_snapshot": snapshots,
         "announcements": announcement_plan,

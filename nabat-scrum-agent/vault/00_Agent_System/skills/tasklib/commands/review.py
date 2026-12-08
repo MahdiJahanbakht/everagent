@@ -31,7 +31,7 @@ from .. import (
     review as review_engine,
     writer,
 )
-from ..errors import TaskError, UsageError
+from ..errors import TaskError, Unauthorized, UsageError
 from ..transports import mattermost
 from . import capacity as capacity_commands
 from . import capture as capture_commands
@@ -865,6 +865,73 @@ def open_review(
 # ── ad-hoc review ───────────────────────────────────────────────────────────
 
 
+def _self_decision_roles(
+    admin: str, *, developer: str, tasks: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    """The ways one admin is also the subject of a batch (D17)."""
+    roles: list[str] = []
+    if admin and admin == rbac.normalize(developer):
+        roles.append("developer")
+    for task in tasks:
+        if not isinstance(task, Mapping):
+            continue
+        if admin and admin == rbac.normalize(task.get("creator")):
+            roles.append("creator")
+        if admin and admin == rbac.normalize(task.get("assignee")):
+            roles.append("assignee")
+    return roles
+
+
+def _require_no_self_decision(
+    admin: str,
+    *,
+    developer: str,
+    tasks: Sequence[Mapping[str, Any]],
+    env: Mapping[str, str] | None,
+    subject: str,
+) -> None:
+    """Refuse a decision when the admin owns the work; report a deadlock."""
+    roles = _self_decision_roles(admin, developer=developer, tasks=tasks)
+    if not roles:
+        return
+    role = roles[0]
+    others = [name for name in rbac.admins(dict(env) if env is not None else None) if name != admin]
+    details = {
+        "actor": admin,
+        "role": role,
+        "roles": roles,
+        "developer": developer,
+        "subject": subject,
+    }
+    if others:
+        raise Unauthorized(
+            f"{admin} is the {role} of {subject}, so another admin must decide it",
+            code="SELF_DECISION_EXCLUDED",
+            details={**details, "available_admins": others},
+        )
+    raise TaskError(
+        "self-decision is excluded and no second admin exists; nothing is approved "
+        "automatically and the batch stays open",
+        code="ADMIN_DEADLOCK",
+        details={**details, "admins": [admin]},
+    )
+
+
+def _batch_task_rows(
+    metadata: Mapping[str, Any], batch: Mapping[str, Any]
+) -> list[Mapping[str, Any]]:
+    wanted = {
+        str(item.get("id"))
+        for item in batch.get("tasks") or []
+        if isinstance(item, Mapping)
+    }
+    return [
+        task
+        for task in metadata.get("tasks") or []
+        if isinstance(task, Mapping) and str(task.get("id")) in wanted
+    ]
+
+
 def _next_round(
     record: Mapping[str, Any], developer: str, *, review_round: int | None
 ) -> int:
@@ -883,6 +950,13 @@ def _next_refinement(metadata: Mapping[str, Any]) -> int:
     """One send-back consumes one refinement round (three per sprint)."""
     review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
     return int(review.get("refinement_rounds") or 0) + 1
+
+
+def _escalates(batch: Mapping[str, Any], refinement_rounds: int) -> bool:
+    """D8: the round-3 send-back escalates. D10: an ad-hoc fourth does."""
+    if str(batch.get("kind") or "primary") == "adhoc":
+        return refinement_rounds > review_engine.MAX_REFINEMENT_ROUNDS
+    return refinement_rounds >= review_engine.MAX_REFINEMENT_ROUNDS
 
 
 def _adhoc_selection(
@@ -1534,6 +1608,25 @@ def _write_status(results: Sequence["writer.TaskResult"]) -> str:
     return "mixed"
 
 
+def _writes_on_accept(
+    vault: Path,
+    context: Mapping[str, Any],
+    decided: Mapping[str, Any],
+    *,
+    late: bool,
+) -> bool:
+    """The one writer runs for an ad-hoc batch, or a late batch in a live sprint."""
+    if str(decided.get("kind")) == "adhoc":
+        return True
+    if not late:
+        return False
+    raw = _raw_sprint(vault, str(context["name"]))
+    return (
+        str(context.get("status") or "").strip().lower() == "active"
+        and bool(str(raw.get("jira_sprint_id") or "").strip())
+    )
+
+
 def _write_adhoc_batch(
     vault: Path,
     context: Mapping[str, Any],
@@ -1551,6 +1644,30 @@ def _write_adhoc_batch(
     has no Jira sprint id, or is migrating, the writer's preflight gates the
     task instead of writing it; the consent stands and the scheduler retries.
     """
+    guard = feature.guard(vault, str(context["name"]))
+    if not guard["new_flow_owns"]:
+        return {
+            "mode": "immediate",
+            "status": "skipped",
+            "counts": {
+                "written": 0,
+                "partial": 0,
+                "gated": 0,
+                "blocked": 0,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped": 0,
+            },
+            "results": [],
+            "notifications": [],
+            "skipped": {
+                "reason": "below_cutover"
+                if guard.get("mode") == "live"
+                else "legacy_sprint_kickoff",
+                "owner": guard["owner"],
+                "cutover_sprint_number": guard.get("cutover_sprint_number"),
+            },
+        }
     sprint_ctx = writer.sprint_context(vault, str(context["name"]))
     config = writer.load_config(vault, config_path)
     transport = writer.transport_for(dict(env) if env is not None else None)
@@ -1675,6 +1792,13 @@ def accept(
         )
     _verify_batch(metadata, batch, path=draft_file)
     _require_no_overload_pause(metadata, batch, path=draft_file)
+    _require_no_self_decision(
+        admin_name,
+        developer=developer_name,
+        tasks=_batch_task_rows(metadata, batch),
+        env=env,
+        subject=f"review batch {batch.get('review_id')}",
+    )
     at = model.now_iso()
     moment = parse_now(now_value, context["timezone"])
     sprint_started_at = _sprint_started_at(context)
@@ -1759,6 +1883,13 @@ def accept(
             )
         _verify_batch(metadata, batch, path=draft_file)
         _require_no_overload_pause(metadata, batch, path=draft_file)
+        _require_no_self_decision(
+            admin_name,
+            developer=developer_name,
+            tasks=_batch_task_rows(metadata, batch),
+            env=env,
+            subject=f"review batch {batch.get('review_id')}",
+        )
         at = model.now_iso()
         moment = parse_now(now_value, context["timezone"])
         sprint_started_at = _sprint_started_at(context)
@@ -1807,7 +1938,7 @@ def accept(
         sprint_started_at=sprint_started_at,
     )
     write: dict[str, Any] | None = None
-    if str(decided.get("kind")) == "adhoc":
+    if _writes_on_accept(vault, context, decided, late=late):
         write = _write_adhoc_batch(
             vault,
             context,
@@ -1895,6 +2026,20 @@ def accept_all(
             f"the {sprint_name} review has no open batch to accept",
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path)},
+        )
+
+    # D17 is a whole-command gate: a partial accept-all could otherwise let an
+    # admin approve their own batch while the rest fails.
+    for batch in open_batches:
+        developer_name = rbac.normalize(batch.get("developer"))
+        draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+        metadata, _body = draft_commands.load_draft(draft_file)
+        _require_no_self_decision(
+            admin_name,
+            developer=developer_name,
+            tasks=_batch_task_rows(metadata, batch),
+            env=env,
+            subject=f"review batch {batch.get('review_id')}",
         )
 
     sprint_started_at = _sprint_started_at(context)
@@ -2000,7 +2145,7 @@ def accept_all(
                         "consent": decided.get("consent"),
                     }
                 )
-                if str(decided.get("kind")) == "adhoc":
+                if _writes_on_accept(vault, context, decided, late=late):
                     accepted_adhoc.append((developer_name, decided, late))
             except TaskError as exc:
                 results.append(
@@ -2221,6 +2366,14 @@ def edit(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
+    edited_task = intake.find_task(metadata, task_id)
+    _require_no_self_decision(
+        admin_name,
+        developer=developer,
+        tasks=[edited_task] if edited_task is not None else [],
+        env=env,
+        subject=f"task {task_id}",
+    )
     parsed = _parse_content(field, value, task_id=task_id)
     at = model.now_iso()
 
@@ -2482,9 +2635,16 @@ def send_back(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
+    _require_no_self_decision(
+        admin_name,
+        developer=developer_name,
+        tasks=_batch_task_rows(metadata, batch),
+        env=env,
+        subject=f"review batch {batch.get('review_id')}",
+    )
     round_number = int(batch.get("round") or 1)
     refinement_rounds = _next_refinement(metadata)
-    escalate = refinement_rounds > review_engine.MAX_REFINEMENT_ROUNDS
+    escalate = _escalates(batch, refinement_rounds)
     at = model.now_iso()
 
     if effective_dry_run:
@@ -2551,7 +2711,7 @@ def send_back(
         _verify_batch(metadata, batch, path=draft_file)
         round_number = int(batch.get("round") or 1)
         refinement_rounds = _next_refinement(metadata)
-        escalate = refinement_rounds > review_engine.MAX_REFINEMENT_ROUNDS
+        escalate = _escalates(batch, refinement_rounds)
         outcome = _apply_send_back(
             record,
             metadata,
@@ -2744,6 +2904,14 @@ def cancel_task(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
+    cancelled_task = intake.find_task(metadata, task_id)
+    _require_no_self_decision(
+        admin_name,
+        developer=developer,
+        tasks=[cancelled_task] if cancelled_task is not None else [],
+        env=env,
+        subject=f"task {task_id}",
+    )
     at = model.now_iso()
 
     if effective_dry_run:
@@ -2851,6 +3019,42 @@ def cancel_task(
     )
 
 
+def _pending_assignments(
+    vault: Path, sprint_name: str
+) -> list[dict[str, Any]]:
+    """Manager-assigned tasks still waiting for assignee confirmation."""
+    pending: list[dict[str, Any]] = []
+    for draft_file in draft_paths(vault, sprint_name):
+        metadata, _body = draft_commands.load_draft(draft_file)
+        ids = []
+        for task in metadata.get("tasks") or []:
+            if not isinstance(task, Mapping):
+                continue
+            if task.get("origin") != "manager-assigned":
+                continue
+            if task.get("state") != "drafting":
+                continue
+            confirmation = task.get("assignee_confirmation")
+            state = (
+                confirmation.get("state")
+                if isinstance(confirmation, Mapping)
+                else None
+            )
+            if state == "pending":
+                ids.append(str(task.get("id")))
+        if ids:
+            pending.append(
+                {
+                    "developer": rbac.normalize(
+                        metadata.get("developer") or draft_file.stem
+                    ),
+                    "path": draft_file,
+                    "task_ids": ids,
+                }
+            )
+    return pending
+
+
 def expire(
     vault: Path,
     *,
@@ -2864,35 +3068,30 @@ def expire(
     sprint_name = str(context["name"])
     path = review_path(vault, sprint_name)
     record = load_review(path)
-    if record is None:
-        raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
-            code=REVIEW_NOT_FOUND,
-            details={"path": str(path)},
-        )
+    pending = _pending_assignments(vault, sprint_name)
     moment = parse_now(now_value, context["timezone"])
     at = _iso(moment)
     open_batches = [
         batch
-        for batch in record.get("batches") or []
+        for batch in (record or {}).get("batches") or []
         if isinstance(batch, Mapping) and batch.get("decision") is None
     ]
     data = {
         "sprint": sprint_name,
-        "review_path": str(path),
+        "review_path": str(path) if record is not None else None,
         "expired": [],
         "tasks": [],
         "now": at,
         "end_date": context["end_date"].isoformat(),
     }
-    if not open_batches:
+    if not open_batches and not pending:
         return envelope.ok(
-            f"{sprint_name} has no undecided review batch to expire", data=data
+            f"{sprint_name} has no undecided consent to expire", data=data
         )
     if moment.date() < context["end_date"]:
         data["skipped"] = "before_close"
         return envelope.ok(
-            f"{sprint_name} has not reached close; no batch expired", data=data
+            f"{sprint_name} has not reached close; no consent expired", data=data
         )
 
     planned = [
@@ -2913,9 +3112,18 @@ def expire(
         }
         for batch in open_batches
     ]
+    planned.extend(
+        {
+            "action": "expire_manager_assigned",
+            "developer": item["developer"],
+            "task_ids": item["task_ids"],
+            "path": str(item["path"]),
+        }
+        for item in pending
+    )
     if effective_dry_run:
         return envelope.ok(
-            f"dry run: would expire {len(planned)} batch(es) · {sprint_name}",
+            f"dry run: would expire {len(planned)} consent item(s) · {sprint_name}",
             code="DRY_RUN",
             dry_run=True,
             details={"planned": planned},
@@ -2956,12 +3164,41 @@ def expire(
         expired_ids.append(str(target.get("review_id")))
         expired_tasks.extend(ids)
 
-    record["updated_at"] = model.now_iso()
-    with locking.lock_for(path):
-        save_review(path, record)
-    diagnostics.log("review.expired", sprint=sprint_name, batches=len(expired_ids))
+    assignments_expired = 0
+    for item in pending:
+        draft_file = item["path"]
+        with locking.lock_for(draft_file):
+            metadata, _body = draft_commands.load_draft(draft_file)
+            expired = review_engine.apply_assignment_expire(
+                metadata, item["task_ids"], at=at, reason="consent_expired"
+            )
+            if not expired:
+                continue
+            report = model.validate_draft(metadata)
+            if not report.valid:
+                first = report.errors[0]
+                raise TaskError(
+                    f"the expiry would write an invalid Draft: {first.message}",
+                    code="DRAFT_INVALID",
+                    details={"path": str(draft_file), **report.to_data()},
+                )
+            draft_commands.save_draft(draft_file, metadata)
+            expired_tasks.extend(expired)
+            assignments_expired += len(expired)
+
+    if record is not None:
+        record["updated_at"] = model.now_iso()
+        with locking.lock_for(path):
+            save_review(path, record)
+    diagnostics.log(
+        "review.expired",
+        sprint=sprint_name,
+        batches=len(expired_ids),
+        assignments=assignments_expired,
+    )
     return envelope.ok(
-        f"Expired {len(expired_ids)} undecided batch(es) · {sprint_name}",
+        f"Expired {len(expired_ids)} undecided batch(es) and "
+        f"{len(expired_tasks)} task(s) · {sprint_name}",
         data={**data, "expired": expired_ids, "tasks": expired_tasks},
     )
 

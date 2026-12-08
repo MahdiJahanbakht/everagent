@@ -123,6 +123,23 @@ def _require_scrum(context: Mapping[str, Any]) -> None:
         )
 
 
+def _require_sprint_open(context: Mapping[str, Any], *, action: str) -> None:
+    """D9: a completed sprint accepts no request transition and creates no task."""
+    status = str(context.get("status") or "").strip().lower()
+    if status == "completed":
+        raise TaskError(
+            f"{context['name']} is completed; {action} would create or change a task "
+            "in a closed sprint. Open requests cancel at sprint close",
+            code="SPRINT_CLOSED",
+            details={
+                "sprint": context["name"],
+                "status": status,
+                "action": action,
+                "next": "the request stays closed; a successor sprint needs a new request",
+            },
+        )
+
+
 def _now(context: Mapping[str, Any], value: str | None) -> datetime:
     return review_commands.parse_now(value, context["timezone"])
 
@@ -1082,6 +1099,7 @@ def accept(
     state, effective_dry_run = feature.gate(vault, dry_run)
     context = sprint_context(vault, sprint, config_path=config_path)
     _require_scrum(context)
+    _require_sprint_open(context, action="accept")
     now = _now(context, now_value)
     creator, creator_path, _metadata, request = _load_request(vault, context["name"], request_id)
     target = rbac.normalize(request.get("target"))
@@ -1173,6 +1191,7 @@ def counter(
     state, effective_dry_run = feature.gate(vault, dry_run)
     context = sprint_context(vault, sprint, config_path=config_path)
     _require_scrum(context)
+    _require_sprint_open(context, action="counter")
     now = _now(context, now_value)
     creator, creator_path, _metadata, request = _load_request(vault, context["name"], request_id)
     target = rbac.normalize(request.get("target"))
@@ -1332,6 +1351,7 @@ def accept_counter(
     state, effective_dry_run = feature.gate(vault, dry_run)
     context = sprint_context(vault, sprint, config_path=config_path)
     _require_scrum(context)
+    _require_sprint_open(context, action="accept-counter")
     now = _now(context, now_value)
     creator, creator_path, _metadata, request = _load_request(vault, context["name"], request_id)
     _actor_is(
@@ -1438,6 +1458,7 @@ def decline(
     state, effective_dry_run = feature.gate(vault, dry_run)
     context = sprint_context(vault, sprint, config_path=config_path)
     _require_scrum(context)
+    _require_sprint_open(context, action="decline")
     now = _now(context, now_value)
     _creator, creator_path, _metadata, request = _load_request(vault, context["name"], request_id)
     target = rbac.normalize(request.get("target"))

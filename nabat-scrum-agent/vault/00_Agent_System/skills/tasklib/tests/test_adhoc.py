@@ -538,10 +538,10 @@ class RefinementTest(AdhocHarness):
             env=self.env(),
         )
 
-    def test_three_refinements_are_allowed_and_the_fourth_escalates(self):
+    def test_round_three_escalates_and_a_fourth_open_is_rejected(self):
         self.seed_primary()
 
-        for number in (1, 2, 3):
+        for number in (1, 2):
             payload = self.payload(self.send_back(note=f"Round {number} notes"), 0)
             self.assertIs(payload["ok"], True, payload)
             self.assertFalse(payload["data"]["escalated"])
@@ -550,18 +550,23 @@ class RefinementTest(AdhocHarness):
             self._refine()
             self.payload(self.review_open("--no-send", now=MID_SPRINT), 0)
 
-        payload = self.payload(self.send_back(note="Round 4 notes"), 2)
+        payload = self.payload(self.send_back(note="Round 3 notes"), 2)
 
         self.assertEqual(payload["code"], "REFINEMENT_CAP_REACHED")
         review = self.draft()["review"]
         self.assertTrue(review["escalated"])
         self.assertEqual(review["escalation_reason"], "round_cap")
-        self.assertEqual(review["refinement_rounds"], 4)
-        self.assertEqual(review["round"], 4)
+        self.assertEqual(review["refinement_rounds"], 3)
+        self.assertEqual(review["round"], 3)
         self.assertEqual(self.task(f"{DEVELOPER}-T1")["state"], "needs_refinement")
         batch = self.batches()[-1]
-        self.assertEqual(batch["round"], 4)
+        self.assertEqual(batch["round"], 3)
         self.assertEqual(batch["escalation"]["reason"], "round_cap")
+
+        reopened = self.payload(
+            self.review_open("--developer", DEVELOPER, "--no-send", now=MID_SPRINT), 2
+        )
+        self.assertEqual(reopened["code"], "ROUND_CAP_REACHED")
 
         reopened = self.payload(
             self.review_open("--developer", DEVELOPER, now=MID_SPRINT), 2

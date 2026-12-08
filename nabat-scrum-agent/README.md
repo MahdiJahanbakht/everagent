@@ -50,6 +50,10 @@ nabat-scrum-agent/
     │   └── skills/
     │       ├── sprint-kickoff/
     │       ├── sprint-lifecycle/
+    │       ├── task-intake/
+    │       ├── task-approval/
+    │       ├── task-scheduler/
+    │       ├── tasklib/          # shared task helper runtime
     │       ├── check-sprint-status/
     │       ├── nightly-audit-and-ping/
     │       ├── daily-management-report/

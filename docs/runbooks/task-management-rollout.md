@@ -258,6 +258,11 @@ explicit admin decision to keep retrying.
    directory when one file is corrupt: reviews, carry records, dedup logs, and
    metrics logs reference each other, and replacing all of them can point a
    consent at a task hash that no longer exists.
+
+   The feature switch (`01_Sprints/.task-feature.yaml`) is runtime-only and is
+   never committed (D16), so `git checkout <tag> -- 01_Sprints/.task-feature.yaml`
+   cannot restore it. Re-run `task-approval/helper.py feature mode …` with the
+   intended mode and cutover, or copy the switch from the pre-rollback backup.
 6. **No wholesale rewrite.** Never `git reset --hard`, never force-push the
    vault, never rebase away a rollback, never regenerate a whole sprint's
    artifacts from scratch. History is the audit trail; corrections are new
@@ -330,7 +335,8 @@ Jira, or Mattermost.
 | Writer smoke, Jira down | `tasks write --all --dry-run` with no `JIRA_MCP_URL` | `DRY_RUN`; one task `gated` with `search_unavailable`; zero write calls; the gate classifies this as a warning |
 | Kill-switch drill | disable → `task add` / `tick` → enable → `task add` | disable and enable succeeded; both commands returned `FEATURE_DISABLED` (exit 2) while off; the Draft hash was byte-identical; the post-enable add succeeded |
 | Fail-closed probe | `feature show` on unknown and unreadable switch files | both resolved to `off` |
-| Surgical restore | `git checkout <tag> -- 01_Sprints/.task-feature.yaml` + commit | only that file restored; an unrelated good edit in another file survived; no `reset --hard`, no force-push |
+| Surgical restore | `git checkout <tag> -- 01_Sprints/<Sprint>/planning/manager-review.md` + commit | only that tracked file restored; an unrelated good edit in another file survived; no `reset --hard`, no force-push |
+| Switch restore | re-run `task-approval/helper.py feature mode --mode <mode> --cutover-sprint-number <N> --actor <admin>` | the runtime-only `.task-feature.yaml` is restored by the admin command (or a backup), never by `git checkout` |
 
 ### Documented, not executed (out of scope for this rehearsal)
 
@@ -344,3 +350,26 @@ Jira, or Mattermost.
 Those steps stay as above and are executed by the operator during the real
 rollout; they were rehearsed only at the helper/vault level where the
 filesystem and CLI can prove behavior offline.
+
+---
+
+## 11. Known follow-ups (deliberately deferred)
+
+These are recorded so they are not silently ignored; none blocks the rollout.
+
+- **`request question` stays.** It is the reading of D9's "ambiguity is a
+  question" for the target: a question-only reply relays to the creator without
+  accepting, declining, or counting the request. Removing it would force the
+  target to choose an outcome before clarifying scope.
+- **#42 admin sign-off stays pending.** The Stage 3 sign-off row is a human
+  decision with real pilot evidence; an agent must not fill it in.
+- **Naming `template` vs `templates`.** The singular `task template` command
+  and the plural `templates verify` command cover different nouns (one template
+  versus the contract set). Renaming is cosmetic and touches the manifest,
+  docs, and tests; deferred.
+- **Duplicated cron strings.** The 09/12/17 sweep string appears in
+  `config.yaml`, `capabilities.md`, and the manifest as documentation pointers;
+  the runtime entry point is the only executor. Centralising it is a follow-up.
+- **Inert documentation-only config.** The `schedules.task-sweep` block and the
+  RBAC allowlists are marked `documentation_only`; they never grant authority.
+  Replacing them with generated docs is a follow-up.

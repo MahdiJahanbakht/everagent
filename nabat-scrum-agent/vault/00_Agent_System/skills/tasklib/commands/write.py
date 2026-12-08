@@ -107,6 +107,33 @@ def write(
 ) -> envelope.Envelope:
     _state, effective_dry_run = feature.gate(vault, dry_run)
     context = writer.sprint_context(vault, sprint)
+    guard = feature.guard(vault, context.name)
+    if not guard["new_flow_owns"]:
+        reason = (
+            "below_cutover"
+            if guard.get("mode") == "live"
+            else "legacy_sprint_kickoff"
+        )
+        return envelope.ok(
+            f"{context.name} is owned by the legacy sprint-kickoff path; "
+            "the task writer skipped it",
+            data={
+                "sprint": context.name,
+                "sprint_number": context.number,
+                "late": late,
+                "retries": retries,
+                "results": [],
+                "counts": _counts([]),
+                "notifications": [],
+                "stopped": None,
+                "skipped": {
+                    "reason": reason,
+                    "owner": guard["owner"],
+                    "cutover_sprint_number": guard.get("cutover_sprint_number"),
+                    "mode": guard.get("mode"),
+                },
+            },
+        )
     config = writer.load_config(vault, config_path)
     transport = writer.transport_for(env)
     record = _record(vault, context.name)
@@ -457,6 +484,23 @@ def post_approve(
         )
     _state, effective_dry_run = feature.gate(vault, dry_run)
     context = writer.sprint_context(vault, sprint)
+    guard = feature.guard(vault, context.name)
+    if not guard["new_flow_owns"]:
+        return envelope.ok(
+            f"{context.name} is owned by the legacy sprint-kickoff path; "
+            f"the post-approval edit of {task_id} was skipped",
+            data={
+                "sprint": context.name,
+                "task_id": task_id,
+                "skipped": {
+                    "reason": "below_cutover"
+                    if guard.get("mode") == "live"
+                    else "legacy_sprint_kickoff",
+                    "owner": guard["owner"],
+                    "cutover_sprint_number": guard.get("cutover_sprint_number"),
+                },
+            },
+        )
     config = writer.load_config(vault, config_path)
     transport = writer.transport_for(env)
     record = _record(vault, context.name)
