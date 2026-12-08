@@ -24,6 +24,17 @@ try:
 except ImportError:  # pragma: no cover - Python 3.9+ ships zoneinfo
     ZoneInfo = None  # type: ignore[assignment]
 
+# The shared runtime lives beside this skill. Importing it here is the one
+# bootstrap this helper needs: the CLI takes the record lock around a
+# read-modify-write and every write is atomic.
+SKILLS_DIR = Path(__file__).resolve().parents[1]
+if str(SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILLS_DIR))
+
+from tasklib.atomic import atomic_write_text  # noqa: E402
+from tasklib.errors import TaskError  # noqa: E402
+from tasklib.locking import lock_for  # noqa: E402
+
 
 DEFAULT_REGISTRY = (
     Path(__file__).resolve().parents[3] / "01_Sprints" / "sprint-registry.yaml"
@@ -34,6 +45,15 @@ METHODS = ("scrum", "kanban")
 DEFAULT_METHOD = "scrum"
 DONE_STATUSES = {"done", "completed", "closed", "resolved", "cancelled", "canceled"}
 ROLLOVER_DAYS = 14
+MUTATING_COMMANDS = {
+    "create",
+    "start",
+    "end",
+    "update",
+    "tick",
+    "mark-announced",
+    "attach-jira",
+}
 HEADER = "# Sprint registry — managed by the sprint-lifecycle skill. Mutate via its helper.\n"
 
 
@@ -167,13 +187,11 @@ def load(path: Path) -> dict:
 
 
 def save(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = yaml.safe_dump(
         data, sort_keys=False, allow_unicode=True, default_flow_style=False
     )
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(HEADER + payload, encoding="utf-8")
-    temporary.replace(path)
+    with lock_for(path):
+        atomic_write_text(path, HEADER + payload)
 
 
 def get_sprint(data: dict, number: int) -> dict:
@@ -326,12 +344,12 @@ def _carry_vault_tasks(
 
     clarifications = new_dir / "01_Daily_Clarifications.md"
     if not clarifications.exists():
-        clarifications.write_text(
+        atomic_write_text(
+            clarifications,
             f"# Daily Clarifications — {new['name']}\n\n"
             "> Developer responses to audit DMs are logged here chronologically.\n\n"
             "---\n\n"
             "<!-- Entries are appended by the nightly-audit-and-ping skill -->\n",
-            encoding="utf-8",
         )
 
     new_overview = new_dir / "00_Sprint_Overview.md"
@@ -376,7 +394,7 @@ def _carry_vault_tasks(
             "",
         ]
     )
-    new_overview.write_text("\n".join(content), encoding="utf-8")
+    atomic_write_text(new_overview, "\n".join(content))
     return _extract_keys(header, rows, key_index)
 
 
@@ -902,6 +920,11 @@ HANDLERS = {
 }
 
 
+def _execute(args: argparse.Namespace, registry: Path) -> dict:
+    data = load(registry)
+    return HANDLERS[args.command](args, data)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     registry = args.registry or Path(
@@ -909,11 +932,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args.registry = registry
     try:
-        data = load(registry)
-        result = HANDLERS[args.command](args, data)
+        if args.command in MUTATING_COMMANDS:
+            # One record lock spans load → mutate → save, so two concurrent
+            # writers can never lose an update. Reads stay lock-free.
+            with lock_for(registry):
+                result = _execute(args, registry)
+        else:
+            result = _execute(args, registry)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except SprintError as exc:
+    except (SprintError, TaskError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

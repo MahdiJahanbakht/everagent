@@ -8,8 +8,11 @@
 
 | Skill | Status | Trigger | Schedule | Description |
 |-------|--------|---------|----------|-------------|
-| `sprint-kickoff` | active | admin-only command | manual | Parse sprint plan, validate, sync to Jira, scaffold vault, post kickoff |
-| `sprint-lifecycle` | active | admin-only command + cron | `5 0 * * *` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover |
+| `task-intake` | active | all-users command | manual | Draft intake and resume, dedup, capacity and declared days off, submit, peer/ad-hoc/carry requests, and the caller's private `my metrics` view |
+| `task-approval` | active | admin-only command | manual | Dedup decisions, the batched sprint/ad-hoc review, manager-assigned work, peer escalation, carry decisions, post-approval edits, and manager metrics/faults |
+| `task-scheduler` | active | cron | `0 9,12,17 * * *` | One global reminder sweep and the metrics replay; private DMs only, never a team channel |
+| `sprint-kickoff` | active | admin-only command | manual | Register sprint metadata, scaffold the vault folder, and post one neutral "planning opened"; no Scrum task parsing, validation, or Jira task writes |
+| `sprint-lifecycle` | active | admin-only command + cron | `5 0 * * *` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover, plus the deterministic 00:05 tick |
 | `check-sprint-status` | active | all-users command | manual | Read-only sprint list/status for any team member |
 | `nightly-audit-and-ping` | active | cron | `0 20 * * *` | Jira ↔ GitLab audit, consolidated developer DMs |
 | `daily-management-report` | active | cron | `0 12 * * *` | 48-hour management report with Mermaid diagrams |
@@ -20,7 +23,10 @@
 | Capability | Status | Description |
 |------------|--------|-------------|
 | Vault Git sync | active | Batch commit/push per skill execution |
-| RBAC enforcement | active | Admin vs. user permission separation |
+| RBAC enforcement | active | Helper-enforced via `MM_ADMIN_USERS`; the `gateway.mattermost.rbac` lists are documentation-only and grant nothing |
+| Cutover guard | active | `feature guard --sprint` names the owner of a sprint: the new task flow at or above the cutover, the legacy path below it or when the feature is off, or neither when no sprint can be named |
+| Single-writer gate | active | Only `tasks write` may create, update, or attach a Scrum Jira task; post-approval edits, cancellations, ad-hoc, peer, and carry changes all become a `pending_action` for that one writer, and `verify.sh` fails on any other reference |
+| Feature switch | active | `off` / `dry_run` / `live` in `01_Sprints/.task-feature.yaml`, fail-closed on a missing, unreadable, or unknown value; removing both cron jobs is the emergency stop |
 | Permission-failure reporting | active | Immediate partial-completion report to the requester and management: what succeeded, what was denied, exact state, and a fix when known |
 | Write-approval gate | active | Core memory/skill mutations require admin MR |
 | Conflict resolution | active | Rebase-retry on vault push conflicts |

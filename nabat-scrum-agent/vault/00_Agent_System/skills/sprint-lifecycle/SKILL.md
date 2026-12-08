@@ -54,7 +54,7 @@ On success, reply in the same DM or thread with:
 - `start_date → end_date`
 - the goal, if non-empty
 - what changed (for update), including any `transitioned_to` from the helper
-- for create: "Plan/tasks: run `sprint-kickoff` when ready."
+- for create: "Plan/tasks: task plans go to `task-intake`; `sprint-kickoff` only registers and scaffolds."
 - for end with `ended_early: true`: say the sprint ended early; the planned end date stays as planned.
 
 On a helper error, relay the `ERROR:` line verbatim and stop. The registry is unchanged. Helper validation errors are not permission failures; Jira and post failures use the section below.
@@ -129,74 +129,56 @@ On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace
 
 ## Tick mode
 
-Run the helper once:
+The 00:05 tick is deterministic. Run the helper once and relay its envelope; do
+not run `create`, `start`, `end`, `mark-announced`, or `attach-jira` yourself:
 
 ```bash
-python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py tick \
-  --registry /workspace/vault/01_Sprints/sprint-registry.yaml \
-  --timezone <config sprint.timezone>
+python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/tick.py tick \
+  --vault /workspace/vault \
+  --registry /workspace/vault/01_Sprints/sprint-registry.yaml
 ```
 
-If `sprint.timezone` is empty or unresolved, omit `--timezone`; the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`.
+`tick.py` is a thin entry point over `scheduler tick`. It composes the registry
+transition, carry close, review expiry, Jira migration, sprint-start writer,
+carry import, announcements/anomalies, and one commit, in that order. On
+container start the entrypoint runs `tick.py catch-up --reason startup`; a
+migration or writer failure is retried by the next tick.
 
-The JSON contains `transitions`, `pending_announcements`, `rollovers`, `pending_jira_migrations`, and `anomalies`. The helper has already applied every transition and created any rollover sprint and vault files. Do not call `create`, `start`, or `end` for these.
+What the envelope tells you:
 
-1. **Rollover announcements.** For each item in `rollovers`:
-   - Post the rollover template to the team channel (`gateway.mattermost.listen_channels[0]`).
-   - DM each admin in `MM_ADMIN_USERS` with the admin rollover DM; if a DM fails, post it to the management channel instead.
-   - Mark both events announced:
-     `mark-announced --number <old.number> --event end --actor scheduler`
-     `mark-announced --number <new.number> --event start --actor scheduler`
-   - Do not send the generic start/end messages for these two events.
+- `registry.transitions` / `registry.rollovers` — already applied to the file.
+- `migration` — per sprint `migrated`, `failed` (tasks stay `approved`, next
+  tick retries), or `skipped` (kanban/not open).
+- `writer` — per-sprint counts; a failed task stays `approved` for the retry.
+- `carry_close`, `review_expire`, `carry_import` — vault outcomes.
+- `announcements` — `sent`, `planned`, `failed`. A failed post keeps the flag
+  false so the next tick retries.
+- `anomalies` / `anomaly_post` — posted to the management channel, never the
+  team channel.
 
-2. **Jira migration.** Process every item in `pending_jira_migrations` (tick) and every `pending_jira_migration` returned by a command with the same steps. These are scrum-only.
-   - Resolve the board with the board helper:
-     1. Call `getAgileBoards` with `limit=50` (no project filter) and write the JSON to `/tmp/jira-boards.json`.
-     2. Run:
-        ```bash
-        python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/jira_board.py \
-          --boards /tmp/jira-boards.json \
-          --board-id "<config jira.board_id>" \
-          --board-name "<config jira.board_name>" \
-          --aliases "<config jira.board_aliases>"
-        ```
-        The helper applies board-ID precedence, aliases, and normalized scrum-board matching. Use the returned `board.id`/`board.name`.
-     3. If it exits non-zero, its stderr lists the available scrum boards. DM the admins with that list and the Board choice DM, and stop the Jira migration. Do not pick the first board. Leave `jira_sprint_id` unset so the next tick retries after `.env` is updated.
-   - List the board's sprints with `getSprintsFromBoard`. Look for a Jira sprint named exactly `<name>`; reuse it if it is `future` or `active`. If none exists (or only a closed one does), create it with `createSprint` using `board_id`, `name`, `start_date="<start_date>T00:00:00.000+03:30"`, `end_date="<end_date>T00:00:00.000+03:30"`, and the registry goal (empty is fine). A planned sprint stays `future`.
-   - Determine the unfinished issue keys to carry:
-     - Use `carried_task_keys` when it is non-empty.
-     - Else if `carried_from` is set, call `getBoardIssues` with JQL `sprint = "<carried_from>" AND statusCategory != Done`.
-     - Else if another sprint on the board is `active`, query that sprint's issues with `sprint = "<its id>" AND statusCategory != Done` and carry those. This is the manual-create case: the old open Jira sprint is the one being replaced.
-   - Move the keys with `addIssuesToSprint(sprint_id=<new_id>, issue_keys="<comma-separated>")`.
-   - If `activate` is true:
-     1. Close every **other** Jira sprint on the board that is still `active` **before** starting the new one — Jira allows only one active sprint per board. Pass the existing values back, because Jira rejects a partial update: `updateSprint(sprint_id=<other_id>, name="<other.name>", start_date="<other.startDate>", end_date="<other.endDate>", state="closed")`.
-     2. Start the new Jira sprint with `updateSprint(sprint_id=<new_id>, name="<name>", start_date="<start_date>T00:00:00.000+03:30", end_date="<end_date>T00:00:00.000+03:30", state="active")`.
-     3. Never close the sprint just started. This is what closes the previous open sprint for a manual create/start, not only for a rollover. If `activate` is false, do not start or close anything.
-   - Save the new Jira sprint ID: `attach-jira --number <number> --sprint-id <new_id> --actor <admin or scheduler>`.
-   - If any Jira call fails, use [Permission and partial-state failures](#permission-and-partial-state-failures): report the exact completed/missing split to the admins and management channel, and leave `jira_sprint_id` unset so the next tick retries. The registry and vault migration are already complete. For a permission denial, do not retry again in this run and do not wait until the next tick to tell the manager.
+Act only on what needs a human:
 
-   The MCP server may expose these agile tools with snake_case names: `get_agile_boards`, `get_sprints_from_board`, `get_board_issues`, `create_sprint`, `update_sprint`, `add_issues_to_sprint`.
+1. **Board unresolved.** The anomaly names the available scrum boards. DM the
+   admins with the board list and ask them to set `JIRA_BOARD_ID` or
+   `JIRA_BOARD_NAME` in `.env`; do not pick a board. The pending migration stays
+   queued.
+2. **Permission denial.** Send the partial-completion report from `SOUL.md` to
+   the management channel: what is in the vault, what is missing in Jira, the
+   verbatim error, the fix, and that the next tick retries. Do not announce the
+   sprint as active or say it is synced.
+3. **`active_conflict`.** Two non-completed sprints overlap. Nothing was written.
+   Ask the admins which window is correct; use `update`/`end` only after their
+   decision.
+4. **`no_open_sprint` / `missed_window` / `rollover_window_missed`.** Relay the
+   anomaly and ask an admin to create the next sprint; never guess dates.
 
-   Kanban sprints do **not** appear in `pending_jira_migrations`; do not create a Jira sprint for them. The registry and vault iteration are the record of a kanban iteration.
+A `start`/`end` announcement is only sent after its Jira migration succeeded (or
+the sprint is kanban). A tick that fails a post, a push, or one sprint's
+migration is still a successful step for every other sprint; report the split,
+never retry a permission denial in the same run.
 
-3. **Other pending announcements.** For each `pending_announcements` item not covered by a rollover:
-   - If it is a `start` event whose sprint has `origin: auto-rollover`, use the rollover template and DM admins. This is a retry of a failed rollover announcement.
-   - Otherwise, post the normal start/end template.
-   Then `mark-announced --number N --event <event> --actor scheduler`.
-
-4. **Anomalies.** For each anomaly, including `rollover_window_missed` and `vault_migration_failed`, post one line to the management channel (`gateway.mattermost.listen_channels[1]`), or the team channel if only one is configured: sprint number, name, window, the anomaly message, and the next step. For `rollover_window_missed`, the next step is to create the next sprint manually.
-
-5. **Commit.** If `transitions` is non-empty or any `mark-announced`/`attach-jira` succeeded, commit and push the registry and any new sprint folders:
-   ```bash
-   git -C /workspace/vault add 01_Sprints/
-   git -C /workspace/vault commit -m "Sprint lifecycle: tick <today>"
-   git -C /workspace/vault push
-   ```
-   On a push rejection: `git -C /workspace/vault pull --rebase && git -C /workspace/vault push`.
-
-6. If a post, Jira call, or commit fails, report it to the management channel using [Permission and partial-state failures](#permission-and-partial-state-failures): what completed, what did not, the verbatim error, the likely cause, the fix, and the retry state. Do not retry a permission denial in this run. The pending flags, `pending_jira_migrations`, or the registry file make the next tick retry.
-
-**Tick done when:** every rollover is announced and its Jira migration is completed or reported failed with the partial state named, every other pending announcement is marked or reported failed, every anomaly is reported, and any registry/vault change is committed or its Git error is reported. A permission denial is only "done" when the manager has the report.
+`--dry-run` rehearses the whole tick and writes or sends nothing; it is the way
+to check a boundary before trusting it.
 
 ## Tone
 
