@@ -299,7 +299,28 @@ if ! cron_exists "sprint-lifecycle-tick"; then
         log "ERROR: failed to register sprint-lifecycle-tick cron"
     fi
 fi
+# Reminder sweep: one global job, never one job per user. The sweep reads vault
+# state, sends only due reminders as private DMs, and records them in the
+# per-sprint ledger. Reconciliation is idempotent like the jobs above.
+if ! cron_exists "planner-reminder-sweep"; then
+    if ! hermes cron create --name "planner-reminder-sweep" "0 9,12,17 * * *" \
+        "Run the task-scheduler skill in sweep mode: execute the scheduler sweep helper, send only due reminders as private DMs inside each recipient's preferred_dm_hours, record every send in the per-sprint notification ledger, retry failed sends, and never decide, approve, or post to the team channel."; then
+        log "ERROR: failed to register planner-reminder-sweep cron"
+    fi
+fi
 
-# ── 5. Start Hermes gateway ──────────────────────────────────────────────────
+# ── 5. Startup catch-up, then Hermes gateway ─────────────────────────────────
+# One deterministic lifecycle tick when the last tick is missing or older than
+# 25 hours. A feature switch that is off, a held scheduler lock, or a handled
+# error exits without writing and must never block the gateway; the next cron
+# run retries.
+TASKLIB_CLI="${VAULT_PATH}/00_Agent_System/skills/tasklib/cli.py"
+if [ -f "${TASKLIB_CLI}" ]; then
+    log "Running startup lifecycle catch-up..."
+    python3 "${TASKLIB_CLI}" scheduler catch-up \
+        --vault "${VAULT_PATH}" --reason startup >/dev/null 2>&1 \
+        || log "Startup catch-up skipped (feature off, lock held, or handled error)"
+fi
+
 log "Starting Hermes gateway..."
 exec hermes gateway run --accept-hooks "$@"

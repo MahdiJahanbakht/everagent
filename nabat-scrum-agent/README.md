@@ -50,6 +50,10 @@ nabat-scrum-agent/
     │   └── skills/
     │       ├── sprint-kickoff/
     │       ├── sprint-lifecycle/
+    │       ├── task-intake/
+    │       ├── task-approval/
+    │       ├── task-scheduler/
+    │       ├── tasklib/          # shared task helper runtime
     │       ├── check-sprint-status/
     │       ├── nightly-audit-and-ping/
     │       ├── daily-management-report/
@@ -78,7 +82,10 @@ docker exec nabat-scrum-agent cat /home/hermes/.hermes/logs/errors.log
 
 | Skill | Trigger | Schedule | Description |
 |-------|---------|----------|-------------|
-| sprint-kickoff | Admin command | Manual | Parse sprint plan → Jira + vault + Mattermost |
+| sprint-kickoff | Admin command | Manual | Register metadata, scaffold vault, post neutral "planning opened" (no Scrum task writes) |
+| task-intake | All users | Manual | Draft intake, dedup, capacity, submit, peer/ad-hoc/carry, private `my metrics` |
+| task-approval | Admin command | Manual | Review decisions, manager-assigned work, escalation, carry, post-approval edits |
+| task-scheduler | Cron | 09:00, 12:00, 17:00 | One global reminder sweep and metrics replay; private DMs only |
 | sprint-lifecycle | Admin command + cron | 00:05 daily | Create/start/end/update Scrum/Kanban sprints; auto transition + 14-day rollover |
 | check-sprint-status | All users | Manual | Read-only sprint list/status |
 | nightly-audit-and-ping | Cron | 20:00 daily | Jira ↔ GitLab audit, polite developer DMs |

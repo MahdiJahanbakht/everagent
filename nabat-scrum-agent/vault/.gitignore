@@ -1,1 +1,6 @@
 .obsidian/
+__pycache__/
+*.pyc
+*.lock
+01_Sprints/.task-*.yaml
+01_Sprints/.task-*.json
