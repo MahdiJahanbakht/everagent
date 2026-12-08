@@ -1366,6 +1366,161 @@ def _queued_subjects(vault: Path) -> set[str]:
     return {path.stem for path in root.glob("*.json")}
 
 
+# ── Retention ───────────────────────────────────────────────────────────────
+#
+# ``metrics prune`` keeps the current sprint plus the last N closed sprints of
+# events in each per-user log. It never touches a sprint snapshot or the fault
+# ledger, and it never backfills history. A fault ages out of the rolling log
+# but remains in the snapshots and the ledger.
+
+DEFAULT_RETENTION_SPRINTS = 12
+
+
+def _metrics_config(vault: Path) -> dict[str, Any]:
+    from . import capacity as capacity_engine
+
+    path = capacity_engine.resolve_config_path(Path(vault))
+    if path is None or not Path(path).is_file():
+        return {}
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    block = raw.get("metrics") if isinstance(raw, Mapping) else None
+    return dict(block) if isinstance(block, Mapping) else {}
+
+
+def retention_sprints(vault: Path) -> int:
+    configured = _metrics_config(vault).get("retention_sprints")
+    if isinstance(configured, bool) or not isinstance(configured, (int, float)):
+        return DEFAULT_RETENTION_SPRINTS
+    value = int(configured)
+    if value < 0:
+        raise MetricsError(
+            "metrics.retention_sprints must be zero or a positive integer",
+            code="PRUNE_RETENTION_INVALID",
+            details={"retention_sprints": configured},
+        )
+    return value
+
+
+def prune(
+    vault: Path,
+    *,
+    now: str,
+    apply: bool = False,
+    retention: int | None = None,
+) -> dict[str, Any]:
+    """Drop events outside the current plus last N closed sprints."""
+    keep_sprints = retention_sprints(vault) if retention is None else int(retention)
+    if keep_sprints < 0:
+        raise MetricsError(
+            "the retention window must be zero or a positive integer",
+            code="PRUNE_RETENTION_INVALID",
+            details={"retention_sprints": keep_sprints},
+        )
+    root = root_path(vault)
+    logs: list[tuple[str, Path, dict[str, Any]]] = []
+    if root.is_dir():
+        for path in sorted(root.glob("*.yaml")):
+            if path.name.startswith(".") or path.name == "fault-proposals.yaml":
+                continue
+            try:
+                document = load_log(path)
+            except MetricsError:
+                continue
+            subject = normalize_user(document.get("developer")) or path.stem
+            logs.append((subject, path, document))
+
+    numbers = {
+        int(event["sprint_number"])
+        for _subject, _path, document in logs
+        for event in document.get("events") or []
+        if isinstance(event, Mapping)
+        and isinstance(event.get("sprint_number"), int)
+        and not isinstance(event.get("sprint_number"), bool)
+    }
+    current = _current_sprint(vault, {})
+    current_number = _sprint_number(vault, current) if current else None
+    if current_number is None and numbers:
+        current_number = max(numbers)
+        current = default_sprint(vault) or f"Sprint-{current_number}"
+
+    users: dict[str, dict[str, Any]] = {}
+    removed: dict[str, int] = {}
+    kept_sprints: set[int] = set()
+    for subject, path, document in logs:
+        events = list(document.get("events") or [])
+        if current_number is None:
+            allowed: set[int] = set()
+        else:
+            closed = sorted(
+                {
+                    int(event["sprint_number"])
+                    for event in events
+                    if isinstance(event, Mapping)
+                    and isinstance(event.get("sprint_number"), int)
+                    and not isinstance(event.get("sprint_number"), bool)
+                    and int(event["sprint_number"]) < current_number
+                },
+                reverse=True,
+            )
+            allowed = set(closed[:keep_sprints])
+            allowed.add(current_number)
+        kept: list[Mapping[str, Any]] = []
+        for event in events:
+            if not isinstance(event, Mapping):
+                continue
+            number = event.get("sprint_number")
+            if not isinstance(number, int) or isinstance(number, bool):
+                kept.append(event)
+            elif current_number is None or number >= current_number or number in allowed:
+                kept.append(event)
+        dropped = len(events) - len(kept)
+        users[subject] = {
+            "events": len(events),
+            "kept": len(kept),
+            "removed": dropped,
+            "sprints": sorted(allowed),
+        }
+        if not dropped:
+            continue
+        removed[subject] = dropped
+        kept_sprints.update(allowed)
+        if not apply:
+            continue
+        document["events"] = [dict(event) for event in kept]
+        if current is not None and current_number is not None:
+            document["events"].append(
+                make_event(
+                    event="metrics.pruned",
+                    at=now,
+                    sprint=current,
+                    sprint_number=current_number,
+                    subject=subject,
+                    actor="scheduler",
+                    actor_role="scheduler",
+                    occurrence_key=f"{now}:{dropped}",
+                    payload={
+                        "removed_events": dropped,
+                        "kept_sprints": len(allowed),
+                    },
+                )
+            )
+        document["updated_at"] = now
+        _save_log(vault, subject, document)
+
+    return {
+        "current": current,
+        "current_sprint_number": current_number,
+        "retention_sprints": keep_sprints,
+        "users": users,
+        "removed": removed,
+        "kept_sprints": sorted(kept_sprints),
+        "dry_run": not apply,
+    }
+
+
 # ── Read models ─────────────────────────────────────────────────────────────
 
 
@@ -1482,11 +1637,30 @@ SUMMARY_KEYS = (
 )
 
 
+def _effective_fault_count(events: Sequence[Mapping[str, Any]]) -> int:
+    """Recorded faults net of retractions; a closed snapshot is never touched."""
+    recorded: set[str] = set()
+    retracted: set[str] = set()
+    for event in events:
+        name = str(event.get("event") or "")
+        payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+        if name == "fault.recorded":
+            recorded.add(str(payload.get("proposal_id") or event.get("event_id")))
+        elif name == "fault.retracted":
+            key = payload.get("proposal_id") or payload.get("corrects_event_id")
+            if key:
+                retracted.add(str(key))
+    return sum(1 for key in recorded if key not in retracted)
+
+
 def summarize(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     counts = Counter(str(event.get("event") or "") for event in events)
     summary = {key: 0 for key in SUMMARY_KEYS}
     for event_name, counter in SUMMARY_MAP.items():
         summary[counter] += counts.get(event_name, 0)
+    # A retracted fault stops counting in the current log and future snapshots,
+    # while a closed snapshot keeps the value it recorded at close.
+    summary["faults_recorded"] = _effective_fault_count(events)
     summary["review_late_consents"] = sum(
         1
         for event in events
@@ -1513,30 +1687,38 @@ def summarize(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 def _faults(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     recorded: dict[str, dict[str, Any]] = {}
-    corrected: dict[str, dict[str, Any]] = {}
+    corrections: dict[str, dict[str, Any]] = {}
     retracted: set[str] = set()
     for event in events:
         name = str(event.get("event") or "")
         payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+        proposal_id = payload.get("proposal_id")
         target = payload.get("corrects_event_id")
         if name == "fault.recorded":
             recorded[str(event.get("event_id"))] = dict(event)
-        elif name == "fault.corrected" and isinstance(target, str):
-            corrected[target] = dict(event)
-        elif name == "fault.retracted" and isinstance(target, str):
-            retracted.add(target)
+        elif name == "fault.corrected":
+            key = str(proposal_id or target or "")
+            if key:
+                corrections[key] = dict(event)
+        elif name == "fault.retracted":
+            key = str(proposal_id or target or "")
+            if key:
+                retracted.add(key)
     result: list[dict[str, Any]] = []
-    for event_id, event in sorted(recorded.items()):
-        if event_id in retracted:
-            continue
+    for event_id, event in sorted(
+        recorded.items(), key=lambda item: (str(item[1].get("at") or ""), item[0])
+    ):
         payload = dict(event.get("payload") or {})
-        correction = corrected.get(event_id)
+        key = str(payload.get("proposal_id") or event_id)
+        if key in retracted or event_id in retracted:
+            continue
+        correction = corrections.get(key) or corrections.get(event_id)
         if correction is not None:
             payload.update(
                 {
-                    key: value
-                    for key, value in (correction.get("payload") or {}).items()
-                    if key in ("severity", "fault_type", "reason_code")
+                    field: value
+                    for field, value in (correction.get("payload") or {}).items()
+                    if field in ("severity", "fault_type", "reason_code")
                 }
             )
         result.append(
@@ -1546,6 +1728,7 @@ def _faults(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "recorded_at": event.get("at"),
                 "sprint": event.get("sprint"),
                 "event_id": event_id,
+                "proposal_id": payload.get("proposal_id"),
                 "corrected": correction is not None,
                 "corrects_event_id": correction.get("event_id") if correction else None,
                 "correction_path": {
@@ -2439,31 +2622,17 @@ def sprint_metrics(vault: Path, sprint: str, *, now: str | None = None) -> dict[
 
 
 def pending_proposals(vault: Path) -> dict[str, Any]:
-    """The admin-only proposal section; #40 owns the ledger and its contents."""
+    """The admin-only proposal section, owned by the fault ledger."""
     path = root_path(vault) / "fault-proposals.yaml"
     if not path.is_file():
         return {"available": False, "items": [], "note": "fault ledger not installed"}
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        from . import faults
+
+        result = faults.pending(vault)
+    except Exception:  # noqa: BLE001 - the report never invents a proposal
         return {"available": False, "items": [], "note": "fault ledger unreadable"}
-    proposals = raw.get("proposals") if isinstance(raw, Mapping) else None
-    items = []
-    for item in proposals or []:
-        if not isinstance(item, Mapping):
-            continue
-        if str(item.get("current_state")) != "proposed":
-            continue
-        items.append(
-            {
-                "proposal_id": item.get("proposal_id"),
-                "subject": item.get("subject"),
-                "type": item.get("type"),
-                "proposed_at": item.get("proposed_at"),
-                "deadline_at": item.get("deadline_at"),
-            }
-        )
-    return {"available": True, "items": items}
+    return {"available": True, "items": list(result.get("items") or [])}
 
 
 def manager_user_view(
@@ -2717,13 +2886,25 @@ def pending_section_lines(pending: Mapping[str, Any] | None) -> list[str]:
     if not items:
         lines.extend(["_None._", ""])
         return lines
-    lines.extend(["| Subject | Type | Proposed | Deadline |", "|---|---|---|---|"])
+    lines.extend(
+        [
+            "| Proposal | Subject | Type | Severity | Evidence | Deadline |",
+            "|---|---|---|---|---|---|",
+        ]
+    )
     for item in items:
         lines.append(
             "| "
             + " | ".join(
                 str(item.get(key) or "—")
-                for key in ("subject", "type", "proposed_at", "deadline_at")
+                for key in (
+                    "proposal_id",
+                    "subject",
+                    "type",
+                    "severity",
+                    "evidence_count",
+                    "deadline_at",
+                )
             )
             + " |"
         )

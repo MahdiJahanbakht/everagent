@@ -628,6 +628,46 @@
       "supports_dry_run": false
     },
     {
+      "name": "faults propose",
+      "skill": "task-scheduler",
+      "summary": "Detect repeated commitment, responsiveness, or peer patterns for the reporting sprint, append evidence-only proposals to the manager-only ledger with a two-working-day deadline, expire stale proposals, and DM every admin except the subject; the existing 12:00 report calls it, with no new cron.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "faults pending",
+      "skill": "task-approval",
+      "summary": "Admin-only list of open, unexpired fault proposals with the proposal id, subject, type, severity, evidence count, and deadline; dismissed and expired proposals never appear.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "faults decide",
+      "skill": "task-approval",
+      "summary": "Admin-only first-wins record or dismiss decision: record writes fault.recorded to the developer's log and sends one neutral DM with the correction path; dismiss writes only the ledger, starts a two-sprint cooldown, and sends no developer DM; the subject is excluded and silence records nothing.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "faults correct",
+      "skill": "task-approval",
+      "summary": "Admin-only appeal decision: append fault.corrected with a new severity or fault.retracted referencing corrects_event_id; history is never deleted, the latest state wins, and a closed snapshot is untouched.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "metrics prune",
+      "skill": "task-scheduler",
+      "summary": "Retention housekeeping: keep the current sprint plus the last metrics.retention_sprints (12) closed sprints of events, never touch snapshots or the fault ledger, and report only unless --apply is given.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -1057,6 +1097,66 @@
       "ok": false,
       "exit_code": 2,
       "description": "The sprint snapshot is immutable and was already written by the close tick; nothing was changed."
+    },
+    "FAULT_UNKNOWN_TYPE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The fault type is not one of commitment_pattern, responsiveness_pattern, or peer_pattern; no proposal was created."
+    },
+    "FAULT_PROPOSAL_EXISTS": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "An open proposal already exists for this subject and fault type; nothing was appended."
+    },
+    "FAULT_COOLDOWN": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A dismissed fault type is still inside its two-sprint cooldown; the third sprint may propose again."
+    },
+    "FAULT_ALREADY_DECIDED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The fault proposal already has a decision; the first valid admin decision wins and nothing changed."
+    },
+    "FAULT_SELF_DECISION": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The admin is the subject of the fault proposal and may not decide or correct it."
+    },
+    "FAULT_PROPOSAL_EXPIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The fault proposal passed its deadline or its sprint closed; silence records nothing and no developer DM is sent."
+    },
+    "FAULT_PROPOSAL_NOT_FOUND": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "No fault proposal exists with that id in the manager-only ledger."
+    },
+    "FAULT_INVALID_SEVERITY": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The requested fault severity is not one of low, medium, or high; nothing was recorded."
+    },
+    "FAULT_INVALID_REASON_CODE": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The dismissal reason code is not one of not_a_fault, insufficient_evidence, already_addressed, or manager_discretion."
+    },
+    "FAULT_CORRECTION_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "Only a recorded or corrected fault can be corrected or retracted, and the recorded event must resolve in the developer's log."
+    },
+    "FAULT_LEDGER_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The manager-only fault ledger is unreadable or malformed; nothing was appended and the proposal DM was not sent."
+    },
+    "PRUNE_RETENTION_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The retention window is not a non-negative integer; no metrics log was pruned."
     }
   }
 }

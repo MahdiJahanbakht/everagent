@@ -30,6 +30,7 @@ from tasklib.commands import dedup as dedup_commands
 from tasklib.commands import draft as draft_commands
 from tasklib.commands import feature as feature_commands
 from tasklib.commands import metrics as metrics_commands
+from tasklib.commands import faults as faults_commands
 from tasklib.commands import peer as peer_commands
 from tasklib.commands import pending as pending_commands
 from tasklib.commands import plan as plan_commands
@@ -1041,6 +1042,81 @@ def build_parser() -> Parser:
     metrics_daily.add_argument("--actor", required=True, help="Mattermost username of the admin")
     metrics_daily.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
 
+    metrics_prune = metrics_verbs.add_parser(
+        "prune", help="retention: keep the current plus the last N closed sprints"
+    )
+    metrics_prune.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_prune.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_prune.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_prune.add_argument(
+        "--apply", action="store_true", help="write the prune; without it this is a dry run"
+    )
+    metrics_prune.add_argument(
+        "--retention", type=int, default=None, help="closed sprints to keep (default: config 12)"
+    )
+    metrics_prune.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    faults_group = root.add_parser(
+        "faults", help="admin-only fault proposals, consent, and correction"
+    )
+    faults_verbs = faults_group.add_subparsers(dest="verb", required=True)
+
+    faults_propose = faults_verbs.add_parser(
+        "propose", help="detect repeated patterns and propose them privately to admins"
+    )
+    faults_propose.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    faults_propose.add_argument("--sprint", required=True, help="reporting sprint name or number")
+    faults_propose.add_argument(
+        "--actor", default="scheduler", help="scheduler, agent, or an admin (default: scheduler)"
+    )
+    faults_propose.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    faults_propose.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    faults_pending = faults_verbs.add_parser(
+        "pending", help="admin-only list of open proposal, severity, evidence count, deadline"
+    )
+    faults_pending.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    faults_pending.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    faults_pending.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+
+    faults_decide = faults_verbs.add_parser(
+        "decide", help="admin-only record or dismiss decision; first decision wins"
+    )
+    faults_decide.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    faults_decide.add_argument("--proposal", required=True, help="proposal id")
+    faults_decide.add_argument(
+        "--decision", required=True, choices=("record", "dismiss"), help="record or dismiss"
+    )
+    faults_decide.add_argument("--severity", default=None, help="low | medium | high (default: derived)")
+    faults_decide.add_argument(
+        "--reason-code",
+        dest="reason_code",
+        default=None,
+        help="not_a_fault | insufficient_evidence | already_addressed | manager_discretion",
+    )
+    faults_decide.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    faults_decide.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    faults_decide.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    faults_correct = faults_verbs.add_parser(
+        "correct", help="admin-only appeal decision: correct the severity or retract"
+    )
+    faults_correct.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    faults_correct.add_argument("--proposal", required=True, help="proposal id")
+    faults_correct.add_argument("--severity", default=None, help="low | medium | high")
+    faults_correct.add_argument("--retract", action="store_true", help="void the recorded fault")
+    faults_correct.add_argument(
+        "--reason-code",
+        dest="reason_code",
+        default=None,
+        help="not_a_fault | insufficient_evidence | already_addressed | manager_discretion",
+    )
+    faults_correct.add_argument("--actor", required=True, help="Mattermost username of the admin")
+    faults_correct.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    faults_correct.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
     sample = root.add_parser("sample", help="runtime smoke command (locked atomic write)")
     sample.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     sample.add_argument("--record", default=None, help="record path inside the vault")
@@ -1880,6 +1956,56 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             actor=args.actor,
             sprint=args.sprint,
             now_value=args.now,
+        )
+
+    if args.group == "metrics" and args.verb == "prune":
+        return metrics_commands.prune(
+            vault,
+            actor=args.actor,
+            now_value=args.now,
+            apply=args.apply,
+            dry_run=args.dry_run,
+            retention=args.retention,
+        )
+
+    if args.group == "faults" and args.verb == "propose":
+        return faults_commands.propose(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            now_value=args.now,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "faults" and args.verb == "pending":
+        return faults_commands.pending(
+            vault,
+            actor=args.actor,
+            now_value=args.now,
+        )
+
+    if args.group == "faults" and args.verb == "decide":
+        return faults_commands.decide(
+            vault,
+            proposal=args.proposal,
+            decision=args.decision,
+            actor=args.actor,
+            severity=args.severity,
+            reason_code=args.reason_code,
+            now_value=args.now,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "faults" and args.verb == "correct":
+        return faults_commands.correct(
+            vault,
+            proposal=args.proposal,
+            actor=args.actor,
+            severity=args.severity,
+            retract=args.retract,
+            reason_code=args.reason_code,
+            now_value=args.now,
+            dry_run=args.dry_run,
         )
 
     if args.group == "sample":
