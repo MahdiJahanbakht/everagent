@@ -211,11 +211,17 @@ makes one vault commit at the end:
    Nothing is ever written into a completed or planned sprint.
 5. **Carry import** — carried tasks land in the successor Draft, or are recorded
    `awaiting_next_sprint`; the overview rows are updated.
-6. **Announcements and anomalies** — rollover/start/end posts go to the team
+6. **Metrics snapshot** — for every completed sprint, write the immutable
+   `planning/metrics-snapshot.yaml` once, after the close events and before the
+   tick's commit. A second write is `SNAPSHOT_ALREADY_WRITTEN`; a sprint with no
+   events writes none. `tasks_done_from_jira` is the single close-time Jira read:
+   unavailable Jira records `jira_read: failed`, leaves the field null, emits no
+   `task.done`, and still writes the snapshot. Never edit a closed snapshot.
+7. **Announcements and anomalies** — rollover/start/end posts go to the team
    channel only after the sprint is migrated (or is kanban). A failed post keeps
    the flag false for the next tick. Anomalies go to the management channel, not
    the team channel, and are only re-posted when the set changes.
-7. **Commit/push** — one commit for the tick; a push failure is reported and
+8. **Commit/push** — one commit for the tick; a push failure is reported and
    retried next tick, never force-pushed.
 
 `01_Sprints/.scheduler-state.yaml` records `last_tick_at`, `last_tick_result`,

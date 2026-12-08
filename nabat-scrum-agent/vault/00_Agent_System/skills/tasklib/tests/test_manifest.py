@@ -88,6 +88,7 @@ class ManifestTest(CliTestCase):
             "METRICS_LOG_INVALID",
             "METRICS_WRITE_FAILED",
             "METRICS_SYNC_FAILED",
+            "SNAPSHOT_ALREADY_WRITTEN",
         ):
             self.assertIn(code, self.document["codes"])
 
@@ -139,6 +140,7 @@ class ManifestTest(CliTestCase):
                 "dedup resolve",
                 "dedup search",
                 "draft init",
+                "metrics snapshot",
                 "metrics sync",
                 "pending answer",
                 "request accept",

@@ -879,6 +879,8 @@ def render_report(
     exceptions: Sequence[Mapping[str, Any]],
     kind: str = "primary",
     developer: str | None = None,
+    team_metrics: Mapping[str, Any] | None = None,
+    pending_proposals: Mapping[str, Any] | None = None,
 ) -> str:
     """Render the exact Markdown posted to the management channel."""
     batch_blocks = [(readiness, batch) for readiness, batch in blocks]
@@ -914,6 +916,10 @@ def render_report(
         f"Overload: {overload} · not ready: {len(exceptions)}",
         "",
     ]
+    if kind == "primary":
+        from . import metrics as metrics_engine
+
+        lines.extend(metrics_engine.counter_table_lines(team_metrics or {}))
 
     for readiness, batch in batch_blocks:
         batch_tasks = list(readiness.tasks or [])
@@ -928,6 +934,11 @@ def render_report(
             )
     else:
         lines.append("_None._")
+    if kind == "primary":
+        from . import metrics as metrics_engine
+
+        lines.append("")
+        lines.extend(metrics_engine.pending_section_lines(pending_proposals))
     lines.extend(
         [
             "",

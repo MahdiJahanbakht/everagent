@@ -588,6 +588,46 @@
       "supports_dry_run": false
     },
     {
+      "name": "metrics snapshot",
+      "skill": "task-scheduler",
+      "summary": "Write the immutable per-sprint close snapshot once, after the registry completes the sprint and before the tick commit; a second write is refused and a zero-event sprint writes nothing.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "metrics user",
+      "skill": "task-approval",
+      "summary": "Admin-only per-developer manager query: snapshot counters when present, the current log otherwise, with ratios rendered at read time.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "metrics sprint",
+      "skill": "task-approval",
+      "summary": "Admin-only team counters for one sprint from the immutable snapshot or the current log.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "metrics team",
+      "skill": "task-approval",
+      "summary": "Admin-only team totals and developer rows for one sprint, with the pending fault-proposal section and no team-channel output.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "metrics daily",
+      "skill": "task-approval",
+      "summary": "Admin-only daily-report section: team totals, 48h movement, and a per-developer table limited to crossed exception signals; never a ranking.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "sample",
       "skill": "task-approval",
       "summary": "Runtime smoke command: one gated, locked, atomic write used to prove the envelope, lock, and switch.",
@@ -1012,6 +1052,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "At least one user's metrics replay failed; the audit remains the source and the next sync retries it."
+    },
+    "SNAPSHOT_ALREADY_WRITTEN": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The sprint snapshot is immutable and was already written by the close tick; nothing was changed."
     }
   }
 }

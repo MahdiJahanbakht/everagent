@@ -24,6 +24,7 @@ from .. import (
     feature,
     intake,
     locking,
+    metrics as metrics_engine,
     model,
     plan as plan_engine,
     rbac,
@@ -613,6 +614,18 @@ def _open_core(
         displayed.tasks = list(item.tasks)
         blocks.append((displayed, batch))
 
+    team_metrics = None
+    pending_proposals = None
+    if kind == "primary":
+        try:
+            metrics_view = metrics_engine.sprint_metrics(vault, sprint_name)
+            team_metrics = metrics_view.get("team")
+            pending_proposals = metrics_view.get("pending_proposals")
+        except TaskError:
+            # Metrics are a management surface, never a reason to block review.
+            team_metrics = None
+            pending_proposals = None
+
     if not batches and not ready_no_tasks:
         text = review_engine.render_notice(
             sprint=sprint_name,
@@ -635,6 +648,8 @@ def _open_core(
             exceptions=exceptions,
             kind=kind,
             developer=developer,
+            team_metrics=team_metrics,
+            pending_proposals=pending_proposals,
         )
     body_sha = review_engine.digest_text(text)
     for batch in batches:
