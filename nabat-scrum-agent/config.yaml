@@ -15,7 +15,7 @@ agent:
 
 # ── LLM Backend (LiteLLM OpenAI-compatible proxy) ───────────────────────────
 model:
-  default: qwen-chat
+  default: ${LITELLM_MODEL}
   provider: custom
   base_url: ${LITELLM_API_BASE}
 
@@ -25,15 +25,15 @@ providers:
     base_url: ${LITELLM_API_BASE}
     api_key: ${LITELLM_API_KEY}
     models:
-      - qwen-chat
+      - ${LITELLM_MODEL}
 
 llm:
   provider: litellm
   api_base: ${LITELLM_API_BASE}
   api_key: ${LITELLM_API_KEY}
-  model: qwen-chat
+  model: ${LITELLM_MODEL}
   temperature: 0.3
-  max_tokens: 4096
+  max_tokens: 15000
 
 # ── MCP Servers ──────────────────────────────────────────────────────────────
 mcp_servers:

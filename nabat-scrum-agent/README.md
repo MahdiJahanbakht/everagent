@@ -94,7 +94,7 @@ docker exec nabat-scrum-agent cat /home/hermes/.hermes/logs/errors.log
 
 ## Integrations
 
-- **LiteLLM** — OpenAI-compatible LLM proxy (qwen-chat)
+- **LiteLLM** — OpenAI-compatible LLM proxy
 - **Jira** — MCP server (task management)
 - **GitLab** — glab CLI (code activity, MRs)
 - **Mattermost** — Built-in Hermes connection (inbound + outbound)
