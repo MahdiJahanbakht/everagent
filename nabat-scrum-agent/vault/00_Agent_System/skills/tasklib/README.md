@@ -467,9 +467,10 @@ python3 .../cli.py feature guard --sprint "Sprint-12" --vault /workspace/vault
 `owner` is `task-flow` when the feature is `dry_run` or `live` and the sprint is
 at or above `cutover_sprint_number`, `sprint-kickoff` below the cutover or when
 the feature is off, and `none` for an empty name. `dry_run` disables writes for
-both paths; `new_flow_writes` and `legacy_writes` say which path may write. An
-unregistered name resolves to the next registry number, so `sprint-kickoff` can
-ask before it registers the sprint.
+both paths; `new_flow_writes` says the task flow may write, and `legacy_writes`
+says `sprint-kickoff` may write the registry and scaffold — Scrum task planning
+belongs to `task-intake` either way. An unregistered name resolves to the next
+registry number, so `sprint-kickoff` can ask before it registers the sprint.
 
 ## Locks and writes
 

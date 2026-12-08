@@ -166,7 +166,7 @@ The vault file that sets `off`, `dry_run`, or `live`, read by every mutation and
 _Avoid_: flag, toggle
 
 **Cutover**:
-The first sprint number owned by the new task flow; earlier or already-active sprints keep the legacy `sprint-kickoff` path.
+The first sprint number owned by the new task flow; earlier or already-active sprints keep `sprint-kickoff` for registration and scaffolding only, because Scrum task planning always belongs to `task-intake`.
 _Avoid_: migration, switchover
 
 **Exemption**:

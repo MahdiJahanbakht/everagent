@@ -2,7 +2,7 @@
 name: task-scheduler
 description: >-
   Cron-only scheduler for the per-user task flow. It runs exactly two jobs: the
-  deterministic Jira writer (`tasks write`, `tasks show`) that turns approved
+  deterministic Jira writer (`tasks write`) that turns approved
   Draft tasks into exactly one Jira Task each — preflight consent, dedup,
   sprint, project, identity, and content; marker search before create; attach
   only to the active sprint; verify by read-back; record the key, audit, and
@@ -55,7 +55,6 @@ a metrics append the transition already survived.
 | Lifecycle tick | `scheduler tick` | 00:05, once per day |
 | Lifecycle catch-up | `scheduler catch-up` | Container start, and a 09:00 sweep whose last tick is stale |
 | Jira writer | `tasks write` | On demand inside the tick, or a deliberate retry |
-| Write state | `tasks show` | Read-only, either job |
 | Reminder sweep | `scheduler sweep` | 09:00, 12:00, and 17:00, plus the 00:05 admin awaiting-consent nudge |
 | Tick + ledger summary | `scheduler status` | Read-only |
 | Metrics replay | `metrics sync` | Before the daily report and after any metrics append warning |
@@ -163,8 +162,8 @@ manager and assignee. Repeated retries of the same class are deduplicated; a
 permission failure also writes the agent-failures note. **Never post these to the
 team channel.**
 
-`tasks show` returns the same state without writing, plus the accepted review
-batches. Use it to answer "what happened to this task?".
+`task-approval/helper.py tasks show` returns the same state without writing,
+plus the accepted review batches. Use it to answer "what happened to this task?".
 
 Never reveal a task title, description, or developer note from an audit or
 metric payload; the writer records enum-only details for exactly that reason.

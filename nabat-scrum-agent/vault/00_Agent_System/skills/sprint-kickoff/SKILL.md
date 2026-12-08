@@ -43,8 +43,8 @@ Read the one JSON envelope. It answers three questions:
 - `dry_run` — the feature is rehearsing. Every write is suppressed, including
   registration, scaffolding, and the announcement.
 - `legacy_owns` — the legacy path is still responsible (the feature is `off`,
-  or the sprint is below the cutover). `legacy_writes` says whether that path
-  may write at all.
+  or the sprint is below the cutover). `legacy_writes` says that path may
+  write the registry and scaffold; Scrum task planning is never its job.
 
 Rules:
 

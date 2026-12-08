@@ -309,7 +309,7 @@
     },
     {
       "name": "tasks show",
-      "skill": "task-scheduler",
+      "skill": "task-approval",
       "summary": "Read every Draft task's Jira key, write status, pending action, gate reason, failure class, retry counters, and the accepted review batches without writing.",
       "mutates": false,
       "requires_feature": false,
@@ -669,7 +669,7 @@
     },
     {
       "name": "metrics prune",
-      "skill": "task-scheduler",
+      "skill": "task-approval",
       "summary": "Retention housekeeping: keep the current sprint plus the last metrics.retention_sprints (12) closed sprints of events, never touch snapshots or the fault ledger, and report only unless --apply is given.",
       "mutates": true,
       "requires_feature": true,

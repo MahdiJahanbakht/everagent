@@ -89,7 +89,8 @@ Always pass `--vault /workspace/vault` unless the container provides
 | List open fault proposals (admin) | `faults pending --actor <admin> [--now <ISO>]` |
 | Record or dismiss a fault proposal (admin) | `faults decide --proposal <id> --decision <record\|dismiss> --actor <admin> [--severity <low\|medium\|high>] [--reason-code <code>] [--now <ISO>] [--dry-run]` |
 | Correct or retract a recorded fault (admin) | `faults correct --proposal <id> --actor <admin> [--severity <low\|medium\|high> \| --retract] [--reason-code <code>] [--now <ISO>] [--dry-run]` |
-| Prune old metrics events (scheduler/admin) | `metrics prune --actor <scheduler\|admin> [--apply] [--now <ISO>]` |
+| Read every task's write state (admin) | `tasks show --sprint "<Sprint name>" --actor <admin>` |
+| Prune old metrics events (admin or scheduler) | `metrics prune --actor <scheduler\|admin> [--apply] [--now <ISO>]` |
 
 ## Manager review
 
