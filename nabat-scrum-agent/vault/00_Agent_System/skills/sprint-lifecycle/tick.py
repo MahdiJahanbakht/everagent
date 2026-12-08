@@ -21,7 +21,7 @@ SKILLS_DIR = Path(__file__).resolve().parents[1]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import cli  # noqa: E402
+from tasklib.entrypoint import main_for_skill  # noqa: E402
 
 VERBS = ("tick", "catch-up", "status")
 
@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     verb = args[0] if args and args[0] in VERBS else "tick"
     rest = args[1:] if args and args[0] in VERBS else args
-    return cli.main(["scheduler", verb, *rest])
+    return main_for_skill("sprint-lifecycle", ["scheduler", verb, *rest])
 
 
 if __name__ == "__main__":

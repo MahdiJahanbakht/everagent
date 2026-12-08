@@ -1713,7 +1713,9 @@ def apply(
                 "status": "planned",
                 "remaining": carry.effective_remaining(proposal),
                 "late": late,
-                "calls": ["jira_get_issue", "jira_update_issue", "jira_add_comment"],
+                # Read-only preview: the write tool names live only in the
+                # transport and the writer, so the plan names the effect.
+                "calls": ["jira_get_issue", "managed_description_update", "carry_comment"],
             }
             applied.append(entry)
             continue

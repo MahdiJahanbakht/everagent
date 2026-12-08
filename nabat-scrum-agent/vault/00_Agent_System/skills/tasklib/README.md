@@ -18,6 +18,48 @@ python3 -m tasklib feature show            # from the skills directory
 A skill calls the module and reads the envelope. The default vault is
 `--vault`, then `VAULT_PATH`, then the vault this package lives in.
 
+## Skill entry points
+
+`cli.py` is the unrestricted helper an operator or an integration may call.
+Each skill ships a thin entry point that registers **only its owner's
+commands** (from `manifest.json`), so a `task-intake` process cannot dispatch
+`review accept` even if a model asks it to:
+
+| Skill | Entry point |
+|---|---|
+| `task-intake` | `skills/task-intake/helper.py` |
+| `task-approval` | `skills/task-approval/helper.py` |
+| `task-scheduler` | `skills/task-scheduler/helper.py` |
+| `sprint-lifecycle` | `skills/sprint-lifecycle/tick.py` |
+
+A foreign command is a `USAGE_ERROR` (exit 4). `tasklib/entrypoint.py` maps the
+skill to its commands; the manifest meta-test asserts the two lists agree.
+
+## Artifact contracts
+
+`templates verify` is the offline gate:
+
+```bash
+python3 .../cli.py templates verify --all --strict --vault /workspace/vault
+```
+
+It checks the five contracts in `99_Templates/` and, with `--all`, every live
+Draft, manager review, carry-over review, dedup log, metrics log, sprint
+snapshot, and fault ledger: schema, enums, derived invariants, heading order,
+append-only prefixes, hashes, cross-file references, and `template_version`
+compatibility. `--strict` turns every warning into a failure. A vault with no
+sprints validates the contracts and passes.
+
+An older `template_version` is rejected until the explicit migration runs:
+
+```bash
+python3 .../cli.py templates migrate --all --actor <admin> --dry-run
+python3 .../cli.py templates migrate --all --actor <admin>
+```
+
+Migration changes only `template_version`; a newer file is left alone and a
+closed metrics snapshot is never rewritten.
+
 ## The Draft
 
 `draft init` creates `01_Sprints/<Sprint>/drafts/<developer>.md` from the

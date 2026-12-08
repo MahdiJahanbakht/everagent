@@ -570,6 +570,7 @@ def migrate_sprint(
     except Exception as exc:  # noqa: BLE001 - classified in the caller
         result["status"] = "failed"
         result["error"] = str(exc)
+        result["error_code"] = getattr(exc, "code", "JIRA_MIGRATION_FAILED")
     return result
 
 
@@ -1210,6 +1211,7 @@ def _run_locked(
         extra_anomalies.append(
             {
                 "type": "registry_tick_failed",
+                "code": exc.code,
                 "message": exc.message,
                 "next": "the next tick retries; nothing else ran",
             }

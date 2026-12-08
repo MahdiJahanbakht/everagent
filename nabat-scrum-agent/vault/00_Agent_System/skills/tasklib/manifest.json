@@ -675,6 +675,22 @@
       "requires_feature": true,
       "supports_dry_run": true,
       "demo": true
+    },
+    {
+      "name": "templates verify",
+      "skill": "sprint-lifecycle",
+      "summary": "Offline strict validation of the five artifact contracts and, with --all, every live Draft, review, carry, dedup, metrics, snapshot, and fault-ledger file: schema, enums, derived invariants, heading order, append-only prefixes, cross-file references, and template-version compatibility.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "templates migrate",
+      "skill": "task-approval",
+      "summary": "Admin-only explicit migration path: bump an older live template_version to the installed version without changing any other field, then re-verify. A newer file is rejected, a closed snapshot is frozen.",
+      "mutates": true,
+      "requires_feature": false,
+      "supports_dry_run": true
     }
   ],
   "codes": {
@@ -1157,6 +1173,16 @@
       "ok": false,
       "exit_code": 2,
       "description": "The retention window is not a non-negative integer; no metrics log was pruned."
+    },
+    "TEMPLATE_INVALID": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "An artifact contract or live record failed schema, invariant, heading, append-only, or cross-file validation; nothing was written."
+    },
+    "TEMPLATE_MIGRATION_REQUIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "A record uses an older template_version that `templates migrate` can upgrade; it is rejected until the migration runs."
     }
   }
 }

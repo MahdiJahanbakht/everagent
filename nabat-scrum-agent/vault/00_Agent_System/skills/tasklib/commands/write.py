@@ -258,6 +258,78 @@ def write(
     )
 
 
+def _registered_sprints(vault: Path) -> list[str]:
+    import yaml
+
+    path = Path(vault) / SPRINT_ROOT / "sprint-registry.yaml"
+    if not path.is_file():
+        return []
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    names: list[str] = []
+    for entry in raw.get("sprints") or []:
+        if isinstance(entry, Mapping) and str(entry.get("name") or "").strip():
+            names.append(str(entry["name"]))
+    return names
+
+
+def write_all(
+    vault: Path,
+    *,
+    dry_run: bool = True,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """One read-only pass over every registered sprint: the smoke in verify.sh.
+
+    A write smoke must never write, so ``--all`` without ``--dry-run`` is a
+    usage error. An empty registry is a clean no-op: the gate runs on the
+    committed vault, which has no sprints.
+    """
+    if not dry_run:
+        raise UsageError("--all is a dry-run smoke; add --dry-run")
+    _state, _effective = feature.gate(vault, True)
+    runs: list[dict[str, Any]] = []
+    totals = {"written": 0, "partial": 0, "gated": 0, "blocked": 0, "failed": 0,
+              "cancelled": 0, "skipped": 0}
+    errors: list[dict[str, Any]] = []
+    for name in _registered_sprints(vault):
+        try:
+            result = write(
+                vault,
+                sprint=name,
+                dry_run=True,
+                config_path=config_path,
+                env=env,
+                checkpoint_commit=False,
+            )
+        except TaskError as exc:
+            errors.append({"sprint": name, "code": exc.code, "message": exc.message})
+            runs.append({"sprint": name, "errors": [exc.code]})
+            continue
+        data = result.data or {}
+        counts = data.get("counts") or {}
+        for key in totals:
+            totals[key] += int(counts.get(key) or 0)
+        runs.append({"sprint": name, "counts": counts,
+                     "results": data.get("results") or []})
+    message = (
+        f"dry run: {len(runs)} registered sprint(s), "
+        f"{totals['gated']} gated, {totals['blocked']} blocked, "
+        f"{totals['failed']} failed; nothing was written"
+    )
+    return envelope.ok(
+        message,
+        code="DRY_RUN",
+        dry_run=True,
+        details={"sprints": [run.get("sprint") for run in runs]},
+        data={"sprints": runs, "counts": totals, "errors": errors},
+        warnings=[f"{item['sprint']}: {item['code']}" for item in errors],
+    )
+
+
 def show(
     vault: Path,
     *,

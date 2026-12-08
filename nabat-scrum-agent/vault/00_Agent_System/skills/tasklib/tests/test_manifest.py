@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from .support import CLI, CliTestCase
 
 SKILLS_DIR = CLI.parent.parent
 MANIFEST = CLI.parent / "manifest.json"
+TESTS_DIR = Path(__file__).resolve().parent
+if str(SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILLS_DIR))
+
+from tasklib import cli as cli_module  # noqa: E402
+from tasklib import entrypoint  # noqa: E402
 
 
 class ManifestTest(CliTestCase):
@@ -214,3 +222,92 @@ class ManifestTest(CliTestCase):
         )
         payload = self.payload(result, 0)
         self.assertEqual(payload["data"]["mode"], "off")
+
+
+class OwnershipAndReachabilityTest(CliTestCase):
+    """The manifest's ownership, entry points, and test reachability agree."""
+
+    def setUp(self):
+        super().setUp()
+        self.document = json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+    def test_every_command_belongs_to_a_known_skill_with_an_entry_point(self):
+        skills = {command["skill"] for command in self.document["commands"]}
+        self.assertTrue(skills <= set(entrypoint.known_skills()), skills)
+        for skill in skills:
+            self.assertTrue((SKILLS_DIR / entrypoint.ENTRY_POINTS[skill]).is_file(), skill)
+
+    def test_each_entry_point_registers_exactly_its_owners_commands(self):
+        for skill in entrypoint.known_skills():
+            owned = {
+                command["name"]
+                for command in self.document["commands"]
+                if command["skill"] == skill
+            }
+            self.assertEqual(set(entrypoint.commands_for_skill(skill)), owned, skill)
+            parser = cli_module.build_parser(skill)
+            root = next(
+                action
+                for action in parser._actions
+                if action.__class__.__name__ == "_SubParsersAction"
+            )
+            registered: set[str] = set()
+            for group, group_parser in root.choices.items():
+                verbs = [
+                    action
+                    for action in group_parser._actions
+                    if action.__class__.__name__ == "_SubParsersAction"
+                ]
+                if verbs:
+                    registered.update(f"{group} {verb}" for verb in verbs[0].choices)
+                else:
+                    registered.add(group)
+            self.assertEqual(registered, owned, skill)
+
+    def test_a_skill_entry_point_refuses_another_skills_command(self):
+        commands = self.document["commands"]
+        for skill in entrypoint.known_skills():
+            parser = cli_module.build_parser(skill)
+            foreign = [
+                command for command in commands if command["skill"] != skill
+            ]
+            refused = 0
+            for command in foreign:
+                tokens = command["name"].split()
+                probe = tokens[:2] if len(tokens) > 1 else tokens
+                try:
+                    parser.parse_args(probe)
+                except cli_module.UsageError:
+                    refused += 1
+                except SystemExit:
+                    refused += 1
+            self.assertEqual(refused, len(foreign), f"{skill} accepted a foreign command")
+
+    def test_every_command_is_exercised_by_at_least_one_test(self):
+        sources = {
+            path.name: path.read_text(encoding="utf-8")
+            for path in TESTS_DIR.glob("test_*.py")
+        }
+        missing = []
+        for command in self.document["commands"]:
+            parts = command["name"].split(" ", 1)
+            tokens = [re.escape(part) for part in parts]
+            pattern = re.compile(
+                r"['\"]" + tokens[0] + r"['\"]"
+                + (r".*?['\"]" + tokens[1] + r"['\"]" if len(tokens) > 1 else ""),
+                re.S,
+            )
+            if not any(pattern.search(text) for text in sources.values()):
+                missing.append(command["name"])
+        self.assertEqual(missing, [])
+
+    def test_every_documented_error_code_is_reachable_from_a_test(self):
+        sources = "\n".join(
+            path.read_text(encoding="utf-8") for path in TESTS_DIR.glob("test_*.py")
+        )
+        missing = [
+            code
+            for code in self.document["codes"]
+            if not re.search(r"['\"]" + re.escape(code) + r"['\"]", sources)
+        ]
+        self.assertEqual(missing, [])

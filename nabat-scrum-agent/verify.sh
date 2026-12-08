@@ -9,6 +9,8 @@
 #   ./verify.sh              # run all checks
 #   ./verify.sh --section X  # run one section: ssl, posture, git, glab, jira,
 #                            #   mattermost, rbac, llm, tasks
+#   ./verify.sh --self-test  # prove the static single-writer check catches a
+#                            #   planted violation and ignores the real transport
 # =============================================================================
 set -euo pipefail
 
@@ -23,6 +25,68 @@ warn() { echo "  ⚠️  $1"; WARN=$((WARN + 1)); }
 section() { echo ""; echo "━━━ $1 ━━━"; }
 
 SECTION="${1:-all}"
+
+# ── Static helpers (also exercised by --self-test) ──────────────────────────
+
+# Jira task writes have exactly one runtime caller: tasklib/writer.py through
+# the write transport. The test double and the tests may name the tools; no
+# other runtime file may. Anything printed here is a violation.
+single_writer_scan() {
+    local root="$1"
+    local violations=""
+    violations+=$(grep -RInE --include='*.py' \
+        --exclude-dir=__pycache__ --exclude-dir=tests --exclude='fixture.py' \
+        '(jira_create_issue|jira_update_issue|jira_add_issues_to_sprint|jira_transition_issue)' \
+        "${root}" 2>/dev/null \
+        | grep -vE '/(tasklib/)?writer\.py:|/transports/jira_write\.py:|/transports/jira\.py:' || true)
+    violations+=$(grep -RIn --include='*.py' \
+        --exclude-dir=__pycache__ --exclude-dir=tests --exclude='mattermost.py' \
+        '/api/v4' "${root}" 2>/dev/null || true)
+    printf '%s' "${violations}"
+}
+
+if [[ "${SECTION}" == "--self-test" ]]; then
+    section "Verify.sh self-test"
+    tmp_root=$(mktemp -d)
+    cleanup_self_test() { rm -rf "${tmp_root}"; }
+    trap cleanup_self_test EXIT
+
+    mkdir -p "${tmp_root}/clean/tasklib/transports" "${tmp_root}/clean/tasklib/tests"
+    printf 'transport = "jira_create_issue"\n' > "${tmp_root}/clean/tasklib/transports/jira_write.py"
+    printf 'writer = "jira_update_issue"\n' > "${tmp_root}/clean/tasklib/writer.py"
+    printf 'fake = "jira_add_issues_to_sprint"\n' > "${tmp_root}/clean/tasklib/transports/fixture.py"
+    printf 'test = "jira_transition_issue"\n' > "${tmp_root}/clean/tasklib/tests/test_writer.py"
+    printf 'post = "/api/v4/posts"\n' > "${tmp_root}/clean/tasklib/transports/mattermost.py"
+    printf 'none = 1\n' > "${tmp_root}/clean/tasklib/model.py"
+    if [[ -z "$(single_writer_scan "${tmp_root}/clean")" ]]; then
+        pass "self-test: a clean tree (writer, transports, fixture, tests) has no violation"
+    else
+        fail "self-test: the check false-positived: $(single_writer_scan "${tmp_root}/clean")"
+    fi
+
+    mkdir -p "${tmp_root}/jira/tasklib"
+    printf 'call = "jira_create_issue"\n' > "${tmp_root}/jira/tasklib/rogue.py"
+    if [[ -n "$(single_writer_scan "${tmp_root}/jira")" ]]; then
+        pass "self-test: a planted Jira task-write reference outside the writer fails"
+    else
+        fail "self-test: a planted Jira task-write reference was not caught"
+    fi
+
+    mkdir -p "${tmp_root}/mm/tasklib"
+    printf 'url = f"{base}/api/v4/posts"\n' > "${tmp_root}/mm/tasklib/rogue.py"
+    if [[ -n "$(single_writer_scan "${tmp_root}/mm")" ]]; then
+        pass "self-test: a planted Mattermost REST post outside the transport fails"
+    else
+        fail "self-test: a planted Mattermost REST post was not caught"
+    fi
+
+    echo ""
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo "  Self-test: ✅ ${PASS} passed | ❌ ${FAIL} failed"
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    [[ "${FAIL}" -eq 0 ]]
+    exit $?
+fi
 
 # ── Corporate CA / SSL ───────────────────────────────────────────────────────
 if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "ssl" ]]; then
@@ -417,15 +481,17 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "llm" ]]; 
 fi
 
 # ── Task helper runtime ─────────────────────────────────────────────────────
-# Stub gate: the unit suite plus the fail-closed feature switch. Ticket #42
-# hardens this section (manifest meta-test, strict templates, single-writer
-# grep, dry-run smoke); keep the checks here honest until then.
+# The hard gate for the per-user task flow (ticket #42): unit suites, strict
+# offline artifact validation, the single-writer static check, a fail-closed
+# feature switch, and a writer dry run that must write nothing.
 if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "tasks" ]]; then
     section "Task Helper Runtime"
 
     TASKS_VAULT="${VAULT_PATH:-/workspace/vault}"
     TASKS_SKILLS="${SKILLS_DIR:-${TASKS_VAULT}/00_Agent_System/skills}"
     TASKS_PYTHON="${PYTHON_BIN:-python3}"
+    TASKS_CLI="${TASKS_SKILLS}/tasklib/cli.py"
+    CONFIG_FILE="${CONFIG_FILE:-/app/config.yaml}"
 
     if [ -d "${TASKS_SKILLS}/tasklib" ]; then
         pass "Task helper runtime present: tasklib/"
@@ -433,6 +499,7 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "tasks" ]]
         fail "Task helper runtime missing at ${TASKS_SKILLS}/tasklib"
     fi
 
+    # ── Unit suites (hard fail) ─────────────────────────────────────────────
     for suite in tasklib sprint-lifecycle; do
         if suite_output=$("${TASKS_PYTHON}" -m unittest discover -s "${TASKS_SKILLS}/${suite}" -p 'test_*.py' 2>&1); then
             pass "Unit suite green: ${suite}"
@@ -442,16 +509,103 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "tasks" ]]
         fi
     done
 
-    # Missing, unreadable, or unknown must resolve to off — never to an
-    # enabled mode. A broken switch may not leave an unknown mode reported.
-    switch_mode=$(
-        "${TASKS_PYTHON}" "${TASKS_SKILLS}/tasklib/cli.py" feature show --vault "${TASKS_VAULT}" 2>/dev/null \
-            | "${TASKS_PYTHON}" -c 'import json, sys; print(json.load(sys.stdin)["data"]["mode"])' 2>/dev/null || true
-    )
+    # ── Strict artifact validation, offline (hard fail) ─────────────────────
+    if templates_output=$("${TASKS_PYTHON}" "${TASKS_CLI}" templates verify --all --strict \
+            --vault "${TASKS_VAULT}" 2>&1); then
+        pass "templates verify --all --strict passed (contracts and live artifacts)"
+    else
+        fail "templates verify --all --strict failed"
+        printf '%s\n' "${templates_output}" | tail -n 5
+    fi
+
+    # ── Single-writer static check (hard fail) ──────────────────────────────
+    violations=$(single_writer_scan "${TASKS_SKILLS}")
+    if [ -z "${violations}" ]; then
+        pass "Single-writer: no Jira task-write or Mattermost post outside its owner"
+    else
+        fail "Single-writer violation: a file outside the writer/transport names a Jira write tool or posts to Mattermost"
+        printf '%s\n' "${violations}" | sed 's/^/      /' | head -n 10
+    fi
+
+    # ── Feature switch: parse and fail closed (hard fail) ───────────────────
+    switch_output=$("${TASKS_PYTHON}" "${TASKS_CLI}" feature show --vault "${TASKS_VAULT}" 2>/dev/null || true)
+    switch_mode=$(printf '%s' "${switch_output}" | "${TASKS_PYTHON}" -c \
+        'import json,sys; print(json.load(sys.stdin)["data"]["mode"])' 2>/dev/null || true)
     case "${switch_mode}" in
         off|dry_run|live) pass "Feature switch resolves to a known mode: ${switch_mode}" ;;
         *) fail "Feature switch did not resolve to off/dry_run/live (got '${switch_mode:-nothing}')" ;;
     esac
+
+    # The live file cannot prove the fail-closed path, so probe a temp vault
+    # with an unknown and an unreadable switch; both must read as off.
+    switch_probe=$(mktemp -d)
+    mkdir -p "${switch_probe}/01_Sprints"
+    printf 'mode: side_effects\n' > "${switch_probe}/01_Sprints/.task-feature.yaml"
+    probe_mode=$("${TASKS_PYTHON}" "${TASKS_CLI}" feature show --vault "${switch_probe}" 2>/dev/null \
+        | "${TASKS_PYTHON}" -c 'import json,sys; print(json.load(sys.stdin)["data"]["mode"])' 2>/dev/null || true)
+    printf '\000\001 not yaml' > "${switch_probe}/01_Sprints/.task-feature.yaml"
+    probe_unreadable=$("${TASKS_PYTHON}" "${TASKS_CLI}" feature show --vault "${switch_probe}" 2>/dev/null \
+        | "${TASKS_PYTHON}" -c 'import json,sys; print(json.load(sys.stdin)["data"]["mode"])' 2>/dev/null || true)
+    rm -rf "${switch_probe}"
+    if [ "${probe_mode}" = "off" ] && [ "${probe_unreadable}" = "off" ]; then
+        pass "Feature switch fails closed on an unknown and an unreadable mode"
+    else
+        fail "Feature switch did not fail closed (unknown='${probe_mode}', unreadable='${probe_unreadable}')"
+    fi
+
+    # ── Writer dry-run smoke (offline; MCP unreachable is a warning) ────────
+    smoke_args=(tasks write --all --dry-run --vault "${TASKS_VAULT}")
+    if [ -f "${CONFIG_FILE}" ]; then
+        smoke_args+=(--config "${CONFIG_FILE}")
+    fi
+    if smoke_output=$("${TASKS_PYTHON}" "${TASKS_CLI}" "${smoke_args[@]}" 2>/dev/null); then
+        smoke_rc=0
+    else
+        smoke_rc=$?
+    fi
+    smoke_code=$(printf '%s' "${smoke_output}" | "${TASKS_PYTHON}" -c \
+        'import json,sys; print(json.load(sys.stdin).get("code") or "")' 2>/dev/null || true)
+    smoke_verdict=$(printf '%s' "${smoke_output}" | "${TASKS_PYTHON}" -c '
+import json, sys
+try:
+    payload = json.load(sys.stdin)
+except Exception:
+    print("unparseable")
+    raise SystemExit
+data = payload.get("data") or {}
+counts = data.get("counts") or {}
+blocked = sum(int(counts.get(k) or 0) for k in ("blocked", "failed", "partial"))
+blocked += len(data.get("errors") or [])
+gated = 0
+other_gated = 0
+for run in data.get("sprints") or []:
+    for result in run.get("results") or []:
+        if result.get("status") != "gated":
+            if result.get("status") not in ("skipped", "dry_run", None):
+                other_gated += 1
+            continue
+        if result.get("gate_reason") == "search_unavailable":
+            gated += 1
+        else:
+            other_gated += 1
+print(f"blocked={blocked} unavailable={gated} other={other_gated}")
+' 2>/dev/null || echo "unparseable")
+    if [ "${smoke_rc}" = "4" ]; then
+        fail "Writer dry run is a usage error: ${smoke_output}"
+    elif [ "${smoke_code}" = "FEATURE_DISABLED" ]; then
+        pass "Writer dry run: feature switch off, so the smoke is a no-op (nothing written)"
+    elif [ "${smoke_rc}" != "0" ] || [ "${smoke_code}" != "DRY_RUN" ] || [ "${smoke_verdict}" = "unparseable" ]; then
+        fail "Writer dry run did not produce a DRY_RUN envelope (rc=${smoke_rc}, code='${smoke_code}')"
+    elif printf '%s' "${smoke_verdict}" | grep -q 'blocked=[1-9]'; then
+        fail "Writer dry run found a preflight or marker-search failure (${smoke_verdict})"
+        printf '%s\n' "${smoke_output}" | tail -n 3
+    elif printf '%s' "${smoke_verdict}" | grep -q 'other=[1-9]'; then
+        fail "Writer dry run is gated for a reason other than an unreachable Jira (${smoke_verdict})"
+    elif printf '%s' "${smoke_verdict}" | grep -q 'unavailable=[1-9]'; then
+        warn "Writer dry run: Jira MCP unreachable; planned calls were not verified (${smoke_verdict})"
+    else
+        pass "Writer dry run planned the sprint and wrote nothing (${smoke_verdict})"
+    fi
 fi
 
 # ── Summary ─────────────────────────────────────────────────────────────────

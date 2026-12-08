@@ -18,6 +18,7 @@ from pathlib import Path
 import yaml
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
+TEMPLATES_DIR = Path(__file__).resolve().parents[4] / "99_Templates"
 
 ENVELOPE_FIELDS = [
     "ok",
@@ -42,6 +43,9 @@ class CliTestCase(unittest.TestCase):
         self.vault = self.root / "vault"
         (self.vault / "01_Sprints").mkdir(parents=True)
         self.sprint_root = self.vault / "01_Sprints"
+        # The committed contract set, so a test can seed a vault that passes
+        # `templates verify` without re-declaring the whole template.
+        self.repo_templates = TEMPLATES_DIR
 
     def environment(self, env=None) -> dict[str, str]:
         base = {key: value for key, value in os.environ.items() if key not in CLEAN_ENV_KEYS}
