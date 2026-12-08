@@ -1240,6 +1240,9 @@ def _allowed_commands(skill: str) -> set[str]:
 
 def dispatch(args: argparse.Namespace) -> envelope.Envelope:
     vault = paths.resolve_vault(args.vault)
+    from tasklib import feature as feature_engine
+
+    feature_engine.install_transport_guard(vault)
 
     if args.group == "feature" and args.verb == "show":
         return feature_commands.show(vault)

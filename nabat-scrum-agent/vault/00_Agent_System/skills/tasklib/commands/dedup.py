@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
-from ..errors import TaskError, Unauthorized, UsageError
+from ..errors import TaskError, UsageError
 from . import capture
 from . import draft as draft_commands
 
@@ -50,31 +50,15 @@ def _require_no_self_decision(
         roles.append("creator")
     if admin and admin == rbac.normalize(task.get("assignee")):
         roles.append("assignee")
-    if not roles:
-        return
-    role = roles[0]
-    others = [
-        name
-        for name in rbac.admins(dict(env) if env is not None else None)
-        if name != admin
-    ]
-    details = {
-        "actor": admin,
-        "role": role,
-        "roles": roles,
-        "task_id": task_id,
-    }
-    if others:
-        raise Unauthorized(
-            f"{admin} is the {role} of {task_id}, so another admin must decide it",
-            code="SELF_DECISION_EXCLUDED",
-            details={**details, "available_admins": others},
-        )
-    raise TaskError(
-        "self-decision is excluded and no second admin exists; the dedup question "
-        "stays open and nothing is approved automatically",
-        code="ADMIN_DEADLOCK",
-        details={**details, "admins": [admin]},
+    rbac.refuse_self_decision(
+        admin,
+        roles,
+        subject=str(task_id),
+        env=env,
+        details={"task_id": task_id},
+        deadlock_outcome=(
+            "the dedup question stays open and nothing is approved automatically"
+        ),
     )
 
 

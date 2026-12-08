@@ -125,6 +125,14 @@ def preferred_window(entry: Mapping[str, Any] | None) -> str:
     return DEFAULT_WINDOW
 
 
+def preferred_window_for(
+    team: Mapping[str, Mapping[str, Any]] | None, recipient: str
+) -> str:
+    """One recipient's window from the team mapping; the shared adapter."""
+    entry = (team or {}).get(recipient)
+    return preferred_window(entry)
+
+
 def window_contains(window: str, moment: datetime) -> bool:
     parsed = parse_window(window)
     if parsed is None:

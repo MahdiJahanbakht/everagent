@@ -78,10 +78,6 @@ def _default_timezone(vault: Path, config_path: str | None) -> Any:
     return ZoneInfo(name)
 
 
-def _preferred_window(mapping: Mapping[str, Mapping[str, Any]], recipient: str) -> str:
-    return calendar.preferred_window(mapping.get(recipient))
-
-
 def _non_cancelled(metadata: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [
         task
@@ -130,7 +126,7 @@ def _intake_reminders(
                     recipient=developer,
                     due_at=due_at,
                     deadline=deadline,
-                    window=_preferred_window(mapping, developer),
+                    window=calendar.preferred_window_for(mapping, developer),
                     sequence="1",
                     payload={
                         "action": "intake_reminder",
@@ -173,7 +169,7 @@ def _pending_reminders(
                 recipient=developer,
                 due_at=due_at,
                 deadline=calendar.deadline_end(day, context["timezone"]),
-                window=_preferred_window(mapping, developer),
+                window=calendar.preferred_window_for(mapping, developer),
                 sequence="1",
                 payload={
                     "action": "pending_expiry",
@@ -237,7 +233,7 @@ def _awaiting_consent_reminders(
                     recipient=admin,
                     due_at=due_at,
                     deadline=calendar.deadline_end(local.date(), context["timezone"]),
-                    window="outside" if outside else _preferred_window(mapping, admin),
+                    window="outside" if outside else calendar.preferred_window_for(mapping, admin),
                     sequence=sequence,
                     allowed_outside_window=outside,
                     payload=payload,
@@ -304,7 +300,7 @@ def _escalation_reminders(
             recipient=admin,
             due_at=due_at,
             deadline=calendar.deadline_end(day, context["timezone"]),
-            window=_preferred_window(mapping, admin),
+            window=calendar.preferred_window_for(mapping, admin),
             sequence="1",
             payload=payload,
         )
@@ -361,7 +357,7 @@ def _provisional_reminders(
                     recipient=admin,
                     due_at=due_at,
                     deadline=calendar.deadline_end(day, timezone),
-                    window=_preferred_window(mapping, admin),
+                    window=calendar.preferred_window_for(mapping, admin),
                     sequence="1",
                     payload=payload,
                 )
@@ -464,7 +460,7 @@ def _carry_reminders(
                     recipient=developer,
                     due_at=due_at,
                     deadline=reply_deadline,
-                    window=_preferred_window(mapping, developer),
+                    window=calendar.preferred_window_for(mapping, developer),
                     sequence="1",
                     payload={
                         "action": "carry_reply",
@@ -514,7 +510,7 @@ def _carry_reminders(
                     recipient=admin,
                     due_at=due_at,
                     deadline=schedule.close_tick,
-                    window=_preferred_window(mapping, admin),
+                    window=calendar.preferred_window_for(mapping, admin),
                     sequence="1",
                     payload=payload,
                 )
@@ -622,7 +618,7 @@ def _peer_reminders(
                             recipient=target,
                             due_at=due_at,
                             deadline=deadline,
-                            window=_preferred_window(mapping, target),
+                            window=calendar.preferred_window_for(mapping, target),
                             sequence=request_id,
                             payload={
                                 "action": "peer_deadline",
@@ -648,7 +644,7 @@ def _peer_reminders(
                             recipient=creator,
                             due_at=due_at,
                             deadline=deadline,
-                            window=_preferred_window(mapping, creator),
+                            window=calendar.preferred_window_for(mapping, creator),
                             sequence=request_id,
                             payload={
                                 "action": "peer_counter_deadline",
@@ -692,7 +688,7 @@ def _peer_reminders(
                         recipient=admin,
                         due_at=deadline,
                         deadline=escalation_deadline,
-                        window=_preferred_window(mapping, admin),
+                        window=calendar.preferred_window_for(mapping, admin),
                         sequence=request_id,
                         payload=payload,
                     )
@@ -1264,6 +1260,25 @@ def sweep(
                 dry_run=effective_dry_run,
             )
             warnings.extend(build_warnings)
+            if carry_open and carry_open.get("status") == "opened":
+                opened = {str(name) for name in carry_open.get("developers") or []}
+                suppressed = [
+                    item
+                    for item in reminders
+                    if item.flow == "carry" and item.recipient in opened
+                ]
+                if suppressed:
+                    # D12: at most one message per flow per recipient per sweep;
+                    # the carry-open DM went first, so the reply nudge waits.
+                    reminders = [
+                        item
+                        for item in reminders
+                        if not (item.flow == "carry" and item.recipient in opened)
+                    ]
+                    warnings.append(
+                        f"{context['name']}: one carry message per developer per sweep; "
+                        f"suppressed {len(suppressed)} reply reminder(s)"
+                    )
             processed, sprint_warnings = _process(
                 vault,
                 context,

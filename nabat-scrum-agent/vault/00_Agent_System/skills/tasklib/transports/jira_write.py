@@ -58,8 +58,27 @@ class JiraWriteFailure(JiraUnavailable):
         self.document = dict(document or {})
 
 
+WRITE_TOOLS = frozenset(
+    {
+        "jira_create_issue",
+        "jira_update_issue",
+        "jira_add_issues_to_sprint",
+        "jira_transition_issue",
+        "jira_add_comment",
+    }
+)
+
+
 class JiraWriteTransport(JiraTransport):
     """Jira MCP reads plus the five calls a write needs."""
+
+    def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """D16: a write call re-checks the feature switch; reads stay available."""
+        if str(name) in WRITE_TOOLS:
+            from .. import feature
+
+            feature.check_transport()
+        return super()._call_tool(name, arguments)
 
     def search_page(self, jql: str, limit: int, start_at: int) -> dict[str, Any]:
         """One explicit page of a search, for the marker scan."""

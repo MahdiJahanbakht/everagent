@@ -153,6 +153,14 @@ _Avoid_: retry, TODO
 The per-sprint append-only record of every reminder and its delivery state; `sent` means Mattermost returned a post id.
 _Avoid_: send log, outbox
 
+**Reminder**:
+One scheduled private DM and its ledger entry: a catalogued `kind`, a recipient, a due moment, and the recipient's preferred window.
+_Avoid_: ping, nudge
+
+**Reminder sweep**:
+The single global cron job that collects every due reminder, groups them by flow and recipient, and sends at most one message per group per run.
+_Avoid_: reminder job, cron fan-out
+
 **Feature switch**:
 The vault file that sets `off`, `dry_run`, or `live`, read by every mutation and fail-closed on a missing or unreadable value.
 _Avoid_: flag, toggle

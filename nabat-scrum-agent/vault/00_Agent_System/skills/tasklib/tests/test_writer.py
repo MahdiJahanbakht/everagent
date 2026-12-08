@@ -427,7 +427,7 @@ class PreflightTest(WriterHarness):
         self.write_draft(SPRINT, DEVELOPER, metadata)
         self.refresh_consent()
         payload = self.write_ok()
-        self.assertEqual(self.result(payload)["gate_reason"], "content_too_large")
+        self.assertEqual(self.result(payload)["gate_reason"], "content")
         self.assertEqual(self.calls("jira_create_issue"), [])
 
 

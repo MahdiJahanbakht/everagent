@@ -409,7 +409,7 @@ def managed_block(task: Mapping[str, Any]) -> str:
     ]
     hours = render_hours(task.get("hours_needed"))
     lines = [
-        f"{MARKER_PREFIX} {task.get('id')}",
+        marker_line(str(task.get("id"))),
         f"{ESTIMATE_PREFIX} {hours}",
         f"{REMAINING_PREFIX} {hours}",
         "",
@@ -827,29 +827,16 @@ def _valid_hours(value: Any) -> bool:
     return abs(round(number * 2) - number * 2) <= 1e-9
 
 
+def marker_line(task_id: str) -> str:
+    """The idempotency marker line for one task id."""
+    return f"{MARKER_PREFIX} {task_id}"
+
+
 def _valid_login(login: str | None) -> bool:
     if not login or not str(login).strip():
         return False
     value = str(login).strip()
     return not bool(re.search(r"\s", value)) and "<" not in value and ">" not in value
-
-
-def _batch_for_task(
-    record: Mapping[str, Any] | None, task_id: str
-) -> Mapping[str, Any] | None:
-    if not isinstance(record, Mapping):
-        return None
-    for batch in record.get("batches") or []:
-        if not isinstance(batch, Mapping):
-            continue
-        identifiers = {
-            str(item.get("id"))
-            for item in batch.get("tasks") or []
-            if isinstance(item, Mapping)
-        }
-        if task_id in identifiers and batch.get("decision") == "accepted":
-            return batch
-    return None
 
 
 def _non_review_consent(metadata: Mapping[str, Any], task: Mapping[str, Any], source: str) -> str | None:
@@ -895,7 +882,7 @@ def verify_consent(
     source = str(task.get("consent_source") or "review")
     if source in ("self_consent", "peer_override", "previous_sprint"):
         return _non_review_consent(metadata, task, source)
-    batch = _batch_for_task(record, str(task.get("id")))
+    batch = review_engine.batch_for_task(record, str(task.get("id")))
     if batch is None:
         return "consent_missing"
     bundle = review_engine.internal_bundle(batch)
@@ -975,7 +962,7 @@ def preflight(
             return _refusal(BLOCKED, "unknown_assignee")
         description = managed_block(task)
         if not description_fits(description):
-            return _refusal(BLOCKED, "content_too_large")
+            return _refusal(BLOCKED, "content")
         return Work(
             ok=True,
             status=READY,
@@ -1067,7 +1054,7 @@ def preflight(
 
     description = managed_block(task)
     if not description_fits(description):
-        return _refusal(BLOCKED, "content_too_large")
+        return _refusal(BLOCKED, "content")
 
     return Work(
         ok=True,
@@ -3295,6 +3282,7 @@ __all__ = (
     "GATE",
     "MARKER_PREFIX",
     "READY",
+    "marker_line",
     "SprintContext",
     "TaskResult",
     "Work",

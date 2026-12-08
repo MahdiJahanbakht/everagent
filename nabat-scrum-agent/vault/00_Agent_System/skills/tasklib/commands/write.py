@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import envelope, feature, intake, locking, plan as plan_engine, rbac, writer
+from .. import review as review_engine
 from ..errors import TaskError, UsageError
 from ..transports.jira import JiraUnavailable
 from ..transports.jira_write import JiraWriteFailure
@@ -453,21 +454,6 @@ def _moment(value: Any, timezone: Any) -> datetime | None:
     return moment
 
 
-def _batch_for_task(
-    record: Mapping[str, Any] | None, task_id: str
-) -> Mapping[str, Any] | None:
-    found: Mapping[str, Any] | None = None
-    for batch in (record or {}).get("batches") or []:
-        if not isinstance(batch, Mapping):
-            continue
-        if any(
-            isinstance(item, Mapping) and str(item.get("id")) == str(task_id)
-            for item in batch.get("tasks") or []
-        ):
-            found = batch
-    return found
-
-
 def _consent_match(
     metadata: Mapping[str, Any], batch: Mapping[str, Any]
 ) -> bool | None:
@@ -509,7 +495,7 @@ def _marker_match(transport: Any, task_id: str, key: str) -> tuple[bool | None, 
         return None, str(exc)
     fields = issue.get("fields") if isinstance(issue.get("fields"), Mapping) else {}
     description = str(fields.get("description") or "")
-    return f"Nabat-Draft-ID: {task_id}" in description, None
+    return writer.marker_line(task_id) in description, None
 
 
 def audit(
@@ -546,7 +532,7 @@ def audit(
             task_id = str(task.get("id"))
             jira = task.get("jira") if isinstance(task.get("jira"), Mapping) else {}
             key = str(jira.get("key") or "").strip()
-            batch = _batch_for_task(record, task_id)
+            batch = review_engine.batch_for_task(record, task_id)
             task_moments = [
                 moment
                 for moment in (

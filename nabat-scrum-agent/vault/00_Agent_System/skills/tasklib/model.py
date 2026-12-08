@@ -12,6 +12,7 @@ its executable form. Change both together and bump ``TEMPLATE_VERSION``.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -416,6 +417,11 @@ def jsonable(value: Any) -> Any:
 
 def now_iso() -> str:
     return datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+def digest_text(text: str) -> str:
+    """The one text digest: ``sha256:<hex>`` over the UTF-8 bytes."""
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # ── id allocation ───────────────────────────────────────────────────────────

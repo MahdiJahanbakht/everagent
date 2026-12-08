@@ -12,7 +12,6 @@ pure except for the record shape: the commands module owns I/O.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import scheduler as calendar
+from .model import digest_text
 
 SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
@@ -160,10 +160,6 @@ def _number(value: Any) -> int | float | None:
 def hours(value: Any) -> str:
     number = _number(value)
     return f"{number}h" if number is not None else "—"
-
-
-def digest_text(text: str) -> str:
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _is_half_step(value: float) -> bool:

@@ -165,12 +165,6 @@ def _summary_data(
 # ── open ────────────────────────────────────────────────────────────────────
 
 
-def _preferred_window(
-    mapping: Mapping[str, Mapping[str, Any]], recipient: str
-) -> str:
-    return calendar.preferred_window(mapping.get(recipient))
-
-
 def _deliver_open_messages(
     vault: Path,
     *,
@@ -217,7 +211,7 @@ def _deliver_open_messages(
                     due_at=schedule.open_at,
                     deadline=deadline,
                     transport=transport,
-                    window=_preferred_window(mapping, developer),
+                    window=calendar.preferred_window_for(mapping, developer),
                     defer_outside_window=defer_outside_window,
                     payload={"action": "carry_open", "sprint": sprint},
                 ),
@@ -246,7 +240,7 @@ def _deliver_open_messages(
                     due_at=schedule.open_at,
                     deadline=schedule.close_tick,
                     transport=transport,
-                    window=_preferred_window(mapping, admin),
+                    window=calendar.preferred_window_for(mapping, admin),
                     defer_outside_window=defer_outside_window,
                     payload={"action": "carry_open", "sprint": sprint},
                 ),

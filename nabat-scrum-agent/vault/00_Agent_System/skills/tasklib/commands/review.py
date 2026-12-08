@@ -33,7 +33,7 @@ from .. import (
     writer,
 )
 from .. import scheduler as calendar
-from ..errors import TaskError, Unauthorized, UsageError
+from ..errors import TaskError, UsageError
 from ..model import iso_moment as _iso
 from ..transports import mattermost
 from . import capacity as capacity_commands
@@ -395,6 +395,7 @@ def _nudge_admins(
                 deadline=deadline,
                 transport=transport,
                 window=calendar.preferred_window(mapping.get(admin)),
+                defer_outside_window=True,
                 payload={"action": "report_nudge", "sprint": sprint},
             )
         )
@@ -991,29 +992,15 @@ def _require_no_self_decision(
     subject: str,
 ) -> None:
     """Refuse a decision when the admin owns the work; report a deadlock."""
-    roles = _self_decision_roles(admin, developer=developer, tasks=tasks)
-    if not roles:
-        return
-    role = roles[0]
-    others = [name for name in rbac.admins(dict(env) if env is not None else None) if name != admin]
-    details = {
-        "actor": admin,
-        "role": role,
-        "roles": roles,
-        "developer": developer,
-        "subject": subject,
-    }
-    if others:
-        raise Unauthorized(
-            f"{admin} is the {role} of {subject}, so another admin must decide it",
-            code="SELF_DECISION_EXCLUDED",
-            details={**details, "available_admins": others},
-        )
-    raise TaskError(
-        "self-decision is excluded and no second admin exists; nothing is approved "
-        "automatically and the batch stays open",
-        code="ADMIN_DEADLOCK",
-        details={**details, "admins": [admin]},
+    rbac.refuse_self_decision(
+        admin,
+        _self_decision_roles(admin, developer=developer, tasks=tasks),
+        subject=subject,
+        env=env,
+        details={"developer": developer, "subject": subject},
+        deadlock_outcome=(
+            "nothing is approved automatically and the batch stays open"
+        ),
     )
 
 
@@ -1441,6 +1428,7 @@ def open_adhoc(
                 window=calendar.preferred_window(
                     draft_commands.load_team_mapping(vault).get(admin)
                 ),
+                defer_outside_window=True,
                 payload={"action": "adhoc_consent", "developer": developer_name},
             )
             status = result.get("status")

@@ -1848,32 +1848,22 @@ def _decision_admin(
     admin_name = rbac.require_admin(admin, env)
     creator = peer.creator_of(str(request.get("id") or ""))
     target = rbac.normalize(request.get("target"))
-    if admin_name not in (creator, target):
-        return admin_name
-    others = [name for name in rbac.admins(env) if name != admin_name]
-    if others:
-        raise Unauthorized(
-            f"{admin_name} is the {'creator' if admin_name == creator else 'target'} of "
-            "this peer request, so another admin must decide it",
-            code="SELF_DECISION_EXCLUDED",
-            details={
-                "actor": admin_name,
-                "role": "creator" if admin_name == creator else "target",
-                "request_id": request.get("id"),
-                "available_admins": others,
-            },
-        )
-    raise TaskError(
-        "self-decision is excluded and no second admin exists; the request stays "
-        "escalated and nothing is approved automatically",
-        code="ADMIN_DEADLOCK",
-        details={
-            "actor": admin_name,
-            "role": "creator" if admin_name == creator else "target",
-            "request_id": request.get("id"),
-            "admins": [admin_name],
-        },
+    roles = [
+        role
+        for role, party in (("creator", creator), ("target", target))
+        if admin_name == party
+    ]
+    rbac.refuse_self_decision(
+        admin_name,
+        roles,
+        subject="this peer request",
+        env=env,
+        details={"request_id": request.get("id")},
+        deadlock_outcome=(
+            "the request stays escalated and nothing is approved automatically"
+        ),
     )
+    return admin_name
 
 
 def _require_escalated(request: Mapping[str, Any], *, action: str) -> None:

@@ -1378,16 +1378,10 @@ DEFAULT_RETENTION_SPRINTS = 12
 
 
 def _metrics_config(vault: Path) -> dict[str, Any]:
-    from . import capacity as capacity_engine
+    from . import configfile
 
-    path = capacity_engine.resolve_config_path(Path(vault))
-    if path is None or not Path(path).is_file():
-        return {}
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-    block = raw.get("metrics") if isinstance(raw, Mapping) else None
+    _path, raw = configfile.load(Path(vault))
+    block = raw.get("metrics")
     return dict(block) if isinstance(block, Mapping) else {}
 
 
@@ -2237,16 +2231,10 @@ def _done_events(
 
 
 def _sprint_timezone_name(vault: Path) -> str:
-    from . import capacity as capacity_engine
+    from . import configfile
 
-    path = capacity_engine.resolve_config_path(Path(vault))
-    if path is None or not Path(path).is_file():
-        return "Asia/Tehran"
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return "Asia/Tehran"
-    sprint = raw.get("sprint") if isinstance(raw, Mapping) else None
+    _path, raw = configfile.load(Path(vault))
+    sprint = raw.get("sprint")
     name = sprint.get("timezone") if isinstance(sprint, Mapping) else None
     return str(name or "Asia/Tehran")
 

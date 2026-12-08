@@ -329,6 +329,51 @@ class NotificationLedger:
             self._save(entries)
             return dict(target)
 
+    def claim(
+        self, reminder: Reminder, *, at: datetime, recover: bool = False
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Move the entry to ``sending`` when this caller may send; one winner.
+
+        Read-then-write under the record lock, so two processes that both saw a
+        missing entry cannot both send. Outcomes: ``claimed`` (this caller
+        sends), ``sent`` (already sent or skipped), ``in_flight`` (another
+        sender holds it), and — only with ``recover`` — ``recover`` for a
+        failed or stale entry the caller may first adopt by its ``ref``.
+        """
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with locking.FileLock(self.path, path=self.lock_path):
+            entries = self.load()
+            target = next(
+                (entry for entry in entries if entry.get("key") == reminder.key), None
+            )
+            if target is not None:
+                state = target.get("state")
+                if state in ("sent", "skipped"):
+                    return "sent", dict(target)
+                if state == "sending" and not is_stale_sending(target, at):
+                    return "in_flight", dict(target)
+                if recover and (state == "failed" or state == "sending"):
+                    return "recover", dict(target)
+            if target is None:
+                target = reminder.new_entry()
+                entries.append(target)
+            else:
+                target["flow"] = reminder.flow
+                target["kind"] = reminder.kind
+                target["recipient"] = reminder.recipient
+                target["due_at"] = reminder.due_at.replace(microsecond=0).isoformat()
+                target["window"] = reminder.window
+                target["ref"] = reminder.ref
+            target["state"] = "sending"
+            target["attempts"] = int(target.get("attempts") or 0) + 1
+            target["last_attempt_at"] = _iso(at)
+            if not target.get("first_attempt_at"):
+                target["first_attempt_at"] = _iso(at)
+            target["last_error"] = None
+            target["skip_reason"] = None
+            self._save(entries)
+            return "claimed", dict(target)
+
     def mark_sent(
         self,
         key: str,
@@ -469,34 +514,32 @@ def deliver_dm(
         }
 
     ledger = NotificationLedger(vault, sprint)
-    existing = ledger.find(reminder.key)
-    if existing is not None and existing.get("state") in ("sent", "skipped"):
-        return {"status": "already_sent", "key": reminder.key, "entry": existing}
-    if (
-        existing is not None
-        and existing.get("state") == "sending"
-        and not is_stale_sending(existing, now)
-    ):
-        return {"status": "in_flight", "key": reminder.key, "entry": existing}
-
-    if existing is not None and (
-        existing.get("state") == "failed" or is_stale_sending(existing, now)
-    ):
-        try:
-            found = transport.find_dm_post(recipient, reminder.ref)
-        except mattermost.MattermostUnavailable:
-            found = None
-        if found is not None:
-            adopted = ledger.adopt(
-                reminder.key,
-                message_id=str(found.get("id") or ""),
-                channel_id=str(found.get("channel_id") or ""),
-                at=now,
-            )
-            return {"status": "recovered", "key": reminder.key, "entry": adopted}
-
     try:
-        ledger.begin(reminder, at=now)
+        outcome, existing = ledger.claim(reminder, at=now, recover=True)
+        if outcome == "sent":
+            return {"status": "already_sent", "key": reminder.key, "entry": existing}
+        if outcome == "in_flight":
+            return {"status": "in_flight", "key": reminder.key, "entry": existing}
+        if outcome == "recover":
+            try:
+                found = transport.find_dm_post(recipient, reminder.ref)
+            except mattermost.MattermostUnavailable:
+                found = None
+            if found is not None:
+                adopted = ledger.adopt(
+                    reminder.key,
+                    message_id=str(found.get("id") or ""),
+                    channel_id=str(found.get("channel_id") or ""),
+                    at=now,
+                )
+                return {"status": "recovered", "key": reminder.key, "entry": adopted}
+            outcome, existing = ledger.claim(reminder, at=now)
+            if outcome != "claimed":
+                return {
+                    "status": "in_flight" if outcome == "in_flight" else "already_sent",
+                    "key": reminder.key,
+                    "entry": existing,
+                }
     except NotificationError as exc:
         return {
             "status": "ledger_error",

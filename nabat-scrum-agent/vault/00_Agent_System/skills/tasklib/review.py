@@ -15,13 +15,13 @@ writes a file or sends a message.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import dedup as dedup_engine
 from . import model, plan as plan_engine
+from .model import digest_text
 
 SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
@@ -88,10 +88,6 @@ NEXT_DAY = time(9, 0)
 FALLBACK = time(12, 0)
 
 _OPEN_STATES = ("ready", "manager_review", "approved", "writing", "written")
-
-
-def digest_text(text: str) -> str:
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _num(value: Any) -> int | float | None:
@@ -421,6 +417,23 @@ def build_batch(
         "escalation": {"at": None, "reason": None},
         "consent": None,
     }
+
+
+def batch_for_task(
+    record: Mapping[str, Any] | None, task_id: str
+) -> Mapping[str, Any] | None:
+    """The accepted batch that governs ``task_id``; a later round supersedes one before it."""
+    if not isinstance(record, Mapping):
+        return None
+    for batch in reversed(list(record.get("batches") or [])):
+        if not isinstance(batch, Mapping) or batch.get("decision") != "accepted":
+            continue
+        if any(
+            isinstance(item, Mapping) and str(item.get("id")) == str(task_id)
+            for item in batch.get("tasks") or []
+        ):
+            return batch
+    return None
 
 
 def internal_bundle(batch: Mapping[str, Any]) -> dict[str, Any]:

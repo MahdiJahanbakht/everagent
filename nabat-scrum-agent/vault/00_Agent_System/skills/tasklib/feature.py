@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -371,3 +371,34 @@ def _integer(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+# ── Transport guard (D16) ───────────────────────────────────────────────────
+# The command layer gates every mutation, and the transports re-check the same
+# switch before their first write. The CLI installs this once per invocation so
+# a caller that bypassed a command still cannot write while the switch is off.
+
+_TRANSPORT_GUARD: Callable[[], None] | None = None
+
+
+def install_transport_guard(vault: Path, relative: str | None = None) -> None:
+    """Bind the switch to the invocation's vault; called by the CLI dispatcher."""
+    global _TRANSPORT_GUARD
+
+    def check() -> None:
+        ensure_enabled(Path(vault), relative)
+
+    _TRANSPORT_GUARD = check
+
+
+def clear_transport_guard() -> None:
+    """Drop the binding; tests and embedded callers use this between vaults."""
+    global _TRANSPORT_GUARD
+    _TRANSPORT_GUARD = None
+
+
+def check_transport() -> None:
+    """Raise ``FEATURE_DISABLED`` before a transport write when the switch is off."""
+    guard = _TRANSPORT_GUARD
+    if guard is not None:
+        guard()

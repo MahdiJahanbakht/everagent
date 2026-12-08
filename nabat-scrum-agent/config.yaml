@@ -303,6 +303,9 @@ thresholds:
   mr_review_wait_hours: 48            # MR open without review activity
   max_dms_per_cycle: 1                # max consolidated DMs per developer
 
-# ── Concurrency ─────────────────────────────────────────────────────────────
-concurrency:
-  mode: queue                         # queue inbound during scheduled skills
+# ── Turns ───────────────────────────────────────────────────────────────────
+# `concurrency.mode` is ignored by the gateway; the setting that decides what
+# happens to an inbound DM while a scheduled skill runs is display.busy_input_mode
+# (queue | steer | interrupt).
+display:
+  busy_input_mode: queue              # queue inbound during scheduled skills

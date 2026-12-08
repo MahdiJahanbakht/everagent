@@ -187,6 +187,9 @@ class MattermostTransport:
         return str(channel_id)
 
     def create_post(self, message: str, *, channel_id: str | None = None) -> dict[str, Any]:
+        from .. import feature
+
+        feature.check_transport()
         self._require_config()
         target = channel_id or self.resolve_channel()
         url = f"{self._url}/api/v4/posts"
