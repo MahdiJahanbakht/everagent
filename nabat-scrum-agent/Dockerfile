@@ -55,8 +55,9 @@ COPY config.yaml /app/config.yaml
 COPY entrypoint.sh /app/entrypoint.sh
 COPY verify.sh /app/verify.sh
 COPY sync_keycloak_team.py /app/sync_keycloak_team.py
+COPY sync_mattermost_team.py /app/sync_mattermost_team.py
 COPY mattermost_scope.py /app/mattermost_scope.py
-RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py \
+RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py /app/sync_mattermost_team.py \
     && mkdir -p /var/lib/nabat-scope /home/hermes/.hermes \
     && chown -R hermes:hermes /var/lib/nabat-scope /home/hermes
 

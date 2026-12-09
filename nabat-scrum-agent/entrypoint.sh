@@ -139,13 +139,19 @@ if [ -z "${LITELLM_API_BASE:-}" ]; then
     exit 1
 fi
 python3 - "${LITELLM_MODEL}" "${LITELLM_API_BASE}" "${HERMES_HOME}/config.yaml" <<'PY'
+import os
 import pathlib
 import sys
 
 model, base, target = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
 template = pathlib.Path("/app/config.yaml").read_text(encoding="utf-8")
-rendered = template.replace("${LITELLM_MODEL}", model).replace(
-    "${LITELLM_API_BASE}", base
+# Hermes does not expand ${VAR} inside config.yaml. Render the model and the
+# admin usernames so the agent reads the real authority instead of a literal
+# placeholder. Secrets stay in the environment.
+rendered = (
+    template.replace("${LITELLM_MODEL}", model)
+    .replace("${LITELLM_API_BASE}", base)
+    .replace("${MM_ADMIN_USERS}", os.environ.get("MM_ADMIN_USERS", ""))
 )
 target.write_text(rendered, encoding="utf-8")
 PY
@@ -320,6 +326,15 @@ except Exception as e:
     print(f"export MATTERMOST_ALLOWED_USERS={shlex.quote('__scope_unresolved__')}")
 PYEOF
 )"
+fi
+
+# Populate team-mapping.yaml from the Mattermost team directory. Mattermost
+# carries the Keycloak-provisioned username, so one handle covers Jira, GitLab
+# and Mattermost. The script preserves manual roles/hours and drops the
+# scaffold's example people. Non-fatal: the agent falls back to the file on disk.
+if [ -n "${MATTERMOST_URL:-}" ] && [ -n "${MATTERMOST_TOKEN:-}" ] && [ -n "${MM_TEAM_NAME:-}" ]; then
+    python3 /app/sync_mattermost_team.py --commit \
+        || log "WARNING: Mattermost team sync failed; using existing team-mapping.yaml"
 fi
 
 # Register default cron schedules if not already present.

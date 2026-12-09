@@ -33,7 +33,7 @@ from typing import Any, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, capacity, language, locking, metrics, rbac, scheduler
+from . import atomic, capacity, identity, language, locking, metrics, rbac, scheduler
 from .transports import mattermost
 from .errors import TaskError
 
@@ -816,7 +816,7 @@ def _team_mapping(vault: Path) -> dict[str, dict[str, Any]]:
     for entry in developers or []:
         if not isinstance(entry, Mapping):
             continue
-        username = normalize_user(entry.get("mattermost_username"))
+        username = identity.mattermost_username(entry)
         if username:
             result[username] = dict(entry)
     return result

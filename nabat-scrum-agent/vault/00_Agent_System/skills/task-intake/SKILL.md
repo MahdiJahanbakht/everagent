@@ -42,8 +42,10 @@ developer must consent again.
 ## Step 0 — identity guard (always first)
 
 Before any other step, resolve the sender's Mattermost username (strip a leading
-`@`, ignore case). The team mapping is `00_Agent_System/team-mapping.yaml`; an
-entry's `mattermost_username` is the stable identity.
+`@`, ignore case). The team mapping is `00_Agent_System/team-mapping.yaml`; the
+team uses Keycloak SSO, so an entry's `username` is the stable identity shared
+by Jira, GitLab, and Mattermost. An older entry may carry only
+`mattermost_username`; treat it the same.
 
 - **Mapped developer** — continue. The helper records the sender as the Draft
   owner and `developer`.

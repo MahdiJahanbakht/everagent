@@ -1,33 +1,30 @@
 # =============================================================================
 # Team Mapping — Identity + Preferences
 # =============================================================================
-# Maps developer identities across Jira, GitLab, and Mattermost.
-# Update this file when team members join, leave, or change handles.
+# Maps developer identities across Jira, GitLab, and Mattermost. The team uses
+# Keycloak SSO, so `username` is the one handle every service shares; a
+# per-service key appears only when that service really differs.
+# Auto-populated from the Mattermost team directory; manual role,
+# preferred_dm_hours and per-service handles are preserved.
+#
+# Preferred DM window defaults to 09:00-17:00 for everyone; add the field only
+# to override it for one person.
 # =============================================================================
 
-# Example entry — replace with actual team members
 developers:
-  - name: "Jane Doe"
-    jira_username: "jane.doe"
-    gitlab_username: "jdoe"
-    mattermost_username: "jane.doe"
-    preferred_dm_hours: "09:00-17:00"   # local time window for DMs
-    role: developer
-
-  - name: "John Smith"
-    jira_username: "john.smith"
-    gitlab_username: "jsmith"
-    mattermost_username: "john.smith"
-    preferred_dm_hours: "10:00-18:00"
-    role: developer
-
-  - name: "Alice Admin"
-    jira_username: "alice.admin"
-    gitlab_username: "aalice"
-    mattermost_username: "alice.admin"
-    preferred_dm_hours: "08:00-19:00"
-    role: admin                         # also listed in config.yaml rbac.admins
-
-# Note: All team members are assumed to be in the same timezone.
-# The preferred_dm_hours field ensures the agent respects quiet hours
-# within that shared timezone.
+- name: علی مهربانی
+  username: a.mehrabani
+  preferred_dm_hours: 09:00-17:00
+  role: developer
+- name: امیر احسان داودی
+  username: e.davoudi
+  preferred_dm_hours: 09:00-17:00
+  role: developer
+- name: سید مهدی جهان‌بخت
+  username: m.jahanbakht
+  preferred_dm_hours: 09:00-17:00
+  role: admin
+- name: محمد مرادی
+  username: m.moradi
+  preferred_dm_hours: 09:00-17:00
+  role: developer

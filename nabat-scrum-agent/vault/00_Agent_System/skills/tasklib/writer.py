@@ -31,6 +31,7 @@ from . import (
     atomic,
     checkpoint,
     dedup as dedup_engine,
+    identity,
     language,
     locking,
     model,
@@ -305,8 +306,8 @@ def _team_logins(vault: Path) -> dict[str, str]:
     for entry in raw["developers"]:
         if not isinstance(entry, Mapping):
             continue
-        username = str(entry.get("mattermost_username") or "").strip().lower()
-        login = str(entry.get("jira_username") or "").strip()
+        username = identity.mattermost_username(entry)
+        login = identity.jira_username(entry)
         if username and login:
             logins[username] = login
     return logins

@@ -1,4 +1,0 @@
-# Sprint registry — single source of truth for sprint numbers, dates, and status.
-# Managed by the sprint-lifecycle skill; mutate through its helper, not by hand.
-version: 1
-sprints: []

@@ -6,3 +6,6 @@ __pycache__/
 01_Sprints/.task-*.yaml
 01_Sprints/.task-*.json
 01_Sprints/.scheduler-state.yaml
+# Runtime sprint state, never committed: a code-scaffold sync must not be able
+# to overwrite the live registry (see docs/agents/deployment-sync.md).
+01_Sprints/sprint-registry.yaml

@@ -36,7 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, language
+from . import atomic, identity, language
 from .errors import TaskError
 from .transports.jira import JiraTransport, JiraUnavailable
 
@@ -757,14 +757,14 @@ def _aliases(vault: Path) -> dict[str, str]:
     for entry in raw.get("developers") or []:
         if not isinstance(entry, Mapping):
             continue
-        username = str(entry.get("mattermost_username") or "").strip().lower()
+        username = identity.mattermost_username(entry)
         if not username:
             continue
         aliases[username] = username
-        for key in ("jira_username", "gitlab_username"):
-            value = str(entry.get(key) or "").strip().lower()
-            if value:
-                aliases.setdefault(value, username)
+        for value in (identity.jira_username(entry), identity.gitlab_username(entry)):
+            lowered = value.strip().lower()
+            if lowered:
+                aliases.setdefault(lowered, username)
         name = str(entry.get("name") or "").strip().lower()
         if name:
             aliases.setdefault(name, username)

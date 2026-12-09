@@ -13,7 +13,7 @@ You are executing the **nightly-audit-and-ping** skill. This runs automatically 
 
 1. **One DM per developer per cycle.** Bundle all anomalies for a developer into a single message.
 2. **Never post anomalies in public channels.** All follow-ups are 1-on-1 DMs.
-3. **Respect DM hours.** Check `preferred_dm_hours` in `team-mapping.yaml`. If outside hours, still log the audit but delay the DM until the next day's window.
+3. **Respect DM hours.** The default window is `09:00-17:00`; use `preferred_dm_hours` from `team-mapping.yaml` only when it overrides that default. If outside hours, still log the audit but delay the DM until the next day's window.
 4. **Assume good intent.** Present findings as observations, not accusations.
 5. **Tone reference:** Follow the DM style in `SOUL.md`.
 
@@ -21,7 +21,7 @@ You are executing the **nightly-audit-and-ping** skill. This runs automatically 
 
 ### Step 1 — Load Context
 
-1. Read `00_Agent_System/team-mapping.yaml` to map identities and DM preferences.
+1. Read `00_Agent_System/team-mapping.yaml` to map identities and DM preferences. The team uses Keycloak SSO, so one `username` covers Jira, GitLab, and Mattermost; use a per-service key only when it is present and differs from `username`.
 2. Read the active sprint's `00_Sprint_Overview.md` to know the current sprint name and task list.
 3. Load thresholds from config.yaml:
    - `stall_hours` (default: 24)
@@ -51,10 +51,10 @@ glab api "projects/:id/repository/commits?since=<48h_ago>&all=true" 2>/dev/null 
 glab mr list --search "<JIRA_KEY>" 2>/dev/null
 
 # Check for MRs by the assignee's GitLab username
-glab mr list --author "<gitlab_username>" --state opened 2>/dev/null
+glab mr list --author "<gitlab_username or username>" --state opened 2>/dev/null
 ```
 
-Map Jira assignees to GitLab usernames via `team-mapping.yaml`.
+Map Jira assignees to GitLab usernames via `team-mapping.yaml`: use the entry's `gitlab_username` when present, otherwise its `username`.
 
 ### Step 4 — Detect Anomalies
 
@@ -72,13 +72,13 @@ Flag each of these anomaly types:
 
 Group anomalies by **developer** (Jira assignee). For each developer with anomalies:
 
-1. **Check DM hours**: If current time is outside their `preferred_dm_hours`, mark the DM as "deferred" and skip sending (log it for the next cycle).
+1. **Check DM hours**: Use the entry's `preferred_dm_hours`, defaulting to `09:00-17:00` when absent. If the current time is outside that window, mark the DM as "deferred" and skip sending (log it for the next cycle).
 2. **Compose one message** covering all their anomalies. Follow SOUL.md tone:
    - Greeting + acknowledgment
    - Each anomaly as an observation with a question
    - Offer to help
    - Close with appreciation
-3. **Send via Hermes's built-in Mattermost DM**, using their `mattermost_username`.
+3. **Send via Hermes's built-in Mattermost DM**, using their `mattermost_username` when present, otherwise their `username`.
 4. **Log the DM post_id** for tracking replies.
 
 ### Step 6 — Log to Obsidian Vault

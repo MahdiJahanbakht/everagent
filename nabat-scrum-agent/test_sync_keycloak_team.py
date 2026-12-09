@@ -35,7 +35,7 @@ class TestSyncKeycloakTeam(unittest.TestCase):
             admin_usernames={"reza.lead"},
             default_dm_hours="09:00-17:00",
         )
-        devs = {d["mattermost_username"]: d for d in result["developers"]}
+        devs = {d["username"]: d for d in result["developers"]}
 
         self.assertEqual(devs["ali.dev"]["name"], "Ali Rezaei")
         self.assertEqual(devs["ali.dev"]["gitlab_username"], "ali_gl")
@@ -109,7 +109,7 @@ class TestSyncKeycloakTeam(unittest.TestCase):
                 changed = skt.sync(commit=False)
                 self.assertTrue(changed)
                 data = yaml.safe_load(mapping_file.read_text(encoding="utf-8"))
-                devs = {d["mattermost_username"]: d for d in data["developers"]}
+                devs = {d["username"]: d for d in data["developers"]}
                 self.assertEqual(devs["dev1"]["preferred_dm_hours"], "11:00-19:00")
                 self.assertEqual(devs["lead1"]["role"], "admin")
 

@@ -21,7 +21,7 @@ from typing import Any, Mapping
 import frontmatter
 import yaml
 
-from .. import atomic, diagnostics, envelope, feature, locking, model, paths, rbac
+from .. import atomic, diagnostics, envelope, feature, identity, locking, model, paths, rbac
 from .. import capacity as capacity_engine
 from .. import intake as intake_engine
 from .. import plan as plan_engine
@@ -97,14 +97,15 @@ def load_team_mapping(vault: Path) -> dict[str, dict[str, Any]]:
     for entry in raw["developers"]:
         if not isinstance(entry, dict):
             continue
-        username = rbac.normalize(entry.get("mattermost_username"))
+        username = identity.mattermost_username(entry)
         if not username:
             continue
         developers[username] = {
             "display_name": str(entry.get("name") or username).strip() or username,
-            "jira_username": str(entry.get("jira_username") or "").strip() or None,
+            "jira_username": identity.jira_username(entry) or None,
+            "gitlab_username": identity.gitlab_username(entry) or None,
             "mattermost_username": username,
-            "preferred_dm_hours": str(entry.get("preferred_dm_hours") or "").strip() or None,
+            "preferred_dm_hours": identity.dm_hours(entry),
             "role": str(entry.get("role") or "developer").strip().lower(),
         }
     return developers

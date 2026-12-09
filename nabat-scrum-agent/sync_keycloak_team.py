@@ -20,9 +20,14 @@ import yaml
 TEAM_MAPPING_HEADER = """# =============================================================================
 # Team Mapping — Identity + Preferences
 # =============================================================================
-# Maps developer identities across Jira, GitLab, and Mattermost.
+# Maps developer identities across Jira, GitLab, and Mattermost. The team uses
+# Keycloak SSO, so `username` is the one handle every service shares; a
+# per-service key appears only when that service really differs.
 # Auto-synced from Keycloak when KEYCLOAK_URL is configured; manual edits to
 # preferred_dm_hours and role are preserved across syncs.
+#
+# Preferred DM window defaults to 09:00-17:00 for everyone; add the field only
+# to override it for one person.
 # =============================================================================
 """
 
@@ -141,6 +146,16 @@ def fetch_users(
     return filtered
 
 
+def _overrides(prev: dict[str, Any], username: str) -> dict[str, str]:
+    """Keep only per-service handles that differ from the SSO username."""
+    extra: dict[str, str] = {}
+    for key in ("jira_username", "gitlab_username", "mattermost_username"):
+        value = str(prev.get(key) or "").strip()
+        if value and value.lower() != username.lower():
+            extra[key] = value
+    return extra
+
+
 def build_team_mapping(
     kc_users: list[dict[str, Any]],
     existing_data: dict[str, Any],
@@ -150,10 +165,10 @@ def build_team_mapping(
     """Merge Keycloak users with existing team-mapping.yaml preferences."""
     existing_by_user: dict[str, dict[str, Any]] = {}
     for entry in existing_data.get("developers") or []:
-        for key in ("mattermost_username", "jira_username", "gitlab_username"):
+        for key in ("mattermost_username", "jira_username", "gitlab_username", "username"):
             val = (entry.get(key) or "").strip()
             if val:
-                existing_by_user[val] = entry
+                existing_by_user.setdefault(val, entry)
 
     developers: list[dict[str, Any]] = []
     for u in sorted(kc_users, key=lambda x: (x.get("username") or "").lower()):
@@ -166,9 +181,8 @@ def build_team_mapping(
         developers.append(
             {
                 "name": full_name,
-                "jira_username": prev.get("jira_username") or username,
-                "gitlab_username": prev.get("gitlab_username") or username,
-                "mattermost_username": prev.get("mattermost_username") or username,
+                "username": username,
+                **_overrides(prev, username),
                 "preferred_dm_hours": prev.get("preferred_dm_hours") or default_dm_hours,
                 "role": role,
             }
