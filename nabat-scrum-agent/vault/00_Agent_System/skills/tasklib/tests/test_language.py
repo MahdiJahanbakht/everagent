@@ -171,6 +171,23 @@ class RoundTripTest(unittest.TestCase):
             self.assertTrue(formatted.startswith(day.isoformat() + " ("), formatted)
 
 
+class AgentInstructionFilesTest(unittest.TestCase):
+    """Hermes blocks context/skill files that contain invisible Unicode."""
+
+    INVISIBLE = "\u200b\u200c\u200d\u200e\u200f\ufeff"
+
+    def test_instruction_files_have_no_invisible_unicode(self):
+        agent_root = TEMPLATES_DIR.parent / "00_Agent_System"
+        files = [
+            agent_root / "SOUL.md",
+            *sorted((agent_root / "skills").glob("*/SKILL.md")),
+        ]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for char in self.INVISIBLE:
+                self.assertNotIn(char, text, f"{path} contains U+{ord(char):04X}")
+
+
 class TemplateLanguageTest(unittest.TestCase):
     """The two templates a person fills in are Persian, not English."""
 

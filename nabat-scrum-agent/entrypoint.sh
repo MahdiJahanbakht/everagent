@@ -96,7 +96,30 @@ fi
 # ── 4. Wire Hermes home (/home/hermes/.hermes) & environment mappings ───────
 HERMES_HOME="${HERMES_HOME:-/home/hermes/.hermes}"
 mkdir -p "${HERMES_HOME}"
-ln -sf /app/config.yaml "${HERMES_HOME}/config.yaml"
+# Hermes reads the model name only from config.yaml and does not expand
+# ${VAR} there. Render the runtime copy from the pristine /app template so
+# .env stays the single source for the model, and fail fast rather than start
+# the gateway with the literal placeholder.
+rm -f "${HERMES_HOME}/config.yaml"
+if [ -z "${LITELLM_MODEL:-}" ]; then
+    log "ERROR: LITELLM_MODEL is empty; refusing to start with an unresolved model"
+    exit 1
+fi
+if [ -z "${LITELLM_API_BASE:-}" ]; then
+    log "ERROR: LITELLM_API_BASE is empty; refusing to start without a provider endpoint"
+    exit 1
+fi
+python3 - "${LITELLM_MODEL}" "${LITELLM_API_BASE}" "${HERMES_HOME}/config.yaml" <<'PY'
+import pathlib
+import sys
+
+model, base, target = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
+template = pathlib.Path("/app/config.yaml").read_text(encoding="utf-8")
+rendered = template.replace("${LITELLM_MODEL}", model).replace(
+    "${LITELLM_API_BASE}", base
+)
+target.write_text(rendered, encoding="utf-8")
+PY
 if [ -f "${VAULT_PATH}/00_Agent_System/SOUL.md" ]; then
     ln -sf "${VAULT_PATH}/00_Agent_System/SOUL.md" "${HERMES_HOME}/SOUL.md"
 fi

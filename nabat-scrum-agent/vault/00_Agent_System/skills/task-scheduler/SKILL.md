@@ -66,9 +66,9 @@ do not run `tasks write` separately for a sprint the tick already wrote.
 ## Step 0 — cron-only guard (always first)
 
 - **Scheduled run (Hermes cron)** — continue to the named job.
-- **A person in a DM, channel, or thread** — reply once: "زمان‌بند تسک از روی
-  زمان‌بندی اجرا می‌شود، نه به درخواست. از یک مدیر بخواهید برنامه را بازبینی
-  کند؛ تسک‌های تأییدشده خودکار نوشته می‌شوند و یادآورها در پویش ارسال می‌شوند." Then stop.
+- **A person in a DM, channel, or thread** — reply once: "زمان بند تسک از روی
+  زمان بندی اجرا می شود، نه به درخواست. از یک مدیر بخواهید برنامه را بازبینی
+  کند؛ تسک های تأییدشده خودکار نوشته می شوند و یادآورها در پویش ارسال می شوند." Then stop.
   Do not run `tasks write` or `scheduler sweep`.
 - **A manager asking for an immediate write** — the consent path is
   `task-approval`; the write path is this schedule. Never approve, edit, or
@@ -382,12 +382,12 @@ writes, and creates nothing. Only `MM_ADMIN_USERS` changes the switch.
 Relay the one envelope in the requested channel. On a scheduled run there is no
 conversation, so keep the run log short:
 
-- tick success: "تیک چرخه: N گذار، M بستن انتقال، K مهاجرت، W نوشته‌شده، I واردشده، A اعلام، X ناهنجاری";
+- tick success: "تیک چرخه: N گذار، M بستن انتقال، K مهاجرت، W نوشته شده، I واردشده، A اعلام، X ناهنجاری";
   a partial tick names the failed step and says the next tick retries it.
-- writer success: "نویسنده Jira: N نوشته‌شده، M ناقص، K مسدودشده با مجوز، B مسدود، F ناموفق، C لغوشده";
+- writer success: "نویسنده Jira: N نوشته شده، M ناقص، K مسدودشده با مجوز، B مسدود، F ناموفق، C لغوشده";
   report the split from `deliverables`, never a team-channel post.
-- sweep success: "پویش یادآور: N ارسال‌شده، M بازیابی‌شده، K ناموفق، S ردشده";
-- metrics sync success: "همگام‌سازی متریک: N افزوده‌شده، M بازپخش‌شده پس از خطا";
+- sweep success: "پویش یادآور: N ارسال شده، M بازیابی شده، K ناموفق، S ردشده";
+- metrics sync success: "همگام سازی متریک: N افزوده شده، M بازپخش شده پس از خطا";
 - locked: "پویش یادآور رد شد: پویش دیگری قفل را در دست دارد";
-- dry run: "اجرای آزمایشی: برنامه‌ریزی شد؛ چیزی ارسال، نوشته یا ساخته نشد";
+- dry run: "اجرای آزمایشی: برنامه ریزی شد؛ چیزی ارسال، نوشته یا ساخته نشد";
 - failure: the manifest code and the one-line message; do not retry manually.

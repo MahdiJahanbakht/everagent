@@ -35,6 +35,15 @@ llm:
   temperature: 0.3
   max_tokens: 15000
 
+# Fallback model on the same LiteLLM proxy. Hermes walks this chain when the
+# primary fails with a rate-limit, overload, or connection error. The model
+# name is a literal because Hermes does not expand ${VAR} in a fallback entry.
+fallback_model:
+  provider: custom
+  model: qwen-chat
+  base_url: ${LITELLM_API_BASE}
+  key_env: LITELLM_API_KEY
+
 # ── MCP Servers ──────────────────────────────────────────────────────────────
 mcp_servers:
   jira:

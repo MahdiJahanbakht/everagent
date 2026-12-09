@@ -488,6 +488,27 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "llm" ]]; 
             warn "LiteLLM API unreachable — check network/auth"
         fi
     fi
+
+    if [ -n "${LITELLM_MODEL:-}" ]; then
+        pass "LITELLM_MODEL is set: ${LITELLM_MODEL}"
+    else
+        fail "LITELLM_MODEL is not set"
+    fi
+
+    # Hermes does not expand ${VAR} in the model field; the entrypoint renders
+    # the runtime config. A leftover placeholder means the gateway would send
+    # the literal string as a model name.
+    if grep -q '\${LITELLM_MODEL}' /home/hermes/.hermes/config.yaml 2>/dev/null; then
+        fail "Runtime config still contains the unresolved \${LITELLM_MODEL} placeholder"
+    else
+        pass "Runtime config model is rendered from LITELLM_MODEL"
+    fi
+
+    if python3 -c "import yaml; d = yaml.safe_load(open('/home/hermes/.hermes/config.yaml')); fb = d.get('fallback_model') or {}; raise SystemExit(0 if fb.get('model') == 'qwen-chat' else 1)" 2>/dev/null; then
+        pass "Fallback model is qwen-chat"
+    else
+        fail "Fallback model is not qwen-chat"
+    fi
 fi
 
 # ── Task helper runtime ─────────────────────────────────────────────────────

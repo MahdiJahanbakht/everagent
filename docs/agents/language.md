@@ -71,6 +71,19 @@ parenthetical on a date, which uses Persian digits.
   «برای تأیید `review accept` را بزنید».
 - A report is Persian only. No English duplicate, no parallel translation.
 
+## Runtime constraint: no invisible Unicode in agent files
+
+Hermes scans context and skill files for prompt injection and treats invisible
+Unicode as a finding. A context file (for example `SOUL.md`) that contains
+U+200C, the Persian half-space, is **blocked wholesale** and never reaches the
+system prompt; a skill edit or install with the same character is rejected by
+the skills guard.
+
+Write a normal space instead of a half-space in `SOUL.md` and in every
+`SKILL.md`. Message text and generated vault artifacts may keep proper Persian
+typography — they are not scanned. `tests/test_language.py` fails if an agent
+instruction file reintroduces one.
+
 ## Dates
 
 **Storage stays Gregorian ISO.** Frontmatter, the sprint registry, `config.yaml`,

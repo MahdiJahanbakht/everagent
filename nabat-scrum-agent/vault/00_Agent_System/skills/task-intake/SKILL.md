@@ -52,7 +52,7 @@ entry's `mattermost_username` is the stable identity.
   with `--developer <username>`. An admin who is not in the team mapping cannot
   own a Draft until an admin adds them.
 - **Anyone else** — reply once, exactly in this spirit: "شما در نگاشت تیم پیدا
-  نشدید، بنابراین نمی‌توانم پیش‌نویس باز کنم. لطفاً از یک ادمین بخواهید نام
+  نشدید، بنابراین نمی توانم پیش نویس باز کنم. لطفاً از یک ادمین بخواهید نام
   کاربری Mattermost شما را اضافه کند." Then stop. Do not run `draft init`, do not create a
   folder, and do not ask a second question.
 
