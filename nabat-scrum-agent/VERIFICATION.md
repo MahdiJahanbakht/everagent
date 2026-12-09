@@ -38,7 +38,9 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section tasks
 The `tasks` section is the hard gate for the per-user task flow. It runs offline
 and fails the suite on any red check:
 
-- Unit suites: `tasklib` and `sprint-lifecycle` (both discover targets).
+- Unit suites: `tasklib` and `sprint-lifecycle` (both discover targets), sharded
+  one process per test module by `run_offline_gate.sh`. The same script is the
+  Dockerfile's `gate` stage and the CI job, so the three run one command list.
 - `templates verify --all --strict` against `$VAULT_PATH`: the five artifact
   contracts plus every live Draft, manager review, carry-over review, dedup log,
   metrics log, sprint snapshot, and fault ledger. Schema, enums, derived

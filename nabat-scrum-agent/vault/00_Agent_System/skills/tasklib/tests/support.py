@@ -24,6 +24,17 @@ CLI = Path(__file__).resolve().parents[1] / "cli.py"
 TEMPLATES_DIR = Path(__file__).resolve().parents[4] / "99_Templates"
 VAULT_DIR = TEMPLATES_DIR.parent
 
+# Import bootstrap for tests that reach into ``tasklib`` in-process. Running a
+# single module (``python -m unittest tests.test_tick``) puts the tests
+# directory on sys.path, not the skills directory, so ``from tasklib import
+# locking`` only worked for modules that did this themselves — the rest
+# inherited it from a sibling module's import in the same discovery process.
+# Sharding each module into its own process (run_offline_gate.sh) made that
+# dependence visible, so it lives here, where every CLI test already imports.
+SKILLS_DIR = Path(__file__).resolve().parents[2]
+if str(SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILLS_DIR))
+
 # The deployment installs config.yaml at /app and the vault at /workspace/vault,
 # so the vault's parent directory is not the agent root there. Resolve the way
 # verify.sh does: CONFIG_FILE, then /app, then the checkout that holds the vault.

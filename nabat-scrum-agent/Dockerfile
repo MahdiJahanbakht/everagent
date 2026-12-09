@@ -6,20 +6,35 @@
 #   - glab CLI for GitLab integration
 #   - Corporate CA certificate trust (baked + overridable)
 #   - Git configured for non-interactive HTTPS auth
+#
+# Stages:
+#   base     system deps, CA trust, glab, unprivileged user, Python packages
+#   runtime  the deployable image (`docker compose build` stops here)
+#   gate     the offline suite, built on demand and never on a deploy path
 # =============================================================================
 
 ARG BASE_IMAGE=docker.arvancloud.ir/library/python:3.11-slim
 FROM ${BASE_IMAGE} AS base
 
 # ── Build arguments ──────────────────────────────────────────────────────────
-ARG GLAB_VERSION=1.46.1
+# glab comes from Debian, not from its release page: gitlab.com is blocked from
+# this network (Cloudflare 1009), which made a clean build impossible and left
+# the old layer working only because it was cached. Empty means "whatever
+# trixie ships"; set it to pin a rebuild.
+ARG GLAB_APT_VERSION=
+# The corporate Nexus proxies pypi.org. Pinning every package (requirements.txt)
+# makes the resolver do no backtracking, so this is one index read per package.
+ARG PYPI_INDEX_URL=https://nexus.armantechhub.ir/repository/pypi-org-proxy/simple/
 
 # ── System dependencies ──────────────────────────────────────────────────────
+# glab is a single self-contained package: no extra dependencies, and no
+# download from a host the network blocks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         curl \
         ca-certificates \
         jq \
+        "glab${GLAB_APT_VERSION:+=$GLAB_APT_VERSION}" \
     && rm -rf /var/lib/apt/lists/*
 
 # ── Corporate CA certificate (baked-in default) ─────────────────────────────
@@ -27,16 +42,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY certs/company-ca.crt /usr/local/share/ca-certificates/company-ca.crt
 RUN update-ca-certificates
 
-# ── glab CLI ─────────────────────────────────────────────────────────────────
-RUN ARCH=$(dpkg --print-architecture | sed 's/amd64/x86_64/') && \
-    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_Linux_${ARCH}.tar.gz" \
-    | tar -xz -C /tmp && \
-    install -m 755 "$(find /tmp -name glab -type f | head -n1)" /usr/local/bin/glab && \
-    rm -rf /tmp/*
-
 # ── Unprivileged runtime user ────────────────────────────────────────────────
-# Placed after glab so the cached glab download layer stays valid. The
-# entrypoint starts as root only long enough to trust the runtime CA and
+# The entrypoint starts as root only long enough to trust the runtime CA and
 # repair volume ownership, then drops to this user with setpriv (util-linux,
 # already present in the base image) before running Hermes.
 RUN groupadd --gid 1000 hermes \
@@ -46,18 +53,31 @@ RUN groupadd --gid 1000 hermes \
     && chown -R hermes:hermes /home/hermes
 
 # ── Python dependencies ─────────────────────────────────────────────────────
+# The wheel cache lives in a BuildKit cache mount, not in an image layer: it
+# survives requirement changes without growing the image, so the ~40s install
+# is paid once per real upgrade instead of once per build.
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --disable-pip-version-check \
+        --index-url "${PYPI_INDEX_URL}" \
+        -r /app/requirements.txt
+
+# =============================================================================
+# Runtime image — the artifact you deploy
+# =============================================================================
+FROM base AS runtime
 
 # ── Application layout ──────────────────────────────────────────────────────
 WORKDIR /workspace
 COPY config.yaml /app/config.yaml
 COPY entrypoint.sh /app/entrypoint.sh
 COPY verify.sh /app/verify.sh
+COPY run_offline_gate.sh /app/run_offline_gate.sh
 COPY sync_keycloak_team.py /app/sync_keycloak_team.py
 COPY sync_mattermost_team.py /app/sync_mattermost_team.py
 COPY mattermost_scope.py /app/mattermost_scope.py
-RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/sync_keycloak_team.py /app/sync_mattermost_team.py \
+RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/run_offline_gate.sh \
+        /app/sync_keycloak_team.py /app/sync_mattermost_team.py \
     && mkdir -p /var/lib/nabat-scope /home/hermes/.hermes \
     && chown -R hermes:hermes /var/lib/nabat-scope /home/hermes
 
@@ -77,18 +97,6 @@ adapter.write_text(src)"
 COPY --chown=hermes:hermes vault/ /app/vault-scaffold/
 COPY --chown=hermes:hermes vault/ /workspace/vault/
 
-# ── Helper unit suite (offline build gate) ──────────────────────────────────
-# Runs against the vault copy above, before the entrypoint is installed. The
-# suite uses temp vaults and fake data: no network, tokens, or Jira. Both
-# discover targets and the strict artifact check must pass; a broken contract
-# or a command without its owner fails the image build.
-RUN cd /workspace/vault/00_Agent_System/skills/tasklib \
-    && python3 -m unittest discover -s . -p 'test_*.py' \
-    && cd ../sprint-lifecycle \
-    && python3 -m unittest discover -s . -p 'test_*.py' \
-    && cd ../tasklib \
-    && python3 cli.py templates verify --all --strict --vault /workspace/vault
-
 # ── Runtime configuration ────────────────────────────────────────────────────
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
@@ -100,3 +108,20 @@ ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     NABAT_SCOPE_STATE_PATH=/var/lib/nabat-scope/mattermost_scope.json
 
 ENTRYPOINT ["/app/entrypoint.sh"]
+
+# =============================================================================
+# Offline gate — validation, not compilation
+# =============================================================================
+# The same suite CI and verify.sh run, but against the image layout: the vault
+# at /workspace/vault and the config at /app/config.yaml. That layout check is
+# the one thing CI's checkout run cannot cover, so it stays — just off the
+# deploy path. Build it when you want the proof:
+#
+#     docker build --target gate -t nabat-scrum-agent:gate .
+#
+# `docker compose build` stops at `runtime`, which is why a routine deploy no
+# longer waits ~7 minutes for a suite CI already ran on the same commit.
+FROM runtime AS gate
+
+ARG GATE_JOBS=8
+RUN /app/run_offline_gate.sh /workspace/vault /workspace/vault/00_Agent_System/skills "${GATE_JOBS}"

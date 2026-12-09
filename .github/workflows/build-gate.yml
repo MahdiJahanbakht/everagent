@@ -1,17 +1,18 @@
 # Offline build gate.
 #
-# Mirrors the contract gate that the Dockerfile runs before the image is
-# usable (`RUN cd .../tasklib && python3 -m unittest ... && cli.py templates
-# verify --all --strict`). That gate is the only thing that catches layout
-# drift between the repo checkout, where `config.yaml` sits next to `vault/`,
-# and the image, where the vault is at /workspace/vault and the config at
-# /app/config.yaml — the re-land in 583d929 reached main with a red gate
-# because nothing ran it outside `docker compose build`.
+# Runs `nabat-scrum-agent/run_offline_gate.sh`: the tasklib and sprint-lifecycle
+# suites plus `cli.py templates verify --all --strict`, sharded across cores.
+# The Dockerfile's gate stage and verify.sh call the same script, so "green"
+# means the same thing in all three places.
+#
+# This job covers the repo checkout layout, where `config.yaml` sits next to
+# `vault/`. The image layout (/workspace/vault, /app/config.yaml) is covered by
+# the gate stage, which is built on demand rather than by `docker compose
+# build`; that is the one thing CI cannot reach.
 #
 # The job stops at the suite rather than building the image: the build needs
-# the corporate base image (docker.arvancloud.ir) and the glab release, which
-# GitHub-hosted runners cannot reach. Everything the gate asserts is covered
-# by the units and the artifact contracts below.
+# the corporate base image (docker.arvancloud.ir), the Nexus PyPI mirror and the
+# glab release, which GitHub-hosted runners cannot reach.
 
 name: Build gate
 
@@ -43,13 +44,8 @@ jobs:
         run: git --version
 
       - name: Unit suites and strict template verification
-        working-directory: nabat-scrum-agent/vault/00_Agent_System/skills/tasklib
-        run: |
-          python -m unittest discover -s . -p 'test_*.py'
-          cd ../sprint-lifecycle
-          python -m unittest discover -s . -p 'test_*.py'
-          cd ../tasklib
-          python cli.py templates verify --all --strict --vault "$PWD/../../.."
+        working-directory: nabat-scrum-agent
+        run: ./run_offline_gate.sh "$PWD/vault" "$PWD/vault/00_Agent_System/skills" "$(nproc)"
 
       - name: Language policy is present and linked
         run: |

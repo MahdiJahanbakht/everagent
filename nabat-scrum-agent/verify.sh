@@ -561,23 +561,26 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "tasks" ]]
         fail "Task helper runtime missing at ${TASKS_SKILLS}/tasklib"
     fi
 
-    # ── Unit suites (hard fail) ─────────────────────────────────────────────
-    for suite in tasklib sprint-lifecycle; do
-        if suite_output=$("${TASKS_PYTHON}" -m unittest discover -s "${TASKS_SKILLS}/${suite}" -p 'test_*.py' 2>&1); then
-            pass "Unit suite green: ${suite}"
+    # ── Offline gate (hard fail) ────────────────────────────────────────────
+    # Unit suites (both discover targets) and the strict artifact validation in
+    # one call, because the Dockerfile gate stage and CI run the same script:
+    # one command list, one meaning of "green". It shards the suite across
+    # cores, so this costs ~1.5 minutes instead of ~7.
+    GATE_SCRIPT="${GATE_SCRIPT:-$(dirname "$0")/run_offline_gate.sh}"
+    GATE_JOBS="${GATE_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+    GATE_OUTPUT=""
+    if [ -f "${GATE_SCRIPT}" ]; then
+        if GATE_OUTPUT=$(PYTHON_BIN="${TASKS_PYTHON}" \
+                "${GATE_SCRIPT}" "${TASKS_VAULT}" "${TASKS_SKILLS}" "${GATE_JOBS}" 2>&1); then
+            pass "Offline gate green: tasklib + sprint-lifecycle suites, templates verify --all --strict"
         else
-            fail "Unit suite failed: ${suite}"
-            printf '%s\n' "${suite_output}" | tail -n 20
+            fail "Offline gate failed"
         fi
-    done
-
-    # ── Strict artifact validation, offline (hard fail) ─────────────────────
-    if templates_output=$("${TASKS_PYTHON}" "${TASKS_CLI}" templates verify --all --strict \
-            --vault "${TASKS_VAULT}" 2>&1); then
-        pass "templates verify --all --strict passed (contracts and live artifacts)"
     else
-        fail "templates verify --all --strict failed"
-        printf '%s\n' "${templates_output}" | tail -n 5
+        fail "Offline gate script missing at ${GATE_SCRIPT}"
+    fi
+    if [ -n "${GATE_OUTPUT}" ]; then
+        printf '%s\n' "${GATE_OUTPUT}" | sed 's/^/      /' | tail -n 20
     fi
 
     # ── Single-writer static check (hard fail) ──────────────────────────────

@@ -1,0 +1,17 @@
+# Build context filter.
+#
+# Two rules with teeth: never ship local secrets, and keep bytecode out of the
+# context. The vault is the largest thing here (11MB, ~7MB of it __pycache__
+# that any local run regenerates); .pyc headers carry the source mtime, so a
+# vault sync rewrites them and invalidates the COPY layers even when no readable
+# file changed.
+#
+# certs/ is deliberately NOT excluded: certs/company-ca.crt is baked into the
+# image by the Dockerfile even though it is gitignored per environment.
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/

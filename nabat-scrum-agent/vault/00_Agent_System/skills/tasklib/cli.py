@@ -12,10 +12,12 @@ neither.
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import sys
 import traceback
 from pathlib import Path
+from types import ModuleType
 
 if __package__ in (None, ""):  # executed as a script: make the package importable
     _skills = str(Path(__file__).resolve().parent.parent)
@@ -23,29 +25,59 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
         sys.path.insert(0, _skills)
 
 from tasklib import diagnostics, envelope, manifest, paths
-from tasklib.commands import adhoc as adhoc_commands
-from tasklib.commands import capacity as capacity_commands
-from tasklib.commands import carry as carry_commands
-from tasklib.commands import consent as consent_commands
-from tasklib.commands import dedup as dedup_commands
-from tasklib.commands import draft as draft_commands
-from tasklib.commands import feature as feature_commands
-from tasklib.commands import metrics as metrics_commands
-from tasklib.commands import faults as faults_commands
-from tasklib.commands import peer as peer_commands
-from tasklib.commands import pending as pending_commands
-from tasklib.commands import plan as plan_commands
-from tasklib.commands import review as review_commands
-from tasklib.commands import scheduler as scheduler_commands
-from tasklib.commands import tick as tick_commands
-from tasklib.commands import submit as submit_commands
-from tasklib.commands import task as task_commands
-from tasklib.commands import template_ingest as template_commands
-from tasklib.commands import template_verify as templates_commands
-from tasklib.commands import write as write_commands
 from tasklib.errors import TaskError, UsageError
 
 PROG = "tasklib"
+
+
+class _LazyCommandModule:
+    """Import a command module the first time dispatch touches it.
+
+    Every CLI invocation is a fresh process — the agent shells out to this file
+    at runtime and the unit suite spawns one subprocess per assertion. Importing
+    all twenty command modules eagerly charged each start for modules the
+    command never used: about 65ms of a 125ms run, mostly requests/urllib3
+    pulled in through the Jira transport. Dispatch still reads these names
+    exactly as if they were modules, so call sites are unchanged.
+    """
+
+    __slots__ = ("_name", "_module")
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._module: ModuleType | None = None
+
+    def __getattr__(self, item: str):
+        module = self._module
+        if module is None:
+            module = importlib.import_module(f"tasklib.commands.{self._name}")
+            self._module = module
+        return getattr(module, item)
+
+    def __repr__(self) -> str:  # keep tracebacks readable
+        return f"<lazy tasklib.commands.{self._name}>"
+
+
+adhoc_commands = _LazyCommandModule("adhoc")
+capacity_commands = _LazyCommandModule("capacity")
+carry_commands = _LazyCommandModule("carry")
+consent_commands = _LazyCommandModule("consent")
+dedup_commands = _LazyCommandModule("dedup")
+draft_commands = _LazyCommandModule("draft")
+feature_commands = _LazyCommandModule("feature")
+metrics_commands = _LazyCommandModule("metrics")
+faults_commands = _LazyCommandModule("faults")
+peer_commands = _LazyCommandModule("peer")
+pending_commands = _LazyCommandModule("pending")
+plan_commands = _LazyCommandModule("plan")
+review_commands = _LazyCommandModule("review")
+scheduler_commands = _LazyCommandModule("scheduler")
+tick_commands = _LazyCommandModule("tick")
+submit_commands = _LazyCommandModule("submit")
+task_commands = _LazyCommandModule("task")
+template_commands = _LazyCommandModule("template_ingest")
+templates_commands = _LazyCommandModule("template_verify")
+write_commands = _LazyCommandModule("write")
 
 
 class Parser(argparse.ArgumentParser):

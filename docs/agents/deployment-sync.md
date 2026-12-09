@@ -9,8 +9,8 @@ and the vault (`nabat/nabat-knowledge`).
 - `everagent` `main` contains the change and matches `origin/main`.
 - The image was built from the committed files. A change to anything the
   Dockerfile copies needs a rebuild: `Dockerfile`, `entrypoint.sh`, `verify.sh`,
-  `config.yaml`, `requirements.txt`, `mattermost_scope.py`,
-  `sync_keycloak_team.py`, `certs/`, `vault/`.
+  `run_offline_gate.sh`, `config.yaml`, `requirements.txt`,
+  `mattermost_scope.py`, `sync_keycloak_team.py`, `certs/`, `vault/`.
 - The running container was recreated from that image.
 - `nabat/nabat-knowledge` `main` contains the vault content under
   `nabat-scrum-agent/vault/`, and the live vault is clean at `origin/main`.
@@ -56,6 +56,15 @@ the feature switch with `git checkout`: it is not tracked, so re-run
    cd nabat-scrum-agent
    docker compose build
    docker compose up -d --force-recreate
+   ```
+
+   `docker compose build` stops at the `runtime` target: the 845-test suite is a
+   `gate` stage that CI and `verify.sh` run, so it is not on the deploy path.
+   Build it explicitly when you want the image-layout proof (a few seconds when
+   everything else is warm, ~90s cold):
+
+   ```bash
+   docker build --target gate -t nabat-scrum-agent:gate .
    ```
 
    Done when `docker inspect` reports `healthy` and the image ID of the

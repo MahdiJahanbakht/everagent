@@ -40,6 +40,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # The gate stage (the 845-test suite) is validation, not compilation: CI
+      # and verify.sh run it. Building it here cost ~7 minutes per deploy.
+      target: runtime
     container_name: nabat-scrum-agent
     restart: unless-stopped
     depends_on:

@@ -24,19 +24,36 @@ See [VERIFICATION.md](VERIFICATION.md) for the full verification checklist.
 
 ## Troubleshooting
 
-### `docker compose build` fails downloading `glab` (HTTP 403)
+### A build used to fail downloading `glab` (HTTP 403)
 
-If the build stops at the `glab` download step with a `403`, the build host is being blocked from `gitlab.com` (for example, by a country/IP block). Keep the Dockerfile's apt layer unchanged: the base image already includes OS `tzdata`, and adding it again changes an earlier layer, invalidating the cached `glab` layer and forcing the blocked download. `tzdata` remains in `requirements.txt` so Python's `zoneinfo` can still resolve zones such as `Asia/Tehran`.
+It no longer downloads anything: `glab` is installed from the Debian archive the
+base image already uses. `gitlab.com` is blocked from this network (Cloudflare
+1009), and the old release download only worked while its layer stayed cached —
+which made a clean build impossible and made an unrelated Dockerfile edit fail.
+
+### `docker compose build` is fast; the test suite is not
+
+`docker compose build` builds the `runtime` target and stops there. The 845-test
+suite lives in the `gate` stage, because it is validation rather than part of
+the artifact, and CI plus `verify.sh` both run it. Build it when you want the
+image-layout proof:
+
+```bash
+docker build --target gate -t nabat-scrum-agent:gate .
+```
+
 
 ## Architecture
 
 ```
 nabat-scrum-agent/
-├── Dockerfile                    # Container image with glab, git, CA trust
+├── Dockerfile                    # Multi-stage image: runtime, plus a gate stage
+├── .dockerignore                 # Keeps secrets and bytecode out of the context
 ├── entrypoint.sh                 # Startup: CA, git auth, vault clone, hermes
 ├── docker-compose.yml            # PoC orchestration
 ├── config.yaml                   # Hermes: LLM, MCP, documentation-only RBAC notes, cron
 ├── .env.example                  # Required environment variables
+├── run_offline_gate.sh           # Offline suite: Dockerfile gate, verify.sh, CI
 ├── verify.sh                     # Automated smoke tests
 ├── VERIFICATION.md               # Manual verification checklist
 ├── certs/                        # Corporate CA certificate
