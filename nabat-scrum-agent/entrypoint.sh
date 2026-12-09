@@ -111,14 +111,21 @@ else
     log "OBSIDIAN_GIT_REPO_URL not set — using baked-in vault scaffold"
 fi
 
-# Auto-scaffold missing starter structure for new/empty vault repos (never overwrites existing files)
+# Auto-scaffold missing starter structure for new/empty vault repos (never
+# overwrites existing files). Stage only paths the scaffold provides: the live
+# vault also holds runtime state (Drafts, reports, locks) that must never be
+# swept into a scaffold commit by `git add -A`.
 if [ -d "/app/vault-scaffold" ]; then
     cp -rn /app/vault-scaffold/. "${VAULT_PATH}/" 2>/dev/null || true
-    if [ -d "${VAULT_PATH}/.git" ] && [ -n "$(git -C "${VAULT_PATH}" status --porcelain)" ]; then
-        log "Auto-scaffolding missing vault files and pushing to origin..."
-        git -C "${VAULT_PATH}" add -A
-        git -C "${VAULT_PATH}" commit -m "chore: auto-scaffold Nabat-Scrum-Agent vault structure" --quiet || true
-        git -C "${VAULT_PATH}" push --quiet || log "Warning: could not push scaffolded vault files to origin"
+    if [ -d "${VAULT_PATH}/.git" ]; then
+        while IFS= read -r rel; do
+            [ -e "${VAULT_PATH}/${rel}" ] && git -C "${VAULT_PATH}" add -- "${rel}"
+        done < <(cd /app/vault-scaffold && find . -type f | sed 's|^\./||')
+        if ! git -C "${VAULT_PATH}" diff --cached --quiet; then
+            log "Auto-scaffolding missing vault files and pushing to origin..."
+            git -C "${VAULT_PATH}" commit -m "chore: auto-scaffold Nabat-Scrum-Agent vault structure" --quiet || true
+            git -C "${VAULT_PATH}" push --quiet || log "Warning: could not push scaffolded vault files to origin"
+        fi
     fi
 fi
 

@@ -18,7 +18,8 @@ and the vault (`nabat/nabat-knowledge`).
 Runtime-only vault files stay out of this mirror: `01_Sprints/sprint-registry.yaml`
 (sprint state), `01_Sprints/.task-feature.yaml` (the admin-written feature
 switch, intentionally uncommitted per D16), `01_Sprints/.scheduler-state.yaml`
-(tick bookkeeping), every `.locks/` directory (`01_Sprints/.locks/`,
+(tick bookkeeping), `01_Sprints/<sprint>/drafts/` (per-user Drafts), every
+`.locks/` directory (`01_Sprints/.locks/`,
 `01_Sprints/<sprint>/planning/.locks/`, `02_Daily_Reports/team-metrics/.locks/`)
 together with the `*.lock` files written beside a locked record, and
 `02_Daily_Reports/` (generated reports) and `__pycache__/`. Do not restore
