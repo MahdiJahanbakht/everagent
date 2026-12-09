@@ -72,16 +72,25 @@ import pathlib
 
 import yaml
 
+host = os.environ["GITLAB_HOST"]
+proto = os.environ.get("GITLAB_PROTO") or "https"
+token = os.environ["GITLAB_TOKEN"]
 path = pathlib.Path(os.environ["HOME"], ".config", "glab-cli", "config.yml")
+data = {}
 if path.is_file():
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    hosts = data.get("hosts")
-    if isinstance(hosts, dict) and "gitlab.com" in hosts:
-        del hosts["gitlab.com"]
-        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+hosts = data.get("hosts")
+if not isinstance(hosts, dict):
+    hosts = {}
+hosts.pop("gitlab.com", None)
+entry = hosts.get(host) if isinstance(hosts.get(host), dict) else {}
+entry.update({"api_protocol": proto, "api_host": host, "token": token})
+hosts[host] = entry
+data["hosts"] = hosts
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+os.chmod(path, 0o600)
 PY
-    printf '%s\n' "${GITLAB_TOKEN}" | glab auth login --hostname "${GITLAB_HOST}" --stdin >/dev/null 2>&1 \
-        || log "WARNING: glab auth login failed; GITLAB_TOKEN remains the fallback"
     log "glab configured for ${GITLAB_HOST} (${GITLAB_PROTO:-https})"
 fi
 
