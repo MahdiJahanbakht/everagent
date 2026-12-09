@@ -286,13 +286,31 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "glab" ]];
     fi
 
     # Test API connectivity
-    GITLAB_HOST=$(echo "${GITLAB_BASE_URL:-}" | sed -n 's|https://\([^/]*\).*|\1|p')
+    GITLAB_HOST=$(echo "${GITLAB_BASE_URL:-}" | sed -e 's|^https\?://||' -e 's|/.*||')
     if [ -n "${GITLAB_HOST}" ]; then
         if curl -fsSk --max-time 10 "https://${GITLAB_HOST}/api/v4/version" \
             -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" >/dev/null 2>&1; then
             pass "GitLab API is reachable and authenticated"
         else
             fail "GitLab API unreachable or auth failed at ${GITLAB_HOST}"
+        fi
+
+        if [ "$(glab config get host 2>/dev/null)" = "${GITLAB_HOST}" ]; then
+            pass "glab default host is ${GITLAB_HOST}"
+        else
+            fail "glab default host is not ${GITLAB_HOST}"
+        fi
+
+        if [ "$(glab config get check_update 2>/dev/null)" = "false" ]; then
+            pass "glab update check is disabled (no gitlab.com call)"
+        else
+            fail "glab update check still calls gitlab.com"
+        fi
+
+        if glab auth status --hostname "${GITLAB_HOST}" >/dev/null 2>&1; then
+            pass "glab is authenticated to ${GITLAB_HOST}"
+        else
+            fail "glab is not authenticated to ${GITLAB_HOST}"
         fi
     fi
 fi

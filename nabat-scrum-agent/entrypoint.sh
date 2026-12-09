@@ -59,9 +59,29 @@ if [ -n "${GITLAB_TOKEN:-}" ] && [ -n "${GITLAB_BASE_URL:-}" ]; then
     echo "${GITLAB_PROTO:-https}://oauth2:${GITLAB_TOKEN}@${GITLAB_HOST}" >> /tmp/.git-credentials
     export GITLAB_TOKEN
     export GITLAB_HOST
-    # Configure glab
+    # Configure glab. The update check and a stale gitlab.com login both make
+    # glab call gitlab.com, which is blocked from this network; pin the
+    # internal host, disable the check, and drop the stale entry.
     glab config set -g host "${GITLAB_HOST}" 2>/dev/null || true
     glab config set -g api_protocol "${GITLAB_PROTO:-https}" 2>/dev/null || true
+    glab config set -g git_protocol https 2>/dev/null || true
+    glab config set -g check_update false 2>/dev/null || true
+    python3 - <<'PY'
+import os
+import pathlib
+
+import yaml
+
+path = pathlib.Path(os.environ["HOME"], ".config", "glab-cli", "config.yml")
+if path.is_file():
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    hosts = data.get("hosts")
+    if isinstance(hosts, dict) and "gitlab.com" in hosts:
+        del hosts["gitlab.com"]
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+PY
+    printf '%s\n' "${GITLAB_TOKEN}" | glab auth login --hostname "${GITLAB_HOST}" --stdin >/dev/null 2>&1 \
+        || log "WARNING: glab auth login failed; GITLAB_TOKEN remains the fallback"
     log "glab configured for ${GITLAB_HOST} (${GITLAB_PROTO:-https})"
 fi
 
