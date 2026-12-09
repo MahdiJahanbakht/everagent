@@ -24,7 +24,7 @@ if __package__ in (None, ""):  # executed as a script: make the package importab
     if _skills not in sys.path:
         sys.path.insert(0, _skills)
 
-from tasklib import diagnostics, envelope, manifest, paths
+from tasklib import diagnostics, envelope, manifest, paths, rbac
 from tasklib.errors import TaskError, UsageError
 
 PROG = "tasklib"
@@ -1272,6 +1272,11 @@ def _allowed_commands(skill: str) -> set[str]:
 
 def dispatch(args: argparse.Namespace) -> envelope.Envelope:
     vault = paths.resolve_vault(args.vault)
+    if hasattr(args, "actor"):
+        # Bind the command's actor to the gateway-authenticated sender before
+        # any command sees it. Hermes sets HERMES_SESSION_USER_NAME for every
+        # chat turn; a scheduled run has none and keeps its explicit actor.
+        args.actor = rbac.bind_actor(args.actor)
     from tasklib import feature as feature_engine
 
     feature_engine.install_transport_guard(vault)

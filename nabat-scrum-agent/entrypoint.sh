@@ -331,10 +331,31 @@ fi
 # Populate team-mapping.yaml from the Mattermost team directory. Mattermost
 # carries the Keycloak-provisioned username, so one handle covers Jira, GitLab
 # and Mattermost. The script preserves manual roles/hours and drops the
-# scaffold's example people. Non-fatal: the agent falls back to the file on disk.
+# scaffold's example people.
+#
+# Identity is mandatory: the agent must never start on the scaffold. Retry a few
+# times so a Mattermost that is still starting does not leave the vault on
+# defaults; if the sync cannot run but the on-disk mapping is already real,
+# startup may continue. A missing/empty/scaffold mapping is fatal.
 if [ -n "${MATTERMOST_URL:-}" ] && [ -n "${MATTERMOST_TOKEN:-}" ] && [ -n "${MM_TEAM_NAME:-}" ]; then
-    python3 /app/sync_mattermost_team.py --commit \
-        || log "WARNING: Mattermost team sync failed; using existing team-mapping.yaml"
+    synced=false
+    for attempt in 1 2 3; do
+        if python3 /app/sync_mattermost_team.py --commit; then
+            synced=true
+            break
+        fi
+        log "WARNING: Mattermost team sync failed (attempt ${attempt}/3)"
+        sleep 2
+    done
+    if [ "$synced" != "true" ]; then
+        log "WARNING: Mattermost team sync did not complete; validating the on-disk mapping"
+    fi
+else
+    log "WARNING: Mattermost identity sync is not configured; validating the on-disk mapping"
+fi
+if ! python3 /app/sync_mattermost_team.py --check; then
+    log "ERROR: team-mapping.yaml is still empty or the scaffold; refusing to start the agent with default identities"
+    exit 1
 fi
 
 # Register default cron schedules if not already present.

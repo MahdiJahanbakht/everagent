@@ -52,7 +52,15 @@ ENVELOPE_FIELDS = [
     "dry_run",
 ]
 
-CLEAN_ENV_KEYS = ("MM_ADMIN_USERS", "VAULT_PATH", "SPRINT_REGISTRY")
+CLEAN_ENV_KEYS = (
+    "MM_ADMIN_USERS",
+    "VAULT_PATH",
+    "SPRINT_REGISTRY",
+    # When the suite runs inside a Hermes terminal tool call, the gateway
+    # exports the chat sender. Tests drive many actors, so drop it and let each
+    # identity-binding test set it explicitly.
+    "HERMES_SESSION_USER_NAME",
+)
 
 
 class CliTestCase(unittest.TestCase):

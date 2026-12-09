@@ -31,10 +31,21 @@ approves on its own.** Silence is not consent.
 
 ## Step 0 — admin guard (always first)
 
-Resolve the sender's Mattermost username: strip one leading `@`, trim
-whitespace, and compare case-insensitively. **`MM_ADMIN_USERS` is the sole
-authority.** A `role: admin` field in `team-mapping.yaml` is descriptive and
-grants nothing.
+Resolve the sender from the gateway, never from a guess. Hermes exports the
+authenticated sender of the current chat turn as `HERMES_SESSION_USER_NAME`;
+strip one leading `@` and use it as `--actor`/`--admin`:
+
+```bash
+ACTOR="${HERMES_SESSION_USER_NAME#@}"
+```
+
+Re-run this guard on every message, including while a batch is open. A previous
+turn's identity, `config.yaml`, `MM_ADMIN_USERS` order, and
+`team-mapping.yaml` are never evidence of who is speaking. An empty
+`HERMES_SESSION_USER_NAME` means a scheduled/service run, not a manager.
+
+**`MM_ADMIN_USERS` is the sole authority.** A `role: admin` field in
+`team-mapping.yaml` is descriptive and grants nothing.
 
 - **Listed in `MM_ADMIN_USERS`** — continue. A manager decision is private and
   is delivered by DM; never post it in a team channel.
@@ -42,10 +53,12 @@ grants nothing.
   ادمین بخواهید درباره اش تصمیم بگیرد." Then stop. Do not run `dedup decide`, do not read another
   developer's Draft, and do not reveal candidate details.
 
-The helper re-checks `MM_ADMIN_USERS` under the lock. Your guard is the user
-experience, not the enforcement. Self-decision exclusion and the two-admin
-deadlock are enforced for peer decisions now; the review and carry flows add
-their own checks in later tickets.
+The helper re-checks `MM_ADMIN_USERS` under the lock and refuses an `--actor`
+that differs from `HERMES_SESSION_USER_NAME` (`UNAUTHORIZED`,
+`details.reason: actor_mismatch`). Your guard is the user experience, not the
+enforcement. Self-decision exclusion and the two-admin deadlock are enforced for
+peer decisions now; the review and carry flows add their own checks in later
+tickets.
 
 ## Commands
 
@@ -608,7 +621,10 @@ ask an admin to retry the transition or edit the log.
   cannot. Do not tell the developer to retry.
 - `DEDUP_LOG_CORRUPT` — the dedup log failed its hash-chain check. Nothing was
   written; escalate the file to an operator and never repair it by hand.
-- `UNAUTHORIZED` — the sender is not in `MM_ADMIN_USERS`; give one refusal.
+- `UNAUTHORIZED` — the sender is not in `MM_ADMIN_USERS`, or the command named
+  an actor that differs from `HERMES_SESSION_USER_NAME`
+  (`details.reason: actor_mismatch`). Give one refusal; for a mismatch, re-run
+  Step 0 and use the authenticated sender, never the mismatched name.
 - `NOT_AUTHORIZED` — a manager metrics query, `metrics show`, or `metrics sync`
   was attempted by a non-admin/non-scheduler; give one refusal and do not retry.
 - `SNAPSHOT_ALREADY_WRITTEN` — the sprint snapshot is immutable and already

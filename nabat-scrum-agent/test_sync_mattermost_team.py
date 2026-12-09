@@ -1,6 +1,10 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 import sync_mattermost_team as smt
 
@@ -64,6 +68,53 @@ class TestSyncMattermostTeam(unittest.TestCase):
     def test_sync_skips_when_mattermost_unset(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(smt.sync(commit=False))
+
+    def test_mapping_with_only_scaffold_is_not_populated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "team-mapping.yaml"
+            path.write_text(
+                yaml.safe_dump(
+                    {
+                        "developers": [
+                            {
+                                "name": "Jane Doe",
+                                "username": "jane.doe",
+                                "preferred_dm_hours": "09:00-17:00",
+                                "role": "developer",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertFalse(smt.mapping_is_populated(path))
+
+    def test_mapping_with_a_real_person_is_populated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "team-mapping.yaml"
+            path.write_text(
+                yaml.safe_dump(
+                    {
+                        "developers": [
+                            {
+                                "name": "Ali Mehrabani",
+                                "username": "a.mehrabani",
+                                "preferred_dm_hours": "09:00-17:00",
+                                "role": "developer",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(smt.mapping_is_populated(path))
+
+    def test_missing_or_empty_mapping_is_not_populated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(smt.mapping_is_populated(Path(tmp) / "missing.yaml"))
+            empty = Path(tmp) / "empty.yaml"
+            empty.write_text("developers: []\n", encoding="utf-8")
+            self.assertFalse(smt.mapping_is_populated(empty))
 
 
 if __name__ == "__main__":

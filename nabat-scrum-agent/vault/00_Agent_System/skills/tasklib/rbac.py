@@ -10,9 +10,49 @@ from __future__ import annotations
 import os
 from typing import Any, Iterable, Mapping, Sequence
 
+# Hermes exports the authenticated sender of the current gateway turn to every
+# tool subprocess. It is the only trustworthy source for "who am I talking to";
+# MM_ADMIN_USERS, config.yaml, team-mapping.yaml and the previous turn are not.
+SESSION_ACTOR_ENV = "HERMES_SESSION_USER_NAME"
+
 
 def normalize(actor: str | None) -> str:
     return str(actor or "").strip().lstrip("@").strip().lower()
+
+
+def session_actor(env: dict[str, str] | None = None) -> str:
+    """The gateway-authenticated sender of this turn, or ``""`` off-platform."""
+    source = env if env is not None else os.environ
+    return normalize(source.get(SESSION_ACTOR_ENV) or "")
+
+
+def bind_actor(actor: str | None, env: dict[str, str] | None = None) -> str:
+    """Bind a caller-supplied actor to the gateway-authenticated sender.
+
+    A chat turn may omit ``--actor`` (the helper fills in the sender) but it may
+    never name a different person or a service actor. A scheduled or CLI run has
+    no session sender and keeps the old behaviour. The model cannot be trusted
+    to copy the sender correctly, so this is the enforcement behind the skill's
+    identity guard.
+    """
+    session = session_actor(env)
+    if not session:
+        return normalize(actor)
+    candidate = normalize(actor)
+    if not candidate:
+        return session
+    if candidate != session:
+        from .errors import Unauthorized
+
+        raise Unauthorized(
+            "the actor must be the sender of this conversation",
+            details={
+                "reason": "actor_mismatch",
+                "actor": candidate,
+                "session_actor": session,
+            },
+        )
+    return session
 
 
 def admins(env: dict[str, str] | None = None) -> list[str]:

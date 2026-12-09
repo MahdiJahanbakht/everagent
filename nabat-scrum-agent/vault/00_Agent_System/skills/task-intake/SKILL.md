@@ -41,14 +41,31 @@ developer must consent again.
 
 ## Step 0 — identity guard (always first)
 
-Before any other step, resolve the sender's Mattermost username (strip a leading
-`@`, ignore case). The team mapping is `00_Agent_System/team-mapping.yaml`; the
-team uses Keycloak SSO, so an entry's `username` is the stable identity shared
-by Jira, GitLab, and Mattermost. An older entry may carry only
-`mattermost_username`; treat it the same.
+Resolve the sender from the gateway, never from a guess. Hermes exports the
+authenticated sender of the current chat turn as `HERMES_SESSION_USER_NAME` in
+every shell the helper runs in. Read it there and strip one leading `@`:
 
-- **Mapped developer** — continue. The helper records the sender as the Draft
-  owner and `developer`.
+```bash
+ACTOR="${HERMES_SESSION_USER_NAME#@}"
+```
+
+- Use `ACTOR` verbatim as `--actor`, and as `--developer` only for self intake.
+- **Re-run this guard on every message**, including while a question is open and
+  when an earlier turn already named a person. A previous turn's identity, the
+  sprint registry's `created_by`, the `MM_ADMIN_USERS` list, `config.yaml`, and
+  the order of entries in `team-mapping.yaml` are **never** evidence of who is
+  speaking.
+- **Empty `HERMES_SESSION_USER_NAME`** means this is not a chat turn (a
+  scheduled or service run). Do not open or answer a Draft from it; stop and
+  wait for a human-triggered turn.
+
+Then match `ACTOR` against `00_Agent_System/team-mapping.yaml`. The team uses
+Keycloak SSO, so an entry's `username` is the stable identity shared by Jira,
+GitLab, and Mattermost. An older entry may carry only `mattermost_username`;
+treat it the same.
+
+- **Mapped developer** — continue. The helper records `ACTOR` as the Draft owner
+  and `developer`.
 - **Admin in `MM_ADMIN_USERS`** — recognized even when absent from the team
   mapping. An admin may read or initialize another mapped developer's Draft
   with `--developer <username>`. An admin who is not in the team mapping cannot
@@ -62,7 +79,9 @@ The mapping is descriptive for ownership only. Never treat `role: admin` in
 `team-mapping.yaml` as permission: `MM_ADMIN_USERS` is the sole admin authority.
 Never edit `team-mapping.yaml` to add the sender; only an admin does that.
 
-The helper re-checks identity under the record lock. Your guard is the user
+The helper re-checks identity under the record lock and refuses an
+`--actor` that differs from `HERMES_SESSION_USER_NAME`
+(`UNAUTHORIZED`, `details.reason: actor_mismatch`). Your guard is the user
 experience, not the enforcement.
 
 ## Commands
@@ -71,7 +90,8 @@ Helper: `python3 /workspace/vault/00_Agent_System/skills/task-intake/helper.py`
 
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`; the helper falls back to it. Read the one JSON envelope on stdout;
-logs are on stderr.
+logs are on stderr. Every `<sender>` below is `$HERMES_SESSION_USER_NAME` from
+Step 0, never a name recalled from the conversation or copied from configuration.
 
 | Intent | Command |
 |---|---|
@@ -576,6 +596,9 @@ to a team channel.
   - `details.reason: not_the_assignee` — only the assignee may confirm or
     request a change to a manager-seeded task; an admin may seed but does not
     confirm on the assignee's behalf.
+  - `details.reason: actor_mismatch` — the command named a different person
+    than the authenticated sender. Re-run Step 0, use
+    `$HERMES_SESSION_USER_NAME`, and do not retry with the same wrong name.
 - `NOT_AUTHORIZED` — `my metrics` was asked for another developer. Say the
   self-view is private and point an admin to `metrics show`; do not retry.
 - `FEATURE_DISABLED` — say the task flow is not enabled yet and no file was
@@ -683,6 +706,10 @@ to a team channel.
 
 ## Rules
 
+- **The sender comes from the gateway.** Read
+  `HERMES_SESSION_USER_NAME` on every turn and pass it as `--actor`. Never infer
+  the speaker from `MM_ADMIN_USERS`, `config.yaml`, `team-mapping.yaml`, a
+  sprint's `created_by`, a DM target list, or an earlier turn.
 - **Never hand-edit a Draft.** The frontmatter is canonical and the body is
   generated; a hand edit is overwritten and can return `DRAFT_INVALID`.
 - **Never hand-edit `team-mapping.yaml`, the sprint registry, or

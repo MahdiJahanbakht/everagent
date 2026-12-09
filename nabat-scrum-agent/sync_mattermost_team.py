@@ -147,6 +147,23 @@ def build_mapping(
     return {"developers": developers}
 
 
+def mapping_is_populated(path: Path) -> bool:
+    """True when the mapping holds at least one real person, not the scaffold."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    for entry in data.get("developers") or []:
+        if not isinstance(entry, dict):
+            continue
+        handle = str(
+            entry.get("mattermost_username") or entry.get("username") or ""
+        ).strip()
+        if handle and not _is_placeholder(entry, handle):
+            return True
+    return False
+
+
 def sync(commit: bool = False) -> bool:
     base = os.environ.get("MATTERMOST_URL", "").strip().rstrip("/")
     token = os.environ.get("MATTERMOST_TOKEN", "").strip() or os.environ.get(
@@ -211,9 +228,32 @@ def sync(commit: bool = False) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync team-mapping.yaml from Mattermost.")
     parser.add_argument("--commit", action="store_true", help="Git commit and push vault changes.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Exit nonzero when the mapping is missing, empty, or still the scaffold.",
+    )
     args = parser.parse_args()
+
+    if args.check:
+        vault_path = Path(os.environ.get("VAULT_PATH", "/workspace/vault"))
+        mapping_path = vault_path / "00_Agent_System" / "team-mapping.yaml"
+        if not mapping_is_populated(mapping_path):
+            print(
+                f"[mm-team-sync] ERROR: {mapping_path} is missing, empty, or still "
+                "the scaffold; the agent has no real identities",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"[mm-team-sync] {mapping_path} is populated.")
+        return 0
+
     commit = args.commit or os.environ.get("MATTERMOST_SYNC_GIT_COMMIT", "false").lower() == "true"
-    sync(commit=commit)
+    try:
+        sync(commit=commit)
+    except Exception as exc:  # network/permission failure: let the caller retry
+        print(f"[mm-team-sync] ERROR: sync failed: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
