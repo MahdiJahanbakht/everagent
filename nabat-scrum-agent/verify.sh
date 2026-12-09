@@ -504,10 +504,10 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "llm" ]]; 
         pass "Runtime config model is rendered from LITELLM_MODEL"
     fi
 
-    if python3 -c "import yaml; d = yaml.safe_load(open('/home/hermes/.hermes/config.yaml')); fb = d.get('fallback_model') or {}; raise SystemExit(0 if fb.get('model') == 'qwen-chat' else 1)" 2>/dev/null; then
-        pass "Fallback model is qwen-chat"
+    if python3 -c "import yaml; d = yaml.safe_load(open('/home/hermes/.hermes/config.yaml')); fb = d.get('fallback_providers') or d.get('fallback_model') or []; fb = [fb] if isinstance(fb, dict) else fb; raise SystemExit(0 if any(isinstance(e, dict) and e.get('model') == 'qwen-chat' for e in fb) else 1)" 2>/dev/null; then
+        pass "Fallback chain contains qwen-chat"
     else
-        fail "Fallback model is not qwen-chat"
+        fail "Fallback chain does not contain qwen-chat"
     fi
 fi
 
