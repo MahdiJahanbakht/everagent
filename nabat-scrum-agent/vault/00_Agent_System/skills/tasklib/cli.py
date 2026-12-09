@@ -65,6 +65,7 @@ consent_commands = _LazyCommandModule("consent")
 dedup_commands = _LazyCommandModule("dedup")
 draft_commands = _LazyCommandModule("draft")
 feature_commands = _LazyCommandModule("feature")
+identity_commands = _LazyCommandModule("identity")
 metrics_commands = _LazyCommandModule("metrics")
 faults_commands = _LazyCommandModule("faults")
 peer_commands = _LazyCommandModule("peer")
@@ -137,6 +138,18 @@ def _restrict_parser(parser: Parser, allowed: set[str]) -> None:
 def build_parser(skill: str | None = None) -> Parser:
     parser = Parser(prog=PROG, description="Deterministic helper runtime for the task flow.")
     root = parser.add_subparsers(dest="group", required=True)
+
+    whoami = root.add_parser(
+        "whoami", help="report the authenticated sender and their team mapping"
+    )
+    whoami.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+
+    admin = root.add_parser("admin", help="admin identity helpers")
+    admin_verbs = admin.add_subparsers(dest="verb", required=True)
+    admin_whoami = admin_verbs.add_parser(
+        "whoami", help="report the authenticated admin sender and their team mapping"
+    )
+    admin_whoami.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
 
     feature = root.add_parser("feature", help="read or change the feature switch")
     feature_verbs = feature.add_subparsers(dest="verb", required=True)
@@ -1280,6 +1293,11 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
     from tasklib import feature as feature_engine
 
     feature_engine.install_transport_guard(vault)
+
+    if args.group == "whoami":
+        return identity_commands.whoami(vault)
+    if args.group == "admin" and args.verb == "whoami":
+        return identity_commands.whoami(vault)
 
     if args.group == "feature" and args.verb == "show":
         return feature_commands.show(vault)

@@ -1,0 +1,93 @@
+# Manager review
+
+**Readiness gate.** The helper decides the active set: every mapped developer
+with a Draft plus every assignee named by a task or peer request. A mapped
+developer with no Draft or no tasks is `ready — no tasks` and needs no decision
+row. An active developer is ready only when capacity is `computed`, no
+intake/capacity/dedup question is pending, every submitted task is `ready`,
+dedup is settled, and the Draft is valid. An admin may `review exempt` a
+developer with a reason; the exemption lives in `planning/exemptions.yaml`.
+
+**Send moment.** Run `review open` when the last active developer becomes ready
+or at the T-1 fallback. The helper returns a scheduled `send_at` (09:00 the next
+day outside 08:00–19:00 sprint time) and posts nothing early. At 12:00 on the
+last working day before start it sends the ready subset; every not-ready
+developer is an exception and gets an individual admin DM payload. If nobody is
+ready, only a short notice is posted and no batch opens. Relay the schedule and
+the exceptions; do not promise a manager decision.
+
+**The report.** The helper posts one root message to the management channel and
+stores the exact text plus the message id and permalink in
+`01_Sprints/<Sprint>/planning/manager-review.md`. It refuses a second primary
+report for the same sprint. A later-ready developer gets a **supplemental**
+batch; never reopen the primary. The report carries the header totals, a
+per-developer capacity/consent block with a task table and flags, the
+exceptions, the six decision commands, and the consent deadline.
+
+**Accept.** `review accept --developer <dev>` verifies the stored plan version,
+capacity snapshot hash, and every task hash, then approves **every task in that
+batch** and records the consent bundle. A changed plan returns `STALE_PLAN` and
+approves nothing. `review accept-all` records one consent per developer and
+reports per-batch results. If an edit left the batch paused for overload, accept
+returns `OVERLOAD_CONSENT_REQUIRED` until the developer consents to the new plan
+version or the hours drop within capacity.
+
+**Edit.** `review edit` changes only content fields: `title`, `cause`,
+`proposed_solution`, `acceptance_criteria`, `hours_needed`. Identity and
+cross-draft fields (`id`, `assignee`, `creator`, `origin`, `phase`,
+`peer_request_id`, `carry`, `jira`) are rejected with `FIELD_NOT_EDITABLE`;
+reassignment is a cancel plus a new manager-assigned task. The helper takes the
+draft lock, validates the open batch, applies the value, bumps the revision,
+recomputes planned hours and (on an hours change) the capacity snapshot,
+re-hashes the plan version, and audits `role: manager`. It returns
+`data.diff` (field, from, to, plan version before/after) and
+`data.developer_message` for the developer DM. **The developer does not
+re-approve**: the manager's edit becomes the plan accept will verify. Relay the
+diff and the `data.amendment` text into the report thread; the objection path is
+a developer DM, not a second consent. If the edited hours create or preserve an
+overload without a consent bound to the **new** plan version, the batch pauses
+in `overload_consent_required` and accept is refused until the developer
+consents or hours are reduced.
+
+**Send-back.** `review send-back` is whole-batch: every task in the open batch
+moves to `needs_refinement` with `manager_consent: sent_back`, the note and the
+retained round are recorded, and `data.developer_message` carries the note and
+round for the developer DM. The helper does not decide for the developer.
+Refinement returns the task to `drafting`/`ready`; the next `review open` for
+that developer opens the next numbered round.
+
+**Refinement cap.** `review.refinement_rounds` is separate from `review.round`.
+A send-back consumes one **refinement** (three per developer per sprint); an
+ad-hoc approval moves the consent round and consumes none. The first three
+send-backs are allowed. A **fourth** send-back is applied as the escalation and
+returns `REFINEMENT_CAP_REACHED`: it sets `review.escalated` with
+`escalation_reason: round_cap`, leaves the tasks in `needs_refinement`, records
+a `round_cap` exception, and keeps the batch open for the admin's final
+accept/edit/cancel. A later `review open` for that developer returns
+`ROUND_CAP_REACHED`; do not retry it. Accept the escalated batch, edit it, or
+cancel its tasks.
+
+**Ad-hoc review.** Work added during an active sprint does not bypass consent.
+`adhoc request` (developer) creates the task, or the manager opens the batch with
+`review open --kind adhoc --developer <dev>`. The batch is per developer with
+`kind: adhoc` and its own plan version, capacity snapshot hash, and task hashes;
+it covers only those tasks, so a later ad-hoc task never invalidates an earlier
+consent. The ad-hoc report goes to the management channel; the decision surface
+is the same `accept`, `edit`, `send-back`, and `cancel-task`. If the Draft's
+capacity is stale (for example after a mid-sprint edit), the gate returns
+`STALE_CAPACITY`; ask the developer to run `capacity compute` and open the batch
+again.
+
+**Immediate write.** `review accept` of an ad-hoc batch records the consent and
+then, in the same run, calls the one Jira writer for each accepted task when the
+sprint is active and its Jira sprint exists. `data.write` reports the per-task
+result (`written`, `partial`, `gated`, …). When the sprint is not active, has no
+Jira sprint id, or is migrating, nothing is written: the consent stands, the
+task keeps its gate reason, and the scheduler's `tasks write` writes it later.
+There is no second write path.
+
+**Cancel a task.** `review cancel-task` withdraws one task from the open batch:
+the task becomes `cancelled`, planned hours and the plan version are recomputed,
+the id leaves `review.open_batch`, and the manager reason is audited. If the
+batch empties it closes with decision `cancelled`. This is the manager path; a
+developer still cannot edit or cancel a frozen task.

@@ -67,6 +67,47 @@ class IdentityBindingTestCase(CliTestCase):
         self.assertEqual(metadata["developer"], "jane.doe")
         self.assertEqual(metadata["tasks"][0]["creator"], "jane.doe")
 
+    def test_whoami_reports_the_authenticated_sender(self):
+        payload = self.ok("whoami", env=self.session("jane.doe"))
+        data = payload["data"]
+
+        self.assertEqual(data["sender"], "jane.doe")
+        self.assertIs(data["mapped"], True)
+        self.assertIs(data["admin"], False)
+        self.assertEqual(data["display_name"], "Jane Doe")
+        self.assertEqual(data["next"], "continue")
+
+    def test_admin_whoami_reports_the_authenticated_admin(self):
+        payload = self.ok(
+            "admin",
+            "whoami",
+            env={**self.admin_env("alice.admin"), **self.session("alice.admin")},
+        )
+        self.assertEqual(payload["data"]["sender"], "alice.admin")
+        self.assertIs(payload["data"]["admin"], True)
+
+    def test_whoami_refuses_an_unknown_sender_with_candidates(self):
+        payload = self.fail(
+            "UNAUTHORIZED",
+            "whoami",
+            env=self.session("jane.doo"),
+        )
+        self.assertEqual(payload["details"]["reason"], "unknown_sender")
+        self.assertIn("jane.doe", payload["details"]["candidates"])
+
+    def test_whoami_refuses_a_run_without_a_session_sender(self):
+        payload = self.fail("UNAUTHORIZED", "whoami", env={})
+        self.assertEqual(payload["details"]["reason"], "no_session_sender")
+
+    def test_whoami_recognizes_an_unmapped_admin(self):
+        payload = self.ok(
+            "whoami",
+            env={**self.admin_env("ghost.admin"), **self.session("ghost.admin")},
+        )
+        self.assertIs(payload["data"]["mapped"], False)
+        self.assertIs(payload["data"]["admin"], True)
+        self.assertEqual(payload["data"]["next"], "admin_not_mapped")
+
     def test_a_chat_user_cannot_act_as_the_scheduler(self):
         payload = self.fail(
             "UNAUTHORIZED",

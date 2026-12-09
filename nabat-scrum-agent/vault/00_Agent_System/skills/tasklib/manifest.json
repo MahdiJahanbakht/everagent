@@ -20,6 +20,22 @@
   },
   "commands": [
     {
+      "name": "whoami",
+      "skill": "task-intake",
+      "summary": "Report the gateway-authenticated developer sender (HERMES_SESSION_USER_NAME), their team-mapping entry, admin flag, and the next identity step; read-only.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "admin whoami",
+      "skill": "task-approval",
+      "summary": "Report the gateway-authenticated admin sender (HERMES_SESSION_USER_NAME), their team-mapping entry, admin flag, and the next identity step; read-only.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
       "name": "draft init",
       "skill": "task-intake",
       "summary": "Create one developer's Draft for one sprint with canonical frontmatter, a generated body, revision, and audit; idempotent when it already exists.",
