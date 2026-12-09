@@ -103,6 +103,12 @@ acceptance criteria → hours. Every turn starts with `pending show` (or the
 `pending` block in any envelope) so a restart resumes the same question from
 disk.
 
+**Resume without a sprint name.** If the sender replies to an open question and
+names no sprint, use the active sprint from `01_Sprints/sprint-registry.yaml`
+(the sprint whose dates contain today; otherwise the latest active one) and run
+`pending show` for the sender there. Do not ask for the sprint again when a
+pending question already exists.
+
 **One question at a time.** Ask only the `data.question` the helper returned and
 never ask two questions. Relay it as a normal DM and **end the turn**: do not use
 the `clarify` tool for intake questions. `clarify` blocks the conversation until

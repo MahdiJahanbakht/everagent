@@ -3,10 +3,13 @@
 Helper: `python3 /workspace/vault/00_Agent_System/skills/task-approval/helper.py`
 
 Always pass `--vault /workspace/vault` unless the container provides
-`VAULT_PATH`. Read the one JSON envelope on stdout; logs stay on stderr.
+`VAULT_PATH`. Read the one JSON envelope on stdout; logs stay on stderr. Every
+`<admin>` below is `admin whoami.data.sender`, never a name recalled from the
+conversation.
 
 | Intent | Command |
 |---|---|
+| Confirm who is speaking | `admin whoami` |
 | Read the feature switch and where it came from | `feature show --vault /workspace/vault` |
 | Read which path owns one sprint | `feature guard --sprint "<Sprint name or number>" --vault /workspace/vault` |
 | Change the feature switch (admin, audited) | `feature mode --mode <off\|dry_run\|live> --actor <admin> [--cutover-sprint-number <N>] [--reason "<why>"] [--dry-run]` |

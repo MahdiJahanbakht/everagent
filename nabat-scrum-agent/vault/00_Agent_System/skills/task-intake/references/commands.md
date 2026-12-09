@@ -4,11 +4,12 @@ Helper: `python3 /workspace/vault/00_Agent_System/skills/task-intake/helper.py`
 
 Always pass `--vault /workspace/vault` unless the container provides
 `VAULT_PATH`; the helper falls back to it. Read the one JSON envelope on stdout;
-logs are on stderr. Every `<sender>` below is `$HERMES_SESSION_USER_NAME` from
-Step 0, never a name recalled from the conversation or copied from configuration.
+logs are on stderr. Every `<sender>` below is `whoami.data.sender` from Step 0,
+never a name recalled from the conversation or copied from configuration.
 
 | Intent | Command |
 |---|---|
+| Confirm who is speaking | `whoami` |
 | Start or open my Draft | `draft init --sprint "<Sprint name>" --actor <sender>` |
 | Open an unregistered sprint | add `--provisional` (only when the sender confirms no registry sprint fits) |
 | Admin opens another's Draft | add `--developer <username>` (admin only) |
