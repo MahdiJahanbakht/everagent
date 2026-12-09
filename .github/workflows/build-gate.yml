@@ -11,8 +11,8 @@
 # build`; that is the one thing CI cannot reach.
 #
 # The job stops at the suite rather than building the image: the build needs
-# the corporate base image (docker.arvancloud.ir), the Nexus PyPI mirror and the
-# glab release, which GitHub-hosted runners cannot reach.
+# the corporate base image (docker.arvancloud.ir) and the Nexus PyPI mirror,
+# which GitHub-hosted runners cannot reach.
 
 name: Build gate
 
