@@ -684,7 +684,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                     "name": sprint["name"],
                     "type": "missed_window",
                     "window": f"{sprint['start_date']} → {sprint['end_date']}",
-                    "message": "planned window ended on its end date before it could start",
+                    "message": "بازه برنامه‌ریزی‌شده پیش از شروع، در تاریخ پایانش تمام شد",
                 }
             )
             continue
@@ -699,7 +699,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                     "type": "active_conflict",
                     "window": f"{sprint['start_date']} → {sprint['end_date']}",
                     "message": (
-                        f"cannot start; {other['name']} (#{other['number']}) is still active"
+                        f"شروع نمی‌شود؛ {other['name']} (#{other['number']}) هنوز فعال است"
                     ),
                 }
             )
@@ -736,8 +736,8 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                     "type": "rollover_window_missed",
                     "window": f"{new_start} → {new_end}",
                     "message": (
-                        "no next sprint existed and the 14-day rollover window has "
-                        "already passed; create the next sprint manually"
+                        "اسپرینت بعدی وجود نداشت و پنجره ۱۴روزه انتقال گذشته است؛ "
+                        "اسپرینت بعدی را دستی بسازید"
                     ),
                 }
             )
@@ -775,7 +775,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
                     "number": new_number,
                     "name": new_name,
                     "type": "vault_migration_failed",
-                    "message": f"could not copy the sprint overview: {exc}",
+                    "message": f"کپی نمای کلی اسپرینت ممکن نشد: {exc}",
                 }
             )
 
