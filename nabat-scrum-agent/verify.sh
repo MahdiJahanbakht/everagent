@@ -254,7 +254,7 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "git" ]]; 
         fi
     done
 
-    for file in "00_Agent_System/SOUL.md" "00_Agent_System/team-mapping.yaml" "00_Agent_System/backlog.md" "00_Agent_System/capabilities.md"; do
+    for file in "00_Agent_System/SOUL.md" "00_Agent_System/GLOSSARY.md" "00_Agent_System/team-mapping.yaml" "00_Agent_System/backlog.md" "00_Agent_System/capabilities.md"; do
         if [ -f "${VAULT_PATH}/${file}" ]; then
             pass "Vault file exists: ${file}"
         else
@@ -484,6 +484,19 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "rbac" ]];
         fi
     else
         fail "config.yaml not found at ${CONFIG_FILE}"
+    fi
+
+    # The runtime copy must carry the resolved admin list, not the placeholder:
+    # Hermes does not expand ${VAR} in config.yaml.
+    RENDERED_CONFIG="${HERMES_HOME:-/home/hermes/.hermes}/config.yaml"
+    if [ -f "${RENDERED_CONFIG}" ]; then
+        if grep -q 'admins: \${MM_ADMIN_USERS}' "${RENDERED_CONFIG}"; then
+            fail "runtime config.yaml still has the literal \${MM_ADMIN_USERS} placeholder"
+        else
+            pass "runtime config.yaml carries the resolved MM_ADMIN_USERS list"
+        fi
+    else
+        warn "runtime config.yaml not found at ${RENDERED_CONFIG}"
     fi
 fi
 
