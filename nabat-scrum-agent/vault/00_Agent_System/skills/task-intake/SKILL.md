@@ -579,7 +579,11 @@ to a team channel.
 - `NOT_AUTHORIZED` — `my metrics` was asked for another developer. Say the
   self-view is private and point an admin to `metrics show`; do not retry.
 - `FEATURE_DISABLED` — say the task flow is not enabled yet and no file was
-  written; do not retry in a loop.
+  written; do not retry in a loop. If the sender is an admin, name the admin
+  command `feature mode --mode live --actor <admin> --cutover-sprint-number <N>
+  --reason "<why>"` and the cutover decision in `task-approval`, then ask them
+  to run it or to authorize you to run it. Never suggest editing
+  `01_Sprints/.task-feature.yaml` by hand, with `echo`, or with a redirect.
 - `ADHOC_NOT_OPEN` — the sprint is still inside the day-1 23:59:59 sprint-start
   window, or it is already completed. Use `task add` before the deadline; after
   a completed sprint there is no ad-hoc path. Do not force the flag.

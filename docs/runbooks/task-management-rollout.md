@@ -66,6 +66,33 @@ backfill and no sprint migration.
 - `sprint-kickoff` registers and scaffolds a Scrum sprint but never writes
   Scrum tasks. Bulk task blocks go to `task-intake`.
 
+### Enabling in the middle of a sprint
+
+The rule above is the default, not a technical restriction. The cutover is a
+number in the switch (`cutover_sprint_number`): a sprint whose registry number is
+at or above it is owned by the task flow. Lowering it to the currently active
+sprint is allowed when an admin decides that sprint must use the flow; record the
+reason in the `feature mode` command. It changes ownership only — it does not
+backfill tasks, rewrite a sprint, or move Jira issues.
+
+What the number controls:
+
+| Sprint number | `cutover: 4` | `cutover: 5` |
+|---|---|---|
+| 1–3 (completed) | legacy | legacy |
+| 4 (active) | task flow, writer enabled | legacy, **writer skipped** |
+| 5+ | task flow | task flow |
+
+**The half-state to avoid.** `live` with a cutover *above* the active sprint
+opens intake for it (the commands check `mode`, not the per-sprint guard) but
+`tasks write` and the tick skip it with `below_cutover`. Tasks can then be added
+and accepted and never produce a Jira issue. If the active sprint must work
+end-to-end, set the cutover to that sprint's number; if it must stay untouched,
+expect intake for it to be blocked or unwritten.
+
+Check before announcing: `feature guard --sprint "<Sprint>"` must report
+`owner: task-flow` and `new_flow_writes: true` for any sprint the team will use.
+
 ---
 
 ## 4. Stages
@@ -309,6 +336,7 @@ explicit admin decision to keep retrying.
 | | 1 | dry-run cycle zero sends/writes | | | |
 | | 1 | kill-switch drill passed | | | |
 | | 2 | cutover number set for the first post-Stage-2 sprint | | | |
+| 2026-12-09 (۱۸ آذر) | 2 | Live entry mid-sprint: cutover 4 on the active Sprint-4, without a Stage 1 dry-run cycle | `feature show`, `feature guard --sprint Sprint-4`, `tasks write --all --dry-run` | m.jahanbakht | Admin requested the deviation; recorded here |
 | | 2 | pilot sprint: no duplicate issues / unconsented writes / closed-sprint writes / duplicate reminders | | | |
 | | 2 | every write read-back verified; no open `write_stuck` | | | |
 | | 3 | six production-ready conditions met | | | |

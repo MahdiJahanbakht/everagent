@@ -1,6 +1,6 @@
 ---
 name: task-approval
-description: Admin-only manager decisions for the per-user task flow: the private dedup decision, the batched sprint review with `review open` (`--kind adhoc` for mid-sprint work), `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, `carry status`, per-task `carry decide`, `carry apply`, and the scheduler-owned `carry import`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer, and the manager-only `faults pending`, `faults decide`, and `faults correct` consent surface. MM_ADMIN_USERS is the sole authority.
+description: Admin-only manager decisions for the per-user task flow: the admin-only feature switch (`feature show`, `feature guard`, `feature mode`), the private dedup decision, the batched sprint review with `review open` (`--kind adhoc` for mid-sprint work), `accept`, `accept all`, `edit`, `send-back`, `cancel-task`, `expire`, `show`, `status`, and `exempt`, the peer escalation decision with `request override`, `request extend`, and `request cancel`, the carry-over review with `carry open`, `carry propose`, `carry status`, per-task `carry decide`, `carry apply`, and the scheduler-owned `carry import`, plus the post-approval `tasks post-approve` edit and `tasks cancel` through the same single writer, and the manager-only `faults pending`, `faults decide`, and `faults correct` consent surface. MM_ADMIN_USERS is the sole authority.
 trigger: admin-only
 schedule: manual
 ---
@@ -56,6 +56,9 @@ Always pass `--vault /workspace/vault` unless the container provides
 
 | Intent | Command |
 |---|---|
+| Read the feature switch and where it came from | `feature show --vault /workspace/vault` |
+| Read which path owns one sprint | `feature guard --sprint "<Sprint name or number>" --vault /workspace/vault` |
+| Change the feature switch (admin, audited) | `feature mode --mode <off\|dry_run\|live> --actor <admin> [--cutover-sprint-number <N>] [--reason "<why>"] [--dry-run]` |
 | Read one task's dedup state and history | `dedup show --sprint "<Sprint name>" --developer <developer> --task-id <id> --actor <admin>` |
 | Decide an escalated or candidate task | `dedup decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --choice <new\|update\|cancel> [--key <KEY>] [--override] [--rationale "<why>"]` |
 | Send the primary or a supplemental manager report | `review open --sprint "<Sprint name>" --actor <admin> [--developer <dev>] [--now <ISO>] [--send\|--no-send] [--dry-run]` |
@@ -91,6 +94,42 @@ Always pass `--vault /workspace/vault` unless the container provides
 | Correct or retract a recorded fault (admin) | `faults correct --proposal <id> --actor <admin> [--severity <low\|medium\|high> \| --retract] [--reason-code <code>] [--now <ISO>] [--dry-run]` |
 | Read every task's write state (admin) | `tasks show --sprint "<Sprint name>" --actor <admin>` |
 | Prune old metrics events (admin or scheduler) | `metrics prune --actor <scheduler\|admin> [--apply] [--now <ISO>]` |
+
+## Feature switch
+
+The switch is `01_Sprints/.task-feature.yaml` with `mode: off | dry_run | live`.
+It is **fail-closed**: a missing, unreadable, or unknown value reads as `off`,
+and every mutating task command then returns `FEATURE_DISABLED` before writing
+anything. A fresh deploy is `off` on purpose; that is the inert Stage 0 of the
+rollout.
+
+**Two fields, two meanings.** `mode` gates every sprint. `cutover_sprint_number`
+names the first sprint number the new task flow owns: a sprint at or above the
+cutover belongs to the task flow; below it, the legacy `sprint-kickoff` path
+keeps the sprint. The comparison is by the sprint's registry `number`, not its
+name. `live` requires a cutover number.
+
+**Ownership decides the Jira write, not only the label.** A sprint below the
+cutover is skipped by `tasks write` and by the lifecycle tick with
+`below_cutover`, so its approved tasks never reach Jira. That means `live` with
+a cutover **above** the active sprint opens intake but leaves that sprint's work
+unwritten: tasks can be added and accepted and still not produce an issue. If
+the active sprint must work end-to-end, set the cutover to that sprint's number
+and record the reason. `dry_run` executes both paths' checks but writes nothing.
+
+**Only this command writes the switch.** Never create or edit
+`.task-feature.yaml` by hand, with `echo`, or with a redirect: a hand-written
+file skips the actor, reason, and history, and a bare `mode: live` without a
+cutover makes the new flow claim every sprint, including completed ones. The
+file is runtime-only and uncommitted (D16): it is not restored with
+`git checkout`; re-run `feature mode` (or restore a backup) instead. Restarting
+a container keeps it because the vault is a volume; a fresh vault clone brings
+it back as `off`.
+
+**Relaying a refusal.** When a developer is refused with `FEATURE_DISABLED`,
+say the flow is not enabled and nothing was written. If the sender is an admin,
+name this exact command and the cutover decision, and ask them to run it or
+authorize you to run it. Do not offer shell commands that write the file.
 
 ## Manager review
 

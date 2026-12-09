@@ -118,6 +118,22 @@ class ManifestTest(CliTestCase):
         self.assertEqual(switch["default"], "off")
         self.assertEqual(switch["path"], "01_Sprints/.task-feature.yaml")
 
+    def test_every_feature_command_is_documented_in_its_owning_skill(self):
+        # The manifest owns the command list; a skill that implements a command
+        # without documenting it leaves the agent to improvise (for example a
+        # shell redirect that bypasses the audited `feature mode`).
+        page = (SKILLS_DIR / "task-approval" / "SKILL.md").read_text(encoding="utf-8")
+        for command in self.document["commands"]:
+            if command["name"].split()[0] != "feature":
+                continue
+            self.assertIn(command["name"], page, command["name"])
+
+    def test_feature_disabled_guidance_names_the_admin_command(self):
+        page = (SKILLS_DIR / "task-intake" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("FEATURE_DISABLED", page)
+        self.assertIn("feature mode --mode live", page)
+        self.assertIn("Never suggest editing", page)
+
     def test_lock_contract_is_exclusive_with_a_ten_second_timeout(self):
         lock = self.document["lock"]
         self.assertEqual(lock["implementation"], "fcntl.flock")
