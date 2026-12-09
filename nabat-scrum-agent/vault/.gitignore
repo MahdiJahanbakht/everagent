@@ -9,6 +9,9 @@ __pycache__/
 # Runtime sprint state, never committed: a code-scaffold sync must not be able
 # to overwrite the live registry (see docs/agents/deployment-sync.md).
 01_Sprints/sprint-registry.yaml
-# Per-user Drafts and generated reports are runtime state too.
+# Per-user Drafts and generated reports are runtime state too. Keep the
+# directory markers tracked; ignore only the generated files.
 01_Sprints/*/drafts/
-02_Daily_Reports/
+02_Daily_Reports/*.md
+02_Daily_Reports/team-metrics/
+02_Daily_Reports/agent-failures/*.md

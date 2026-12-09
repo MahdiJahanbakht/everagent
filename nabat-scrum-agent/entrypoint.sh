@@ -120,8 +120,12 @@ if [ -d "/app/vault-scaffold" ]; then
     if [ -d "${VAULT_PATH}/.git" ]; then
         while IFS= read -r rel; do
             [ -e "${VAULT_PATH}/${rel}" ] || continue
-            # A scaffold path may be ignored (e.g. 02_Daily_Reports/.gitkeep);
-            # staging it would abort the entrypoint under `set -e`.
+            # Only untracked scaffold files need staging; tracked files are
+            # left alone (cp never overwrites). Ignored runtime paths are
+            # skipped rather than force-added.
+            if git -C "${VAULT_PATH}" ls-files --error-unmatch -- "${rel}" >/dev/null 2>&1; then
+                continue
+            fi
             if git -C "${VAULT_PATH}" check-ignore -q -- "${rel}"; then
                 continue
             fi
