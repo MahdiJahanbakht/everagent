@@ -122,7 +122,9 @@ if [ -d "/app/vault-scaffold" ]; then
             [ -e "${VAULT_PATH}/${rel}" ] || continue
             # A scaffold path may be ignored (e.g. 02_Daily_Reports/.gitkeep);
             # staging it would abort the entrypoint under `set -e`.
-            git -C "${VAULT_PATH}" check-ignore -q -- "${rel}" && continue
+            if git -C "${VAULT_PATH}" check-ignore -q -- "${rel}"; then
+                continue
+            fi
             git -C "${VAULT_PATH}" add -- "${rel}" || true
         done < <(cd /app/vault-scaffold && find . -type f | sed 's|^\./||')
         if ! git -C "${VAULT_PATH}" diff --cached --quiet; then
