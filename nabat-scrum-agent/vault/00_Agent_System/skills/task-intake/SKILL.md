@@ -184,7 +184,10 @@ create or edit it yourself. If the sender is an admin, name the admin command
 - **Submit is a readiness signal, not a review.** It never opens a batch,
   sends a report, or promises a manager decision or a Jira issue.
 - **Mid-sprint work needs a manager's consent.** `adhoc request` creates the
-  task and opens the batch; only `review accept` in `task-approval` consents.
+  task, posts the proposal notice, and opens that proposal's batch; only
+  `review accept` in `task-approval` consents. Over capacity the batch opens
+  paused and `consent overload` releases it; never decide or consent for the
+  developer.
 - **Consent is the developer's word.** Never infer it from silence.
 - **No Git per command.** The helper makes best-effort checkpoints; never run
   Git yourself and never force-push.

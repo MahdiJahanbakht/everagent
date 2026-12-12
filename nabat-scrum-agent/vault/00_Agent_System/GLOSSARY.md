@@ -61,9 +61,29 @@ _Persian_: تسک موردی
 _Avoid_: unplanned work, extra task
 
 **Ad-hoc review**:
-A per-developer manager-consent batch for work added during an active sprint, separate from the sprint-start review.
+One manager-consent batch per mid-sprint proposal, holding only that proposal's task and separate from both the sprint-start review and any other proposal.
 _Persian_: بازبینی موردی
 _Avoid_: re-review, second report
+
+**Ad-hoc proposal**:
+An ad-hoc task from the developer's request until an admin's decision, whether or not its batch exists yet; an overload-gated proposal exists before its batch is decidable.
+_Persian_: پیشنهاد میان‌اسپرینت
+_Avoid_: request, submission
+
+**Proposal notice**:
+The immediately posted management-channel message that starts the latency clock; distinct from a reminder, which is a scheduled private DM.
+_Persian_: اعلان پیشنهاد
+_Avoid_: report, announcement
+
+**Attention DM**:
+The per-admin private delivery of a proposal notice, window-bound and working-day-only.
+_Persian_: پیام خصوصی توجه
+_Avoid_: alert, page
+
+**DM window**:
+A recipient's preferred DM hours (default 07:00-20:00), applied on working days for the mid-sprint flow.
+_Persian_: پنجره پیام خصوصی
+_Avoid_: quiet hours, send time
 
 **Assignee confirmation**:
 A manager-assigned task's target explicitly confirming its content and estimate; distinct from peer acceptance because the manager, not a peer, created the task.

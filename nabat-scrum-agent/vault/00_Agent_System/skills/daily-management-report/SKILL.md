@@ -70,6 +70,14 @@ This run is also the **only** fault-detection trigger. Do not wait for a separat
 2. Run `faults propose --sprint "<Sprint name>" --actor scheduler --now <ISO>`. It detects the three repeated patterns, appends evidence-only proposals to the manager-only ledger, expires stale proposals, and DMs every admin except the subject. Relay one line: how many proposals were created or expired. Never reveal a proposal, a subject, a type, or an evidence id in the report body or a team channel.
 3. Continue the report even when `faults propose` reports a warning: a failed DM leaves the proposal in the ledger, so tell an admin to read `faults pending`; do not resend by hand. Do not invent a proposal, decide one, or record a fault here.
 
+#### 1g. Mid-sprint proposals
+Run `review status --sprint "<Sprint name>"`. Its `data.proposals` lists every
+undecided mid-sprint proposal: developer, review id, task ids, hours, waiting
+since, working days waited, `escalated`, and the sprint close date. Carry one
+line per proposal into the report (see "Undecided proposals" below). Do not
+decide one, remind an admin by hand, or claim a delivery; the 09:00/17:00 DMs
+are the sweep's job.
+
 ### Step 2 — Build the Report
 
 Use the template from `99_Templates/daily-management-report-template.md` and fill it in:
@@ -143,6 +151,21 @@ invent numbers.
 Fault proposals are **admin-only and DM-only**. Do not paste `faults pending`
 into the report, the management channel, or a team channel. The 12:00 detection
 step DMs admins directly; the report may say only that detection ran.
+
+#### Undecided proposals
+
+From `review status` (step 1g), one line per undecided mid-sprint proposal:
+
+- `<developer>` — `<review-id>` — `<task ids>` — `<hours>` ساعت — waiting since
+  `<date>` (`working_days` روز کاری).
+- Mark a proposal `escalated` when `data.proposals` reports `escalated` true —
+  one full working day has passed with no decision. Say it in Persian as
+  «بیش از یک روز کاری بدون تصمیم».
+  That is an exception line, not a warning about the person.
+- State that sprint close is the only deadline and name the close date. Never
+  invent a decision deadline and never say a proposal was approved, written, or
+  carried unless the record shows it.
+- If no proposal is undecided, write «None».
 
 #### Summary
 Write a 2-3 sentence executive summary:

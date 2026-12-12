@@ -419,7 +419,10 @@ class EscalationTest(PeerEscalationHarness):
         )
         self.assertEqual(self.dm_history(ADMIN), [])
         self.assertFalse(
-            (self.sprint_root / SPRINT / "planning" / "notifications.yaml").exists()
+            any(
+                entry["kind"] == "peer_escalation"
+                for entry in self.entries().values()
+            )
         )
 
 

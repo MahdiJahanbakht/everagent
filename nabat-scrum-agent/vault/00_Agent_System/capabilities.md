@@ -10,7 +10,7 @@
 |-------|--------|---------|----------|-------------|
 | `task-intake` | active | all-users command | manual | Draft intake and resume, dedup, capacity and declared days off, submit, peer/ad-hoc/carry requests, and the caller's private `my metrics` view |
 | `task-approval` | active | admin-only command | manual | Dedup decisions, the batched sprint/ad-hoc review, manager-assigned work, peer escalation, carry decisions, post-approval edits, and manager metrics/faults |
-| `task-scheduler` | active | cron | `config: task-sweep` | One global reminder sweep and the metrics replay; private DMs only, never a team channel |
+| `task-scheduler` | active | cron | `config: task-sweep` | One global reminder sweep, the write retry, and the metrics replay; private DMs only, never a team channel. The ad-hoc proposal post is a management surface, not a team channel |
 | `sprint-kickoff` | active | admin-only command | manual | Register sprint metadata, scaffold the vault folder, and post one neutral "planning opened"; no Scrum task parsing, validation, or Jira task writes |
 | `sprint-lifecycle` | active | admin-only command + cron | `config: sprint-lifecycle-tick` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover, plus the deterministic 00:05 tick |
 | `check-sprint-status` | active | all-users command | manual | Read-only sprint list/status for any team member |

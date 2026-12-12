@@ -107,7 +107,7 @@
     {
       "name": "consent overload",
       "skill": "task-intake",
-      "summary": "Record the developer's consent to the current plan's over-capacity gap, bound to the current plan version and audited.",
+      "summary": "Record the developer's consent to the current plan's over-capacity gap, bound to the current plan version and audited; a paused mid-sprint proposal opens automatically and its ready-to-decide notice goes out.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -195,7 +195,7 @@
     {
       "name": "adhoc request",
       "skill": "task-intake",
-      "summary": "Create a mid-sprint task in the developer's own Draft: validate the content, classify phase mid-sprint and origin ad-hoc, refresh the capacity snapshot, and open the per-developer ad-hoc consent batch with its own plan version, capacity snapshot hash, and task hashes; it never approves or writes Jira.",
+      "summary": "Create a mid-sprint task in the developer's own Draft: validate the content, classify phase mid-sprint and origin ad-hoc, refresh the capacity snapshot, open that proposal's own ad-hoc batch, post one proposal notice to the management channel, and DM every admin inside their window or queue a ledger row; over capacity the batch opens paused until the developer consents. It never approves or writes Jira.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -427,7 +427,7 @@
     {
       "name": "review expire",
       "skill": "task-approval",
-      "summary": "Scheduler-owned close-time expiry: cancel every undecided batch task with consent_expired, mark the batch expired, write no Jira task and no carry, and stay idempotent.",
+      "summary": "Scheduler-owned close-time expiry: cancel every undecided batch task with consent_expired, mark the batch expired, write no Jira task and no carry, tell the developer once, and stay idempotent.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -435,7 +435,7 @@
     {
       "name": "review show",
       "skill": "task-approval",
-      "summary": "Read the manager-review record, its batches, and the current readiness of each active developer without writing.",
+      "summary": "Read the manager-review record, its batches, the notified section (channel post time and each admin's DM state), the undecided proposals, and the current readiness of each active developer without writing.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false

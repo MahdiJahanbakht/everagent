@@ -920,7 +920,7 @@ class CarrySweepTest(CarryHarness):
             admin_messages,
         )
 
-    def test_a_deferred_window_writes_no_ledger_entry_and_sends_no_dm(self):
+    def test_a_deferred_window_writes_a_pending_row_and_sends_no_dm_yet(self):
         self.write_team_mapping(
             [
                 {
@@ -954,10 +954,15 @@ class CarrySweepTest(CarryHarness):
         ]
         self.assertEqual(len(admin_entries), 1)
         self.assertEqual(admin_entries[0]["state"], "sent")
-        self.assertEqual(
-            [entry for entry in self.ledger_entries("carry_open") if entry["recipient"] == DEVELOPER],
-            [],
-        )
+        developer_entries = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(developer_entries), 1)
+        self.assertEqual(developer_entries[0]["state"], "pending")
+        self.assertTrue(developer_entries[0]["body"])
+        self.assertTrue(developer_entries[0]["due_at"])
 
         self.sweep_ok("2026-12-01T10:00:00+03:30")
         developer_dms = self.dms()

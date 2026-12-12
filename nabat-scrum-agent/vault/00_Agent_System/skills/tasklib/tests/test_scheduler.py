@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import unittest
 from pathlib import Path
 
 import frontmatter
@@ -582,6 +583,159 @@ class NightlyNudgeTest(SchedulerHarness):
         self.assertEqual(nudge["state"], "sent")
         self.assertEqual(nudge["window"], "outside")
         self.assertEqual(self.team_posts(), [])
+
+
+class ProposalRowTest(unittest.TestCase):
+    """The daily-report row escalates after one full working day, no deadline."""
+
+    def setUp(self):
+        from datetime import date
+        from zoneinfo import ZoneInfo
+
+        from tasklib.commands import review as review_commands
+
+        self.review_commands = review_commands
+        self.context = {
+            "timezone": ZoneInfo("Asia/Tehran"),
+            "workdays": ["sat", "sun", "mon", "tue", "wed"],
+            "holidays": [],
+            "end_date": date(2026, 12, 10),
+        }
+        self.record = {
+            "batches": [
+                {
+                    "review_id": "Sprint-12:jane.doe:R1",
+                    "developer": "jane.doe",
+                    "kind": "adhoc",
+                    "decision": None,
+                    "opened_at": "2026-12-07T10:00:00+03:30",
+                    "tasks": [{"id": "jane.doe-T1", "hours": 4}],
+                }
+            ]
+        }
+
+    def row(self, now: str):
+        from datetime import datetime
+
+        rows = self.review_commands._proposal_rows(
+            self.context, self.record, now=datetime.fromisoformat(now)
+        )
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    def test_escalates_only_after_one_full_working_day(self):
+        same_day = self.row("2026-12-07T17:00:00+03:30")
+        self.assertEqual(same_day["working_days"], 0)
+        self.assertFalse(same_day["escalated"])
+        self.assertEqual(same_day["close_date"], "2026-12-10")
+
+        next_day = self.row("2026-12-08T09:00:00+03:30")
+        self.assertEqual(next_day["working_days"], 1)
+        self.assertIs(next_day["escalated"], True)
+        self.assertEqual(next_day["hours"], 4)
+        self.assertEqual(next_day["task_ids"], ["jane.doe-T1"])
+
+
+class AdhocNudgeTest(SchedulerHarness):
+    def proposal(self, now: str = "2026-12-07T10:00:00+03:30"):
+        payload = self.payload(
+            self.vault_cli(
+                "adhoc",
+                "request",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                DEVELOPER,
+                "--actor",
+                DEVELOPER,
+                "--title",
+                "Handle an urgent customer request",
+                "--cause",
+                "A customer needs this during the sprint.",
+                "--proposed-solution",
+                "Do the work now and ship it.",
+                "--criterion",
+                "The request is handled.",
+                "--hours",
+                "4",
+                "--now",
+                now,
+                "--no-send",
+                env=self.env(),
+            ),
+            0,
+        )
+        self.assertIs(payload["ok"], True, payload)
+        return payload
+
+    def adhoc_rows(self) -> list[dict]:
+        return [
+            entry
+            for entry in self.entries().values()
+            if entry["kind"] == "awaiting_consent"
+            and entry["sequence"] in ("0005", "0900", "1700")
+        ]
+
+    def test_no_0005_adhoc_ping_is_emitted(self):
+        self.proposal()
+
+        self.sweep_ok("2026-12-08T00:05:00+03:30")
+
+        self.assertEqual(self.adhoc_rows(), [])
+        self.assertEqual(self.dm_history(ADMIN), [])
+
+    def test_each_nudge_is_ledgered_once_per_slot(self):
+        self.proposal()
+
+        self.sweep_ok("2026-12-07T12:00:00+03:30")
+        rows = self.adhoc_rows()
+        self.assertEqual([entry["sequence"] for entry in rows], ["0900"])
+        self.assertEqual(rows[0]["state"], "sent")
+        self.assertEqual(len(self.dm_history(ADMIN)), 1)
+
+        self.sweep_ok("2026-12-07T12:10:00+03:30")
+        self.assertEqual(len(self.dm_history(ADMIN)), 1)
+
+        self.sweep_ok("2026-12-07T17:00:00+03:30")
+        rows = self.adhoc_rows()
+        self.assertEqual(sorted(entry["sequence"] for entry in rows), ["0900", "1700"])
+        self.assertEqual(len(self.dm_history(ADMIN)), 2)
+
+    def test_after_one_working_day_the_next_nudge_names_it_escalated(self):
+        self.proposal()
+
+        self.sweep_ok("2026-12-08T09:00:00+03:30")
+
+        messages = [entry["message"] for entry in self.dm_history(ADMIN)]
+        self.assertTrue(any("بیش از یک روز کاری" in text for text in messages), messages)
+        self.assertTrue(any("ارجاع‌شده" in text for text in messages), messages)
+
+    def test_the_last_working_day_warns_the_developer_once(self):
+        self.proposal()
+
+        self.sweep_ok("2026-12-16T09:00:00+03:30")
+
+        warnings = [
+            entry
+            for entry in self.entries().values()
+            if entry["kind"] == "review_expiry_warning"
+        ]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["recipient"], DEVELOPER)
+        self.assertEqual(warnings[0]["state"], "sent")
+        messages = [entry["message"] for entry in self.dm_history(DEVELOPER)]
+        self.assertTrue(
+            any(
+                "آخرین روز کاری" in text
+                and "2026-12-16" in text
+                and f"{DEVELOPER}-T1" in text
+                for text in messages
+            ),
+            messages,
+        )
+
+        self.sweep_ok("2026-12-16T12:00:00+03:30")
+        self.assertEqual(len(self.dm_history(DEVELOPER)), 1)
 
 
 class ProvisionalTest(SchedulerHarness):

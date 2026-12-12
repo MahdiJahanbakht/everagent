@@ -391,9 +391,17 @@ and covers only those tasks, so a later ad-hoc task never invalidates an earlier
 consent. `review accept` records the consent and then calls the same in-process
 writer immediately when the sprint is active and its Jira sprint exists; a
 missing or inactive sprint gates the write (`sprint_id_missing`,
-`sprint_not_active`) and the scheduler writes it later. There is no second write
-path. An undecided ad-hoc task expires at close with `consent_expired` and is
-neither written nor carried.
+`sprint_not_active`) and the sweep retries the writer (09:00/12:00/17:00 plus
+00:05). There is no second write path. An undecided ad-hoc task expires at close
+with `consent_expired`, is neither written nor carried, and the developer gets
+one plain notice.
+
+`adhoc request` commits the task and the batch, then posts one proposal notice
+to the management channel any hour and records its id/permalink/time in the
+review record. Each admin gets one attention DM inside their window on a working
+day, or a `pending` ledger row due at the next delivery slot; a deferral is
+never a drop. Over capacity the batch is created paused
+(`awaiting_consent`) and `consent overload` opens it automatically.
 
 ## Reminder sweep
 
@@ -412,18 +420,23 @@ python3 .../cli.py scheduler status
 ```
 
 The catalogue is intake T-2/T-1/day 1, pending-expiry re-ask, admin
-awaiting-consent nudges at 00:05 and 09:00, the day-2 admin escalation, and
-provisional-sprint nudges. Every reminder is a private DM; nothing is posted to
-the team channel. The sweep only reminds and retries: it never approves, sends
-back, cancels, overrides, records consent, or decides.
+awaiting-consent nudges (00:05/09:00 for a primary batch, 09:00/17:00 for a
+mid-sprint proposal), the last-working-day expiry warning to developers, the
+day-2 admin escalation, and provisional-sprint nudges. Every reminder is a
+private DM; the only management-channel post is the proposal notice a command
+writes. The sweep only reminds, retries stored first notices, and runs the
+idempotent writer: it never approves, sends back, cancels, overrides, records
+consent, or decides.
 
 `01_Sprints/<Sprint>/planning/notifications.yaml` is append-only, keyed
 `<sprint>:<recipient>:<kind>:<due-date>:<sequence>`. `sent` means Mattermost
 returned a post id; `sending` is written before the send. A DM carries
 `ref: <ref>`; a `sending` entry older than ten minutes is recovered by searching
-the recipient's DM for that ref and adopting the existing post. If the ledger
-cannot be written, nothing is sent. A second sweep while the global lock is held
-exits without sending.
+the recipient's DM for that ref and adopting the existing post. A row written by
+a command stores its exact `body`, so the sweep delivers a deferred or failed
+first notice without rebuilding copy, and marks a queued row `skipped: decided`
+once its batch is decided. If the ledger cannot be written, nothing is sent. A
+second sweep while the global lock is held exits without sending.
 
 ## The envelope
 

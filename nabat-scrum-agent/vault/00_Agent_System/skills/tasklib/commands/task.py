@@ -8,7 +8,7 @@ every captured field: an invalid supplied value is asked again, never dropped.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
@@ -23,6 +23,7 @@ from .. import (
     intake,
     locking,
     model,
+    notify,
     peer as peer_engine,
     plan as plan_engine,
     rbac,
@@ -968,13 +969,43 @@ def _render_assignment_dm(
     return "\n".join(lines)
 
 
-def _send_dm(recipient: str, text: str, *, warnings: list[str], what: str) -> bool:
-    try:
-        mattermost.transport_for().send_dm(recipient, text)
+def _send_dm(
+    vault: Path,
+    sprint: str,
+    recipient: str,
+    text: str,
+    *,
+    sequence: str,
+    warnings: list[str],
+    what: str,
+) -> bool:
+    """One ledgered notice, so no first message is unrecorded.
+
+    Delivery failures stay ``failed`` in the ledger for the next sweep; the
+    command itself never rolls back. ``sequence`` names the logical event, so
+    two notices of the same kind to one person do not collide.
+    """
+    now = datetime.fromisoformat(model.now_iso())
+    result = notify.deliver_dm(
+        vault,
+        sprint=sprint,
+        recipient=recipient,
+        kind="task_notice",
+        body=text,
+        now=now,
+        deadline=now + timedelta(days=1),
+        transport=mattermost.transport_for(),
+        sequence=sequence,
+        payload={"action": "task_notice", "sprint": sprint},
+    )
+    status = str(result.get("status"))
+    if status in ("sent", "recovered", "already_sent", "queued"):
         return True
-    except mattermost.MattermostUnavailable as exc:
-        warnings.append(f"the {what} DM to {recipient} failed ({exc}); the task is unchanged")
-        return False
+    warnings.append(
+        f"the {what} DM to {recipient} failed ({result.get('error')}); "
+        "it is recorded in the ledger for the next sweep"
+    )
+    return False
 
 
 def _assign_capacity(
@@ -1285,7 +1316,13 @@ def assign(
             )
             notification = {
                 "sent": _send_dm(
-                    assignee_name, text, warnings=warnings, what="assignment"
+                    vault,
+                    sprint_name,
+                    assignee_name,
+                    text,
+                    sequence=f"assign:{task_id}",
+                    warnings=warnings,
+                    what="assignment",
                 ),
                 "recipient": assignee_name,
                 "window": window,
@@ -1310,7 +1347,15 @@ def assign(
                 "از مسئول خواسته شد تأیید کند، تغییر بخواهد یا رد کند. "
                 "تا تأیید مسئول هیچ ایشویی در Jira ساخته نمی‌شود."
             )
-            _send_dm(admin_name, manager_text, warnings=warnings, what="manager notification")
+            _send_dm(
+                vault,
+                sprint_name,
+                admin_name,
+                manager_text,
+                sequence=f"assign-manager:{task_id}",
+                warnings=warnings,
+                what="manager notification",
+            )
 
     data = capture.task_data(
         path,
@@ -1442,9 +1487,12 @@ def decline(
         creator = str(outcome["task"].get("creator") or "")
         if creator and creator != developer_name:
             _send_dm(
+                vault,
+                sprint_name,
                 creator,
                 f"{developer_name} تسک {task_id} را در {sprint_name} رد کرد: {text}\n"
                 "تسک لغو شد و در این اسپرینت برای این مسئول دوباره ساخته نمی‌شود.",
+                sequence=f"decline:{task_id}",
                 warnings=warnings,
                 what="decline notification",
             )
@@ -1940,10 +1988,13 @@ def request_change(
         creator = str(outcome["task"].get("creator") or "")
         if creator and creator != developer_name:
             _send_dm(
+                vault,
+                sprint_name,
                 creator,
                 f"{developer_name} برای {task_id} در {sprint_name} درخواست تغییر داد: "
                 f"{str(note).strip()}\n"
                 "تسک در وضعیت drafting ماند؛ محتوایش را اصلاح کنید تا مسئول تأیید کند.",
+                sequence=f"change-request:{task_id}",
                 warnings=warnings,
                 what="change-request notification",
             )

@@ -9,7 +9,7 @@ acceptance write. The shapes and rules live in :mod:`tasklib.peer`.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -24,6 +24,7 @@ from .. import (
     intake,
     locking,
     model,
+    notify,
     peer,
     plan as plan_engine,
     rbac,
@@ -407,9 +408,31 @@ def _creator_display(mapping: Mapping[str, Mapping[str, Any]], creator: str) -> 
     return str(entry.get("display_name") or creator)
 
 
-def _deliver(*, text: str, recipient: str) -> dict[str, Any]:
-    transport = mattermost.transport_for()
-    return transport.send_dm(recipient, text)
+def _deliver(
+    vault: Path,
+    sprint: str,
+    *,
+    text: str,
+    recipient: str,
+    sequence: str,
+) -> dict[str, Any]:
+    """One ledgered peer notice; a failure still raises for the caller's path."""
+    now = datetime.fromisoformat(model.now_iso())
+    result = notify.deliver_dm(
+        vault,
+        sprint=sprint,
+        recipient=recipient,
+        kind="peer_notice",
+        body=text,
+        now=now,
+        deadline=now + timedelta(days=1),
+        transport=mattermost.transport_for(),
+        sequence=sequence,
+        payload={"action": "peer_notice", "sprint": sprint},
+    )
+    if str(result.get("status")) in ("failed", "ledger_error"):
+        raise mattermost.MattermostUnavailable(str(result.get("error")))
+    return result
 
 
 def _deliver_or_warn(
@@ -423,7 +446,13 @@ def _deliver_or_warn(
     warnings: list[str],
 ) -> bool:
     try:
-        _deliver(text=text, recipient=recipient)
+        _deliver(
+            vault,
+            sprint,
+            text=text,
+            recipient=recipient,
+            sequence=f"request:{request_id}",
+        )
         return True
     except mattermost.MattermostUnavailable as exc:
         warnings.append(
@@ -1335,7 +1364,13 @@ def counter(
     sent = False
     if delivery <= now:
         try:
-            _deliver(text=text, recipient=creator)
+            _deliver(
+                vault,
+                str(context["name"]),
+                text=text,
+                recipient=creator,
+                sequence=f"counter:{request_id}",
+            )
             sent = True
         except mattermost.MattermostUnavailable as exc:
             warnings.append(f"the counter was saved but the DM to {creator} failed ({exc})")
@@ -2199,7 +2234,13 @@ def override(
         delivery_skipped = "self_decided"
     else:
         try:
-            _deliver(text=dm, recipient=target)
+            _deliver(
+                vault,
+                str(context["name"]),
+                text=dm,
+                recipient=target,
+                sequence=f"override:{request_id}",
+            )
         except mattermost.MattermostUnavailable as exc:
             delivered = False
             warnings.append(
@@ -2546,8 +2587,11 @@ def question(
     delivered = True
     try:
         _deliver(
+            vault,
+            str(context["name"]),
             text=peer.render_question_dm(stored, target=target, question=body),
             recipient=creator,
+            sequence=f"question:{request_id}",
         )
     except mattermost.MattermostUnavailable as exc:
         delivered = False

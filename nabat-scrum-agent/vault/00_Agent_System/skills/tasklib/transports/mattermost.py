@@ -245,9 +245,17 @@ class MattermostTransport:
     def find_dm_post(self, username: str, ref: str) -> dict[str, Any] | None:
         """Find an existing DM carrying ``ref: <ref>`` (crash recovery)."""
         channel_id = self.resolve_dm_channel(username)
+        return self._find_post(channel_id, ref, what=f"the direct channel with {username!r}")
+
+    def find_channel_post(self, ref: str) -> dict[str, Any] | None:
+        """Find an existing management-channel post carrying ``ref: <ref>``."""
+        channel_id = self.resolve_channel()
+        return self._find_post(channel_id, ref, what="the management channel")
+
+    def _find_post(self, channel_id: str, ref: str, *, what: str) -> dict[str, Any] | None:
         document = self._get_json(
             f"/channels/{channel_id}/posts?per_page=200",
-            what=f"the direct channel with {username!r}",
+            what=what,
         )
         order = document.get("order") if isinstance(document, Mapping) else None
         posts = document.get("posts") if isinstance(document, Mapping) else None
@@ -335,6 +343,8 @@ class FixtureTransport:
     def send_report(self, text: str) -> dict[str, Any]:
         if not str(text or "").strip():
             raise MattermostUnavailable("the report is empty; nothing was posted")
+        if self.document.get("fail_report"):
+            raise MattermostUnavailable("fixture: the management report failed")
         return self.create_post(str(text), channel_id=self.resolve_channel())
 
     def send_dm(self, username: str, text: str) -> dict[str, Any]:
@@ -398,6 +408,25 @@ class FixtureTransport:
                 "permalink": str(
                     record.get("permalink")
                     or f"https://mattermost.example/pl/{record.get('id') or 'fixture-dm-post'}"
+                ),
+            }
+        return None
+
+    def find_channel_post(self, ref: str) -> dict[str, Any] | None:
+        self._check()
+        needle = f"{REF_PREFIX}{ref}"
+        channel_id = self.resolve_channel()
+        for record in reversed(self._history()):
+            if str(record.get("channel_id")) != channel_id:
+                continue
+            if needle not in str(record.get("message") or ""):
+                continue
+            return {
+                "id": str(record.get("id") or "fixture-post"),
+                "channel_id": channel_id,
+                "permalink": str(
+                    record.get("permalink")
+                    or f"https://mattermost.example/pl/{record.get('id') or 'fixture-post'}"
                 ),
             }
         return None

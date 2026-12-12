@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .. import adhoc as adhoc_engine
 from .. import capacity as capacity_engine
 from .. import configfile
-from .. import checkpoint, envelope, feature, intake, locking, model, rbac
+from .. import checkpoint, envelope, feature, intake, language, locking, model, rbac
 from ..errors import TaskError, Unauthorized, UsageError
 from . import capacity as capacity_commands
 from . import capture
@@ -136,19 +136,6 @@ def request(
                 "deadline": classification["deadline"],
                 "now": classification["now"],
                 "status": classification.get("sprint_status"),
-            },
-        )
-
-    record = review_commands.load_review(review_commands.review_path(vault, sprint_name))
-    if review_commands._open_batch_for(record, developer_name) is not None:
-        raise TaskError(
-            f"{developer_name} already has an open review batch for {sprint_name}; a manager "
-            "must decide it before more mid-sprint work can be reviewed",
-            code="ALREADY_REPORTED",
-            details={
-                "sprint": sprint_name,
-                "developer": developer_name,
-                "reason": "developer_already_in_batch",
             },
         )
 
@@ -297,6 +284,7 @@ def request(
             env=env,
             require_admin=False,
             preview=copy.deepcopy(metadata),
+            allow_paused=True,
         )
         warnings.extend(opened.warnings)
         planned = list(opened.details.get("planned") or [])
@@ -368,6 +356,7 @@ def request(
         config_path=config_path,
         env=env,
         require_admin=False,
+        allow_paused=True,
     )
     warnings.extend(opened.warnings)
     stored, _body = draft_commands.load_draft(path)
@@ -384,6 +373,9 @@ def request(
             "report_sha256": opened.data.get("report_sha256"),
             "sent": opened.data.get("sent"),
             "transport_status": opened.data.get("transport_status"),
+            "notice": opened.data.get("notice"),
+            "delivery": opened.data.get("delivery"),
+            "paused": opened.data.get("paused"),
         },
     )
     if opened.ok:
@@ -393,12 +385,22 @@ def request(
             )
         )
         echo = intake.estimate_confirmation(hours, values.get("hours_needed"))
-        message = (
-            f"{task_id} به‌عنوان کار میان‌اسپرینت به {sprint_name} اضافه شد؛ "
-            "بازبینی موردی‌اش باز شد"
+        paused = bool(opened.data.get("paused"))
+        if paused:
+            message = (
+                f"{task_id} به‌عنوان کار میان‌اسپرینت در {sprint_name} ثبت شد؛ "
+                "در انتظار تأیید اضافه‌بار شماست و تا آن زمان مدیر نمی‌تواند تصمیم بگیرد. "
+                "با `consent overload` تأیید کنید"
+            )
+        else:
+            message = (
+                f"{task_id} به‌عنوان کار میان‌اسپرینت به {sprint_name} اضافه شد؛ "
+                "بازبینی موردی‌اش باز شد"
+            )
+        message = "\n".join(
+            [f"{echo}؛ {message}" if echo else message]
+            + _notice_lines(opened.data, send=send)
         )
-        if echo:
-            message = f"{echo}؛ {message}"
         return envelope.ok(
             message,
             data=data,
@@ -412,6 +414,38 @@ def request(
         data=data,
         warnings=warnings,
     )
+
+
+def _notice_lines(data: Mapping[str, Any], *, send: bool) -> list[str]:
+    """What actually happened: the post time with permalink, then each admin."""
+    notice = data.get("notice") if isinstance(data.get("notice"), Mapping) else {}
+    lines: list[str] = []
+    posted_at = notice.get("posted_at")
+    permalink = notice.get("permalink")
+    if notice.get("message_id") and posted_at:
+        line = f"کانال مدیریت: {language.format_moment(posted_at)}"
+        if permalink:
+            line += f" · {permalink}"
+        lines.append(line)
+    elif send:
+        lines.append("کانال مدیریت: ارسال نشد؛ هشدار را ببینید")
+    else:
+        lines.append("کانال مدیریت: با `--no-send` چیزی منتشر نشد")
+    delivery = data.get("delivery") if isinstance(data.get("delivery"), Mapping) else {}
+    for admin in sorted(delivery):
+        state = delivery[admin] if isinstance(delivery[admin], Mapping) else {}
+        status = str(state.get("status") or "")
+        if status == "sent":
+            lines.append(f"- {admin}: ارسال شد")
+        elif status == "queued":
+            lines.append(
+                f"- {admin}: در نوبت {language.format_moment(state.get('due_at'))}"
+            )
+        elif status == "skipped":
+            lines.append(f"- {admin}: ارسال نشد چون خود توسعه‌دهنده است")
+        else:
+            lines.append(f"- {admin}: ارسال نشد؛ هشدار را ببینید")
+    return lines
 
 
 __all__ = ("request",)

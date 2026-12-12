@@ -82,23 +82,50 @@ accept/edit/cancel. A later `review open` for that developer returns
 cancel its tasks.
 
 **Ad-hoc review.** Work added during an active sprint does not bypass consent.
-`adhoc request` (developer) creates the task, or the manager opens the batch with
-`review open --kind adhoc --developer <dev>`. The batch is per developer with
-`kind: adhoc` and its own plan version, capacity snapshot hash, and task hashes;
-it covers only those tasks, so a later ad-hoc task never invalidates an earlier
-consent. The ad-hoc report goes to the management channel; the decision surface
-is the same `accept`, `edit`, `send-back`, and `cancel-task`. If the Draft's
-capacity is stale (for example after a mid-sprint edit), the gate returns
-`STALE_CAPACITY`; ask the developer to run `capacity compute` and open the batch
-again.
+`adhoc request` (developer) creates the task *and* the proposal's own batch in
+one step. The batch is per proposal with `kind: adhoc` and its own plan version,
+capacity snapshot hash, and task hashes; it covers only that task, so a later
+ad-hoc task never invalidates an earlier consent and an earlier undecided batch
+never refuses the new one. `review accept --developer <dev>` decides that
+developer's most recent open proposal; `review accept-all` clears several in one
+action. If the Draft's capacity is stale (for example after a mid-sprint edit),
+the gate returns `STALE_CAPACITY`; ask the developer to run `capacity compute`
+and open the batch again. `review open --kind adhoc` still exists for an admin
+to open a ready ad-hoc task by hand, but the request path never needs it.
+
+**Overload gate.** When the whole plan is over capacity, the batch is created
+paused (`state: awaiting_consent`): both notices say it waits on the developer's
+overload consent and no decision is expected yet. `review accept` refuses with
+`OVERLOAD_CONSENT_REQUIRED`. `consent overload` by the developer opens the batch
+automatically and sends the "ready to decide" line to the management channel
+plus the admin DM; no manual reopen. If the consent never lands, the proposal
+expires at sprint close.
+
+**Proposal notices.** The first notice is one management-channel post at commit,
+any day and any hour; its id, channel, permalink, and time are recorded in the
+review record inside the batch lock. Each admin then gets one private DM inside
+their `preferred_dm_hours` (default `07:00-20:00`) on a working day, or a
+`pending` ledger row due at the next delivery slot. `review show` carries a
+`notified` section: the channel post time, then each admin's DM state. Use it to
+prove who was told when; never claim a delivery the ledger does not show.
+
+**Nudges and expiry.** While a proposal is undecided, the sweep sends ledgered
+DMs at 09:00 and 17:00 on each working day and the daily report lists one line
+per proposal. After one full working day the report marks it escalated and the
+next DM names it. There is no artificial decision deadline: sprint close is the
+only terminal. On the last working day at 09:00 (window-adjusted) each developer
+with an undecided batch or an overload-gated proposal gets one warning listing
+the items and the close date; the overload variant says `consent overload`. At
+close, the developer gets one plain message: nothing was written to Jira, and
+nothing was carried.
 
 **Immediate write.** `review accept` of an ad-hoc batch records the consent and
 then, in the same run, calls the one Jira writer for each accepted task when the
 sprint is active and its Jira sprint exists. `data.write` reports the per-task
 result (`written`, `partial`, `gated`, …). When the sprint is not active, has no
 Jira sprint id, or is migrating, nothing is written: the consent stands, the
-task keeps its gate reason, and the scheduler's `tasks write` writes it later.
-There is no second write path.
+task keeps its gate reason, and the next sweep or tick retries the writer. There
+is no second write path.
 
 **Cancel a task.** `review cancel-task` withdraws one task from the open batch:
 the task becomes `cancelled`, planned hours and the plan version are recomputed,

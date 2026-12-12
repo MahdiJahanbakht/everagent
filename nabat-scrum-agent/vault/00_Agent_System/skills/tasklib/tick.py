@@ -707,6 +707,57 @@ def expire_reviews(
     }
 
 
+def retry_writes(
+    vault: Path,
+    *,
+    registry: Path,
+    now: datetime,
+    dry_run: bool,
+    config_path: str | None,
+    env: Mapping[str, str] | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Retry the one Jira writer on every sweep, not only the 00:05 tick.
+
+    An accepted mid-sprint task must land in minutes, not wait for the next
+    midnight. The writer is idempotent, so this is the same run the tick makes;
+    a sprint that cannot write stays queued with its warning.
+    """
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for sprint in all_sprints(registry):
+        name = str(sprint.get("name"))
+        if str(sprint.get("status")) != "active":
+            continue
+        if str(sprint.get("method") or "scrum").lower() != "scrum":
+            continue
+        if not sprint.get("jira_sprint_id"):
+            continue
+        guard = feature.guard(vault, name)
+        if not guard["new_flow_owns"]:
+            continue
+        try:
+            result = write_commands.write(
+                vault,
+                sprint=name,
+                dry_run=dry_run,
+                config_path=config_path,
+                env=dict(env) if env is not None else None,
+                checkpoint_commit=False,
+            )
+            data = dict(result.data)
+            results.append(
+                {
+                    "sprint": name,
+                    "now": _iso(now),
+                    "counts": data.get("counts") or {},
+                    "results": data.get("results") or [],
+                }
+            )
+        except TaskError as exc:
+            warnings.append(f"{name}: writer retry failed ({exc.message})")
+    return results, warnings
+
+
 def carry_import(
     vault: Path,
     *,
@@ -1400,8 +1451,9 @@ def _run_locked(
                     }
                 )
 
-    # 4b. The 00:05 awaiting-consent nudge. It is the only message allowed
-    #     outside preferred windows; the sweep owns every other reminder.
+    # 4b. The 00:05 awaiting-consent nudge for sprint-start (primary) batches.
+    #     It is the only message allowed outside preferred windows; mid-sprint
+    #     proposals are nudged at 09:00/17:00 by the sweep, never at 00:05.
     awaiting_consent: list[dict[str, Any]] = []
     try:
         from .commands import scheduler as scheduler_commands
@@ -1694,6 +1746,7 @@ __all__ = (
     "migrate_sprint",
     "read_state",
     "registry_tick",
+    "retry_writes",
     "run",
     "state_path",
     "sprint_timezone",
