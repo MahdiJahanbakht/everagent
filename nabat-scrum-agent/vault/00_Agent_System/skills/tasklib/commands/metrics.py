@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .. import envelope, feature, metrics, model, rbac, writer
 from ..errors import TaskError, UsageError
+from ..transports import mattermost
 
 SKILL_SELF = "task-intake"
 SKILL_SYNC = "task-scheduler"
@@ -344,6 +345,78 @@ def prune(
     return envelope.ok(
         f"{dropped} رویداد پاک شد؛ اسپرینت جاری و "
         f"{result['retention_sprints']} اسپرینت بستهٔ آخر نگه داشته می‌شوند",
+        data=result,
+        warnings=warnings,
+    )
+
+
+def digest(
+    vault: Path,
+    *,
+    actor: str | None = "scheduler",
+    sprint: str | None = None,
+    now_value: str | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Publish the town-square totals digest at 12:00; loud, ledgered, no fallback.
+
+    The team renderer receives totals only. A missing or unreachable team
+    channel is a failure envelope with a ledger row, an admin DM and a retry on
+    the next run; the management channel is never substituted.
+    """
+    caller = rbac.normalize(actor) or "scheduler"
+    if caller not in ("scheduler", "system") and not rbac.is_admin(caller, env):
+        raise NotAuthorized(
+            "metrics digest is scheduler-owned; only the scheduler or an admin may run it",
+            details={"actor": caller, "authority": "scheduler|MM_ADMIN_USERS"},
+        )
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    moment = _now_value(now_value)
+    transport = mattermost.transport_for(dict(env) if env is not None else None)
+    result = metrics.deliver_team_digest(
+        vault,
+        sprint=metrics.resolve_sprint(vault, sprint) if sprint else None,
+        now=moment,
+        transport=transport,
+        env=dict(env) if env is not None else None,
+        dry_run=effective_dry_run,
+    )
+    warnings = list(state.warnings)
+    status = result.get("status")
+    if status == "failed":
+        return envelope.failure(
+            "TEAM_CHANNEL_UNAVAILABLE",
+            f"the team digest could not be posted: {result.get('error')}",
+            details=result,
+            warnings=warnings,
+        )
+    if status == "planned":
+        return envelope.ok(
+            "اجرای آزمایشی: خلاصه تیمی آماده شد و چیزی ارسال نشد",
+            code="DRY_RUN",
+            dry_run=True,
+            details=result,
+            data=result,
+            warnings=warnings,
+        )
+    if status == "skipped":
+        return envelope.ok(
+            "خلاصه تیمی ارسال نشد",
+            details={"reason": result.get("reason"), "sprint": result.get("sprint")},
+            data=result,
+            warnings=warnings,
+        )
+    if status == "already_sent":
+        return envelope.ok(
+            "خلاصه تیمی امروز پیش‌تر در کانال تیم منتشر شده است",
+            details={"reason": "already_sent", "sprint": result.get("sprint")},
+            data=result,
+            warnings=warnings,
+        )
+    action = "بازپخش شد" if status == "adopted" else "منتشر شد"
+    return envelope.ok(
+        f"خلاصه تیمی اسپرینت {result.get('sprint')} در کانال تیم {action}",
         data=result,
         warnings=warnings,
     )

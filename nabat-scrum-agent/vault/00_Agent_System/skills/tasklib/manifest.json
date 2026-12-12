@@ -667,10 +667,18 @@
     {
       "name": "metrics daily",
       "skill": "task-approval",
-      "summary": "Admin-only daily-report section: team totals, 48h movement, and a per-developer table limited to crossed exception signals; never a ranking.",
+      "summary": "Admin-only daily-report section: team totals, 48h movement, and the full per-developer table ordered by username (planned, done, committed hours, delivered hours, merged MRs); never a ranking, delta or trend.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false
+    },
+    {
+      "name": "metrics digest",
+      "skill": "task-scheduler",
+      "summary": "Publish the 12:00 town-square totals digest: sprint identity, day-of-sprint, committed-versus-done totals, remaining hours and added/carried counts, from a fixed Persian template over aggregate totals only; skipped when empty, non-working or below three active developers, and loud, ledgered and DMed on a channel failure with no management fallback.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
     },
     {
       "name": "faults propose",
@@ -1311,6 +1319,12 @@
       "exit_code": 2,
       "reader": "operator",
       "description": "A record uses an older template_version that `templates migrate` can upgrade; it is rejected until the migration runs."
+    },
+    "TEAM_CHANNEL_UNAVAILABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "operator",
+      "description": "The team digest or a team announcement could not be posted because MM_TEAM_CHANNEL is missing or unreachable; a ledger row records the failure, the admins are DMed with the channel and the fix, and the management channel is never substituted."
     }
   }
 }

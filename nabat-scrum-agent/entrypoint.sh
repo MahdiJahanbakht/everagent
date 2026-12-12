@@ -250,6 +250,7 @@ try:
         pass
 
     joined = {c["id"] for c in api("GET", "/users/me/channels")}
+    join_failures = []
 
     # Ensure the bot is a member of the two configured channels.
     for name in (team_ch_name, mgmt_ch_name):
@@ -259,6 +260,10 @@ try:
             ch = api("GET", f"/teams/{tid}/channels/name/{name}")
         except urllib.error.HTTPError:
             log(f"configured channel not found in team {team_name}: {name}")
+            if name == team_ch_name:
+                join_failures.append(
+                    {"channel": name, "error": "configured channel not found"}
+                )
             continue
         if ch["id"] not in joined:
             try:
@@ -266,6 +271,10 @@ try:
                 joined.add(ch["id"])
             except urllib.error.HTTPError:
                 log(f"could not join channel {name}")
+                if name == team_ch_name:
+                    join_failures.append(
+                        {"channel": name, "error": "could not join channel"}
+                    )
 
     # Scope: only this team's public/private channels the bot is in.
     team_channels = api("GET", f"/users/me/teams/{tid}/channels")
@@ -322,6 +331,7 @@ try:
         "team": team_name,
         "channels": {c["id"]: c["name"] for c in allowed},
         "members": sorted(member_ids),
+        "join_failures": join_failures,
         "admins": [
             a.strip().lstrip("@")
             for a in os.environ.get("MM_ADMIN_USERS", "").split(",")
