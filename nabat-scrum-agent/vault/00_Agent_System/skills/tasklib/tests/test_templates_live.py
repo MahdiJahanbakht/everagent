@@ -584,3 +584,74 @@ class MigrationTest(LiveHarness):
         self.edit_frontmatter(path, lambda metadata: metadata.__setitem__("template_version", 2))
         payload = self.verify_fail("TEMPLATE_TOO_NEW")
         self.assertTrue(self.issues(payload, code="TEMPLATE_TOO_NEW"), payload)
+
+
+class MetricsSeriesValidationTest(LiveHarness):
+    """The append-only series section is validated by strict verification."""
+
+    def series_point(self, **overrides):
+        point = {
+            "point_id": f"{SPRINT}:{DEVELOPER}:12",
+            "sprint": SPRINT,
+            "sprint_number": 12,
+            "closed_at": AT,
+            "tasks_planned": 4,
+            "tasks_done": 2,
+            "committed_hours": 24,
+            "delivered_hours": 12,
+            "merged_mrs": 1,
+            "self_decisions": 0,
+            "refusals": 1,
+        }
+        point.update(overrides)
+        return point
+
+    def series_log(self, point=None):
+        self.empty_draft()
+        path = self.vault / "02_Daily_Reports" / "team-metrics" / f"{DEVELOPER}.yaml"
+        metadata = yaml.safe_load(path.read_text(encoding="utf-8"))
+        metadata["series"] = [point if point is not None else self.series_point()]
+        self.write_yaml_file(path, metadata)
+        return path
+
+    def test_a_valid_series_point_passes_strict_verification(self):
+        self.series_log()
+        self.verify_ok()
+
+    def test_a_stored_ratio_is_refused(self):
+        path = self.series_log()
+        point = self.series_point()
+        point["utilization_pct"] = 42
+        metadata = yaml.safe_load(path.read_text(encoding="utf-8"))
+        metadata["series"] = [point]
+        self.write_yaml_file(path, metadata)
+        payload = self.verify_fail()
+        self.assertTrue(
+            self.issues(payload, code="METRICS_INVALID", field="series[0]"), payload
+        )
+
+    def test_a_duplicate_point_id_is_refused(self):
+        point = self.series_point()
+        path = self.series_log(point)
+        metadata = yaml.safe_load(path.read_text(encoding="utf-8"))
+        metadata["series"] = [point, dict(point)]
+        self.write_yaml_file(path, metadata)
+        payload = self.verify_fail()
+        self.assertTrue(
+            self.issues(
+                payload, code="DUPLICATE_EVENT", field="series[1].point_id"
+            ),
+            payload,
+        )
+
+    def test_a_series_sprint_must_resolve(self):
+        path = self.series_log(
+            self.series_point(
+                sprint="Sprint-99", sprint_number=99, point_id=f"Sprint-99:{DEVELOPER}:99"
+            )
+        )
+        payload = self.verify_fail()
+        self.assertTrue(
+            self.issues(payload, code="CROSS_FILE_UNRESOLVED", field="series[0].sprint"),
+            payload,
+        )

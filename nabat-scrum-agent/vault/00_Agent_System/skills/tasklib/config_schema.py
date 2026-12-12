@@ -36,6 +36,7 @@ RELOAD_CLASSES = (LIVE, NEXT_SPRINT, RESTART)
 
 DEFAULT_WORKDAYS = ("sat", "sun", "mon", "tue", "wed")
 DEFAULT_HOURS_PER_DAY = 9
+DEFAULT_ESTIMATE_HOURS_PER_DAY = 8
 DEFAULT_CEREMONY_DAYS = 1
 DEFAULT_TASK_HOURS_STEP = 0.5
 DEFAULT_UTILIZATION_DECIMALS = 1
@@ -102,7 +103,8 @@ SCHEDULE_DEFAULTS = (
         prompt=(
             "Run the daily-management-report skill: generate the 48-hour management "
             "report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, "
-            "and post to Mattermost."
+            "post to the management channel, then run `metrics digest` so the helper "
+            "posts the totals-only team digest to the team channel."
         ),
     ),
     ScheduleDefault(
@@ -179,6 +181,11 @@ FIELDS: tuple[Field, ...] = (
     _field("capacity.hours_per_day", "number", DEFAULT_HOURS_PER_DAY, NEXT_SPRINT,
            "tasklib.capacity", "Hours in one full capacity day (1–24).",
            minimum=1, maximum=24, code="INVALID_HOURS_PER_DAY"),
+    _field("capacity.estimate_hours_per_day", "number", DEFAULT_ESTIMATE_HOURS_PER_DAY,
+           NEXT_SPRINT, "tasklib.intake",
+           "Hours a day unit means at intake; a positive 0.5 multiple no greater "
+           "than hours_per_day. Day and half-day are input units only.",
+           minimum=0, code="INVALID_ESTIMATE_HOURS_PER_DAY"),
     _field("capacity.ceremony_days", "int", DEFAULT_CEREMONY_DAYS, NEXT_SPRINT,
            "tasklib.capacity", "Ceremony days deducted from each work week (>=0).",
            minimum=0),
@@ -618,6 +625,40 @@ def _check_unknown(node: Mapping[str, Any], tree: Mapping[str, Any], prefix: str
         _check_unknown(value, child, full + ".")
 
 
+def _check_estimate_day(values: Mapping[str, Any], sources: Mapping[str, str]) -> None:
+    """``estimate_hours_per_day`` is a positive 0.5 multiple within the capacity day.
+
+    The upper bound depends on another key, so it cannot live on the field's own
+    ``minimum``/``maximum`` pair. A default that a shrunken capacity day makes
+    invalid is refused too: absent means the default, and the default must obey
+    the same rule.
+    """
+    key = "capacity.estimate_hours_per_day"
+    estimate = values.get(key)
+    if estimate is None:
+        return
+    number = float(estimate)
+    if number <= 0 or abs(round(number * 2) - number * 2) > 1e-9:
+        raise ConfigFieldError(
+            f"{key} must be a positive multiple of 0.5",
+            key=key,
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={"value": estimate, "source": sources.get(key, "default")},
+        )
+    hours = values.get("capacity.hours_per_day")
+    if hours is not None and number > float(hours):
+        raise ConfigFieldError(
+            f"{key} must be at most capacity.hours_per_day ({float(hours):g})",
+            key=key,
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={
+                "value": estimate,
+                "hours_per_day": hours,
+                "source": sources.get(key, "default"),
+            },
+        )
+
+
 def validate(document: Mapping[str, Any]) -> Effective:
     """Validate one config document and return every effective value."""
     version = document.get("config_version")
@@ -700,6 +741,8 @@ def validate(document: Mapping[str, Any]) -> Effective:
             exc.details.setdefault("source", source)
             raise
         sources[entry.path] = source
+
+    _check_estimate_day(values, sources)
 
     if legacy_keys:
         warned = sorted(set(legacy_keys))
@@ -809,6 +852,7 @@ __all__ = (
     "CONFIG_VERSION",
     "ConfigFieldError",
     "DEFAULT_CEREMONY_DAYS",
+    "DEFAULT_ESTIMATE_HOURS_PER_DAY",
     "DEFAULT_HOURS_PER_DAY",
     "DEFAULT_RETENTION_SPRINTS",
     "DEFAULT_STOPWORDS",

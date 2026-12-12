@@ -809,11 +809,19 @@ def render_start(
     return text
 
 
-def render_end(sprint: Mapping[str, Any]) -> str:
-    return (
+def render_end(sprint: Mapping[str, Any], totals: Mapping[str, Any] | None = None) -> str:
+    text = (
         f"✅ **اسپرینت {sprint.get('number')} — {sprint.get('name')}** پایان یافت\n"
         f"بازه برنامه‌ریزی‌شده: {_display_range(sprint.get('start_date'), sprint.get('end_date'))}"
     )
+    if totals is not None:
+        try:
+            summary = metrics_engine.render_team_summary(totals)
+        except TaskError:
+            summary = ""
+        if summary:
+            text += f"\n{summary}"
+    return text
 
 
 def render_rollover(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
@@ -857,6 +865,79 @@ def _mark_announced(registry: Path, number: Any, event: str, tz_name: str) -> No
         registry,
         timezone_name_value=tz_name,
     )
+
+
+def _end_totals(vault: Path, sprint: str, now: datetime) -> Mapping[str, Any] | None:
+    """Aggregate totals for the end post; below the floor renders nothing."""
+    try:
+        return metrics_engine.digest_totals(vault, sprint, now=now)
+    except Exception:  # noqa: BLE001 - the announcement never fails on metrics
+        return None
+
+
+def _team_failure_text(what: str, channel: str, error: str) -> str:
+    return language.failure(
+        f"the team post for {what} failed on channel {channel!r}: {error}",
+        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+        "تیک بعدی دوباره تلاش می‌کند و جای دیگری ارسال نمی‌شود",
+        reader="operator",
+    )
+
+
+def _dm_admins_about_team(
+    transport: Any,
+    admins: Sequence[str],
+    *,
+    what: str,
+    error: str,
+    env: Mapping[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Tell every admin a team post failed; a failed DM is reported, not hidden."""
+    channel = str((env or {}).get("MM_TEAM_CHANNEL") or "team")
+    text = _team_failure_text(what, channel, error)
+    results: list[dict[str, Any]] = []
+    for admin in admins:
+        dm: dict[str, Any] = {"recipient": admin, "status": "sent"}
+        try:
+            post = transport.send_dm(admin, text)
+            dm["message_id"] = post.get("id")
+        except mattermost.MattermostUnavailable as exc:
+            dm.update(status="failed", error=str(exc))
+        results.append(dm)
+    return results
+
+
+def _scope_state(env: Mapping[str, str] | None) -> dict[str, Any]:
+    """Read the entrypoint's persisted Mattermost scope state, best-effort."""
+    source = env or {}
+    home = str(source.get("HERMES_HOME") or "/home/hermes/.hermes")
+    path = Path(
+        str(source.get("NABAT_SCOPE_STATE_PATH") or os.path.join(home, "mattermost_scope.json"))
+    )
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _join_failure_anomalies(env: Mapping[str, str] | None) -> list[dict[str, Any]]:
+    """A startup auto-join failure surfaces in this tick, never only in stderr."""
+    failures = _scope_state(env).get("join_failures") or []
+    anomalies: list[dict[str, Any]] = []
+    for failure in failures:
+        if not isinstance(failure, Mapping):
+            continue
+        channel = str(failure.get("channel") or "")
+        anomalies.append(
+            {
+                "type": "team_channel_unavailable",
+                "sprint": None,
+                "message": f"کانال تیم «{channel}» در دسترس نیست ({failure.get('error') or 'join failed'})",
+                "next": "ادمین باید عضویت ربات و `MM_TEAM_CHANNEL` را بررسی کند؛ هیچ پستی جایگزین نمی‌شود",
+            }
+        )
+    return anomalies
 
 
 def announce(
@@ -911,6 +992,13 @@ def announce(
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
                 warnings.append(f"rollover announcement failed: {exc}")
+                item["admins_notified"] = _dm_admins_about_team(
+                    transport,
+                    rbac.admins(dict(env) if env is not None else None),
+                    what=f"rollover {old_live.get('name')} → {new_live.get('name')}",
+                    error=str(exc),
+                    env=env,
+                )
         admins = rbac.admins(dict(env) if env is not None else None)
         dms: list[dict[str, Any]] = []
         for admin in admins:
@@ -951,7 +1039,7 @@ def announce(
         elif event == "start":
             text = render_start(live, _start_summary(vault, name))
         else:
-            text = render_end(live)
+            text = render_end(live, _end_totals(vault, name, now))
         if not dry_run:
             try:
                 post = transport.send_team(text)
@@ -960,6 +1048,13 @@ def announce(
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
                 warnings.append(f"{event} announcement for {name} failed: {exc}")
+                item["admins_notified"] = _dm_admins_about_team(
+                    transport,
+                    rbac.admins(dict(env) if env is not None else None),
+                    what=f"{event} {name}",
+                    error=str(exc),
+                    env=env,
+                )
         plan.append(item)
     return plan, warnings
 
@@ -1215,7 +1310,7 @@ def _run_locked(
     previous: Mapping[str, Any],
 ) -> dict[str, Any]:
     warnings: list[str] = []
-    extra_anomalies: list[dict[str, Any]] = []
+    extra_anomalies: list[dict[str, Any]] = _join_failure_anomalies(env)
 
     # 1. Registry transition (the one rule owner).
     try:
@@ -1558,6 +1653,21 @@ def _run_locked(
         anomaly_post = post_anomalies(
             transport, anomalies, now=now, dry_run=dry_run
         )
+        join_failures = [
+            item
+            for item in anomalies
+            if str(item.get("type")) == "team_channel_unavailable"
+        ]
+        if join_failures and not dry_run:
+            join_dms = _dm_admins_about_team(
+                transport,
+                rbac.admins(dict(env) if env is not None else None),
+                what="startup channel join",
+                error="; ".join(str(item.get("message")) for item in join_failures),
+                env=env,
+            )
+            if any(dm.get("status") == "failed" for dm in join_dms):
+                warnings.append("a team-channel failure DM could not be delivered")
         if anomaly_post.get("status") == "failed":
             warnings.append(f"anomaly post failed: {anomaly_post.get('error')}")
             extra_anomalies.append(

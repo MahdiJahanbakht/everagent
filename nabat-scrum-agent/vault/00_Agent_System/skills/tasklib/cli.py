@@ -263,7 +263,11 @@ def build_parser(skill: str | None = None) -> Parser:
         required=True,
         help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
     )
-    capacity_declare.add_argument("--hours", type=float, default=None, help="off hours (default: 9)")
+    capacity_declare.add_argument(
+        "--hours",
+        default=None,
+        help="off hours (default: the full capacity day); a day form uses the capacity day",
+    )
     capacity_declare.add_argument("--kind", default=None, help="full | partial")
     capacity_declare.add_argument("--reason", default=None, help="why the day is off")
     capacity_declare.add_argument("--actor", default=None, help="Mattermost username of the sender")
@@ -401,7 +405,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    task_add.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_add.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     task_add.add_argument("--assignee", default=None, help="mapped owner (default: the developer)")
     task_add.add_argument(
         "--provisional",
@@ -428,7 +434,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    task_assign.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_assign.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     task_assign.add_argument("--now", default=None, help="ISO 8601 moment for the DM window")
     task_assign.add_argument("--no-send", dest="send", action="store_false", help="record without DMs")
     task_assign.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
@@ -517,7 +525,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    adhoc_request.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    adhoc_request.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     adhoc_request.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     adhoc_request.add_argument(
         "--send", dest="send", action="store_true", default=True, help="post the ad-hoc report (default)"
@@ -547,7 +557,9 @@ def build_parser(skill: str | None = None) -> Parser:
         "--criterion", dest="criteria", action="append", default=None,
         help="one acceptance criterion (repeatable)",
     )
-    request_create.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    request_create.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     request_create.add_argument(
         "--dedup", dest="dedup_choice", default=None, help="new | cancel for a candidate question"
     )
@@ -575,7 +587,9 @@ def build_parser(skill: str | None = None) -> Parser:
     request_counter.add_argument("--sprint", required=True, help="sprint name")
     request_counter.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
     request_counter.add_argument("--actor", default=None, help="Mattermost username of the target")
-    request_counter.add_argument("--hours", default=None, help="countered hours in steps of 0.5")
+    request_counter.add_argument(
+        "--hours", default=None, help="countered hours in steps of 0.5, or a day form"
+    )
     request_counter.add_argument("--scope-note", default=None, help="what the scope should say")
     request_counter.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     request_counter.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
@@ -1111,7 +1125,9 @@ def build_parser(skill: str | None = None) -> Parser:
     carry_propose.add_argument(
         "--kind", required=True, help="valid | reduced | extend | blocked | scope_changed"
     )
-    carry_propose.add_argument("--hours", type=float, default=None, help="hours for reduced or extend")
+    carry_propose.add_argument(
+        "--hours", default=None, help="hours (or a day form) for reduced or extend"
+    )
     carry_propose.add_argument(
         "--note", default=None, help="the blocked reason or the scope note"
     )
@@ -1138,7 +1154,9 @@ def build_parser(skill: str | None = None) -> Parser:
     carry_decide.add_argument(
         "--decision", required=True, help="approve | modify | reject | cancel"
     )
-    carry_decide.add_argument("--hours", type=float, default=None, help="hours for modify")
+    carry_decide.add_argument(
+        "--hours", default=None, help="hours (or a day form) for modify"
+    )
     carry_decide.add_argument("--reason", default=None, help="the reject or cancel reason")
     carry_decide.add_argument(
         "--base-revision", default=None, help="the proposal_version this decision is based on"
@@ -1279,6 +1297,17 @@ def build_parser(skill: str | None = None) -> Parser:
         "--retention", type=int, default=None, help="closed sprints to keep (default: config 12)"
     )
     metrics_prune.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    metrics_digest = metrics_verbs.add_parser(
+        "digest", help="publish the town-square team-totals digest; loud on failure"
+    )
+    metrics_digest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_digest.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_digest.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_digest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_digest.add_argument("--dry-run", action="store_true", help="plan only; send nothing")
 
     faults_group = root.add_parser(
         "faults", help="admin-only fault proposals, consent, and correction"
@@ -2273,6 +2302,15 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             apply=args.apply,
             dry_run=args.dry_run,
             retention=args.retention,
+        )
+
+    if args.group == "metrics" and args.verb == "digest":
+        return metrics_commands.digest(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
+            dry_run=args.dry_run,
         )
 
     if args.group == "faults" and args.verb == "propose":

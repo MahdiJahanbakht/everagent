@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import capacity as engine
-from .. import checkpoint, diagnostics, envelope, feature, language, locking, model, rbac
+from .. import checkpoint, diagnostics, envelope, feature, intake, language, locking, model, rbac
 from ..errors import TaskError, UsageError
 
 
@@ -188,12 +188,13 @@ def _basis(result: engine.CapacityResult, config: engine.CapacityConfig) -> dict
     calendar = snapshot["calendar"]
     personal = snapshot["personal_days_off"]
     holiday = calendar["team_holidays"]
-    declared_off = sum(min(engine.HOURS_PER_DAY, float(item["hours"])) for item in personal)
-    holiday_off = sum(min(engine.HOURS_PER_DAY, float(item["hours"])) for item in holiday)
+    declared_off = sum(min(float(config.hours_per_day), float(item["hours"])) for item in personal)
+    holiday_off = sum(min(float(config.hours_per_day), float(item["hours"])) for item in holiday)
     return {
         "workdays": counts["workdays"],
         "ceremony_days": counts["ceremony_days_used"],
         "hours_per_day": config.hours_per_day,
+        "estimate_hours_per_day": config.estimate_hours_per_day,
         "declared_off_hours": engine._num(declared_off),
         "holiday_hours": engine._num(holiday_off),
         "formula": FORMULA,
@@ -395,26 +396,50 @@ def compute(
 # ── declare / remove ────────────────────────────────────────────────────────
 
 
-def _declaration(
+def _declaration_hours(
+    hours: float | str | None,
     *,
-    hours: float | None,
-    kind: str | None,
-    date_value: date,
-    reason: str | None,
-    actor: str,
-    developer: str,
-) -> dict[str, Any]:
-    value = 9.0 if hours is None else hours
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    day_hours: float,
+) -> tuple[float, bool]:
+    """Convert a leave amount to hours off the capacity day.
+
+    A day phrase is converted at the *capacity* day (nine hours by default), not
+    the eight-hour estimate day: a half-day of leave is 4.5h off. The boolean
+    says a day unit was used, so the caller can explain the 4h/4.5h difference.
+    """
+    if hours is None:
+        return float(day_hours), False
+    if isinstance(hours, str) and intake.is_day_estimate(hours):
+        try:
+            return (
+                float(
+                    intake.parse_estimate(hours, hours_per_day=day_hours).hours
+                ),
+                True,
+            )
+        except intake.EstimateError as error:
+            raise engine.CapacityError(
+                str(error.what_failed),
+                code="INVALID_DECLARATION",
+                details={"hours": hours, "accepted": intake.ACCEPTED_HOURS},
+            ) from error
+    if isinstance(hours, bool) or not isinstance(hours, (int, float, str)):
         raise engine.CapacityError(
-            "--hours must be a number between 0 and 9",
+            f"--hours must be a number between 0 and {day_hours:g}, or a day form",
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
-    value = float(value)
-    if value <= 0 or value > engine.HOURS_PER_DAY:
+    try:
+        value = float(hours)
+    except (TypeError, ValueError) as exc:
         raise engine.CapacityError(
-            "--hours must be greater than 0 and at most 9",
+            f"--hours must be a number between 0 and {day_hours:g}, or a day form",
+            code="INVALID_DECLARATION",
+            details={"hours": hours},
+        ) from exc
+    if value <= 0 or value > day_hours:
+        raise engine.CapacityError(
+            f"--hours must be greater than 0 and at most {day_hours:g}",
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
@@ -424,21 +449,36 @@ def _declaration(
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
-    resolved_kind = (kind or ("full" if value >= engine.HOURS_PER_DAY else "partial")).strip().lower()
+    return value, False
+
+
+def _declaration(
+    *,
+    hours: float | str | None,
+    kind: str | None,
+    date_value: date,
+    reason: str | None,
+    actor: str,
+    developer: str,
+    day_hours: float = engine.HOURS_PER_DAY,
+) -> dict[str, Any]:
+    value, _used_day_unit = _declaration_hours(hours, day_hours=day_hours)
+    resolved_kind = (kind or ("full" if value >= day_hours else "partial")).strip().lower()
     if resolved_kind not in engine.DECLARATION_KINDS:
         raise UsageError(
             f"--kind must be one of {', '.join(engine.DECLARATION_KINDS)}",
             details={"kind": kind},
         )
-    if resolved_kind == "full" and value < engine.HOURS_PER_DAY:
+    if resolved_kind == "full" and value < day_hours:
         raise engine.CapacityError(
-            "a full day off is 9 hours; use --kind partial for fewer hours",
+            f"a full day off is {day_hours:g} hours; use --kind partial for fewer hours",
             code="INVALID_DECLARATION",
             details={"hours": hours, "kind": resolved_kind},
         )
-    if resolved_kind == "partial" and value >= engine.HOURS_PER_DAY:
+    if resolved_kind == "partial" and value >= day_hours:
         raise engine.CapacityError(
-            "a partial day off is less than 9 hours; omit --kind to declare a full day",
+            f"a partial day off is less than {day_hours:g} hours; omit --kind to "
+            "declare a full day",
             code="INVALID_DECLARATION",
             details={"hours": hours, "kind": resolved_kind},
         )
@@ -470,6 +510,16 @@ def _declaration_warnings(
         message = f"declared day {date_value.isoformat()} is not a working day; it will be ignored"
         return [message], [{"code": "declared_day_on_non_working_day", "message": message}]
     return [], []
+
+
+def _leave_day_hint(hours: float, day_hours: float) -> str:
+    """Explain why leave converts at the capacity day, not the estimate day."""
+    leave = language.fa_digits(engine._num(hours))
+    whole = language.fa_digits(engine._num(day_hours))
+    return (
+        f"{leave} ساعت از روز کاری {whole} ساعته کم شد؛ نیم‌روز کار در برآورد "
+        "۴ ساعت است و نیم‌روز مرخصی ۴.۵ ساعت، چون مرخصی از روز ظرفیت کم می‌شود."
+    )
 
 
 def _stale_status(metadata: Mapping[str, Any]) -> str:
@@ -507,16 +557,23 @@ def declare(
         window=(sprint_ref["start_date"], sprint_ref["end_date"]),
         code="INVALID_DECLARATION",
     )
+    day_hours = float(
+        engine.load_config(engine.resolve_config_path(vault, config_path)).hours_per_day
+    )
+    leave_hours, used_day_unit = _declaration_hours(hours, day_hours=day_hours)
     entry = _declaration(
-        hours=hours,
+        hours=leave_hours,
         kind=kind,
         date_value=declared_date,
         reason=reason,
         actor=actor_name,
         developer=developer_name,
+        day_hours=day_hours,
     )
     path = draft_commands.draft_path(vault, str(sprint_ref["name"]), developer_name)
     warnings = list(state.warnings)
+    if used_day_unit:
+        warnings.append(_leave_day_hint(leave_hours, day_hours))
     warning_messages, warning_details = _declaration_warnings(
         vault, sprint_ref, declared_date, config_path=config_path
     )

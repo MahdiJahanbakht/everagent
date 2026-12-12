@@ -439,6 +439,7 @@ def build_draft(
             "workdays": None,
             "ceremony_days": None,
             "hours_per_day": None,
+            "estimate_hours_per_day": None,
             "declared_off_hours": None,
             "holiday_hours": None,
             "formula": (

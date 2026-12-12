@@ -43,6 +43,8 @@ from . import draft as draft_commands
 
 def _parse_supplied(
     values: Mapping[str, Any],
+    *,
+    hours_per_day: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, intake.FieldValueError]]:
     parsed: dict[str, Any] = {}
     invalid: dict[str, intake.FieldValueError] = {}
@@ -54,10 +56,17 @@ def _parse_supplied(
         if field != "acceptance_criteria" and isinstance(raw, str) and not raw.strip():
             continue
         try:
-            parsed[field] = intake.parse_field(field, raw)
+            parsed[field] = intake.parse_field(field, raw, hours_per_day=hours_per_day)
         except intake.FieldValueError as exc:
             invalid[field] = exc
     return parsed, invalid
+
+
+def _estimate_day(vault: Path, raw: Any, config_path: str | None = None) -> float | None:
+    """Read the configured estimate day only when the phrase names a day unit."""
+    if not intake.is_day_estimate(raw):
+        return None
+    return capacity_engine.estimate_hours_per_day(vault, config_path)
 
 
 def _invalid_details(
@@ -144,7 +153,8 @@ def add(
             "proposed_solution": proposed_solution,
             "acceptance_criteria": criteria,
             "hours_needed": hours,
-        }
+        },
+        hours_per_day=_estimate_day(vault, hours),
     )
     path = draft_commands.draft_path(vault, sprint_ref.name, developer_name)
     at = model.now_iso()
@@ -298,6 +308,9 @@ def add(
         message = f"{task_id} به {sprint_ref.name} اضافه شد؛ {next_line}"
     else:
         message = f"{task_id} به {sprint_ref.name} اضافه شد؛ تسک آماده است"
+    echo = intake.estimate_confirmation(hours, values.get("hours_needed"))
+    if echo:
+        message = f"{echo}؛ {message}"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -351,7 +364,9 @@ def _edit_value(
     if field == "assignee":
         return capture.resolve_assignee(vault, raw, developer=developer)
     try:
-        return intake.parse_field(field, raw)
+        return intake.parse_field(
+            field, raw, hours_per_day=_estimate_day(vault, raw)
+        )
     except intake.FieldValueError as error:
         raise TaskError(
             intake.failure_message(error, task_id=task_id),
@@ -558,7 +573,12 @@ def edit(
         became_ready = _settle_state(metadata, task, actor=actor_name, role=role)
         intake.refresh_pending(metadata, at=now)
         capture.finish(metadata, actor=actor_name, material_change=True)
-        return {"task": task, "became_ready": became_ready, "frozen": None}
+        return {
+            "task": task,
+            "became_ready": became_ready,
+            "frozen": None,
+            "parsed": parsed,
+        }
 
     if effective_dry_run:
         metadata, _body = draft_commands.load_draft(path)
@@ -621,6 +641,10 @@ def edit(
         )
     else:
         message = f"{task_id} {field} به‌روزرسانی شد"
+    if outcome.get("parsed") is not None:
+        echo = intake.estimate_confirmation(value, outcome["parsed"])
+        if echo:
+            message = f"{echo}؛ {message}"
     return envelope.ok(message, data=data, warnings=warnings)
 
 
@@ -1055,7 +1079,8 @@ def assign(
             "proposed_solution": proposed_solution,
             "acceptance_criteria": criteria,
             "hours_needed": hours,
-        }
+        },
+        hours_per_day=_estimate_day(vault, hours),
     )
     if invalid:
         field = next(

@@ -175,6 +175,7 @@ class ManifestTest(CliTestCase):
                 "faults correct",
                 "faults decide",
                 "faults propose",
+                "metrics digest",
                 "metrics prune",
                 "metrics snapshot",
                 "metrics sync",

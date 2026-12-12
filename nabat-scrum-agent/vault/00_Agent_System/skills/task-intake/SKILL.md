@@ -116,6 +116,13 @@ never ask two questions. Relay it as a normal DM and **end the turn**: do not us
 the `clarify` tool for intake questions. `clarify` blocks the conversation until
 the person answers and turns a one-line reply into a long wait.
 
+**Estimate units.** A developer may state hours (`4`, `4.5`, `8h`, «۸ ساعت») or a
+day unit («۲ روز», «نیمروز», «۱.۵ روز», «یک روز و نیم»). The helper converts a
+day to hours at the estimate day and stores hours only; relay its confirmation
+once («نیمروز ≈ ۴ ساعت ثبت شد») and never re-render a day unit yourself. Leave
+is different: a half-day of leave is 4.5h off the capacity day, and the helper's
+warning explains why.
+
 **Do not guess.** A value the developer states is sent with `--confirm`. A value
 you inferred waits in `pending.proposal` without `--confirm` until the developer
 confirms it. A rejected answer keeps every captured field and leaves the

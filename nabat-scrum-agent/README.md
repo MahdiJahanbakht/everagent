@@ -114,6 +114,7 @@ unknown key inside `nabat:` fails closed and names the key.
 |---|---|---|---|---|---|
 | `capacity.workdays` | weekday list | sat, sun, mon, tue, wed | next sprint | `tasklib.capacity` | Working weekdays, one of mon..sun; empty is invalid. |
 | `capacity.hours_per_day` | number | 9 | next sprint | `tasklib.capacity` | Hours in one full capacity day (1–24). |
+| `capacity.estimate_hours_per_day` | number | 8 | next sprint | `tasklib.intake` | Hours a day unit means at intake; a positive 0.5 multiple no greater than hours_per_day. Day and half-day are input units only. |
 | `capacity.ceremony_days` | integer | 1 | next sprint | `tasklib.capacity` | Ceremony days deducted from each work week (>=0). |
 | `capacity.task_hours_step` | number | 0.5 | next sprint | `tasklib.capacity` | Rounding step for task hours (>0). |
 | `capacity.utilization_decimals` | integer | 1 | next sprint | `tasklib.capacity` | Decimal places in a rendered utilization percentage (>=0). |
@@ -155,7 +156,7 @@ unknown key inside `nabat:` fails closed and names the key.
 | `schedules.daily-report.job` | string | daily-management-report | restart | `tasklib.cron` | Hermes cron job name (managed by `cron reconcile`). |
 | `schedules.daily-report.cron` | 5-field cron | 0 12 * * * | restart | `tasklib.cron` | Five-field cron expression. |
 | `schedules.daily-report.skill` | string | daily-management-report | restart | `tasklib.cron` | Skill the job runs. |
-| `schedules.daily-report.prompt` | text | Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, and post to Mattermost. | restart | `tasklib.cron` | Self-contained prompt handed to Hermes. |
+| `schedules.daily-report.prompt` | text | Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, post to the management channel, then run `metrics digest` so the helper posts the totals-only team digest to the team channel. | restart | `tasklib.cron` | Self-contained prompt handed to Hermes. |
 | `schedules.sprint-lifecycle-tick.job` | string | sprint-lifecycle-tick | restart | `tasklib.cron` | Hermes cron job name (managed by `cron reconcile`). |
 | `schedules.sprint-lifecycle-tick.cron` | 5-field cron | 5 0 * * * | restart | `tasklib.cron` | Five-field cron expression. |
 | `schedules.sprint-lifecycle-tick.skill` | string | sprint-lifecycle | restart | `tasklib.cron` | Skill the job runs. |

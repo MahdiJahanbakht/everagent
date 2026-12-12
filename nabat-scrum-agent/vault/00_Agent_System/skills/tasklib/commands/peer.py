@@ -265,6 +265,8 @@ def _reason_unknown(code: str) -> TaskError:
 
 def _parse_supplied(
     values: Mapping[str, Any],
+    *,
+    hours_per_day: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, intake.FieldValueError]]:
     parsed: dict[str, Any] = {}
     invalid: dict[str, intake.FieldValueError] = {}
@@ -276,7 +278,7 @@ def _parse_supplied(
         if field != "acceptance_criteria" and isinstance(raw, str) and not raw.strip():
             continue
         try:
-            parsed[field] = intake.parse_field(field, raw)
+            parsed[field] = intake.parse_field(field, raw, hours_per_day=hours_per_day)
         except intake.FieldValueError as exc:
             invalid[field] = exc
     return parsed, invalid
@@ -548,7 +550,12 @@ def create(
             "proposed_solution": proposed_solution,
             "acceptance_criteria": criteria,
             "hours_needed": hours,
-        }
+        },
+        hours_per_day=(
+            capacity_engine.estimate_hours_per_day(vault, config_path)
+            if intake.is_day_estimate(hours)
+            else None
+        ),
     )
     if invalid:
         _raise_invalid(invalid)
@@ -785,9 +792,15 @@ def create(
             f"{target_name!r} is outside their DM window; the request is scheduled for "
             f"{peer._iso(outcome['delivery'])}"
         )
-    return envelope.ok(
+    echo = intake.estimate_confirmation(hours, values.get("hours_needed"))
+    message = (
         f"درخواست همتا {outcome['request_id']} برای {target_name} ذخیره شد؛ "
-        + ("پیام مستقیم فرستاده شد" if delivered else f"ارسال در {peer._iso(outcome['delivery'])} سررسید است"),
+        + ("پیام مستقیم فرستاده شد" if delivered else f"ارسال در {peer._iso(outcome['delivery'])} سررسید است")
+    )
+    if echo:
+        message = f"{echo}؛ {message}"
+    return envelope.ok(
+        message,
         data={
             "path": str(path),
             "sprint": context["name"],
@@ -816,12 +829,13 @@ def _basis(result: capacity_engine.CapacityResult, config: capacity_engine.Capac
     calendar = snapshot["calendar"]
     personal = snapshot["personal_days_off"]
     holiday = calendar["team_holidays"]
-    declared_off = sum(min(capacity_engine.HOURS_PER_DAY, float(item["hours"])) for item in personal)
-    holiday_off = sum(min(capacity_engine.HOURS_PER_DAY, float(item["hours"])) for item in holiday)
+    declared_off = sum(min(float(config.hours_per_day), float(item["hours"])) for item in personal)
+    holiday_off = sum(min(float(config.hours_per_day), float(item["hours"])) for item in holiday)
     return {
         "workdays": counts["workdays"],
         "ceremony_days": counts["ceremony_days_used"],
         "hours_per_day": config.hours_per_day,
+        "estimate_hours_per_day": config.estimate_hours_per_day,
         "declared_off_hours": capacity_engine._num(declared_off),
         "holiday_hours": capacity_engine._num(holiday_off),
         "formula": FORMULA,
@@ -1265,7 +1279,15 @@ def counter(
     parsed_hours = None
     if hours is not None and str(hours).strip():
         try:
-            parsed_hours = intake.parse_field("hours_needed", hours)
+            parsed_hours = intake.parse_field(
+                "hours_needed",
+                hours,
+                hours_per_day=(
+                    capacity_engine.estimate_hours_per_day(vault, config_path)
+                    if intake.is_day_estimate(hours)
+                    else None
+                ),
+            )
         except intake.FieldValueError as error:
             raise TaskError(
                 intake.failure_message(error, task_id=request_id),
@@ -1366,9 +1388,15 @@ def counter(
             warnings.append(f"the counter was saved but the DM to {creator} failed ({exc})")
     else:
         warnings.append(f"the counter DM is due at {peer._iso(delivery)}")
-    return envelope.ok(
+    message = (
         f"{target} روی {request_id} پیشنهاد متقابل {peer._hours(fields['hours_needed'])} داد؛ "
-        f"{creator} باید تا {peer._iso(deadline)} بپذیرد یا انصراف دهد",
+        f"{creator} باید تا {peer._iso(deadline)} بپذیرد یا انصراف دهد"
+    )
+    echo = intake.estimate_confirmation(hours, parsed_hours)
+    if echo:
+        message = f"{echo}؛ {message}"
+    return envelope.ok(
+        message,
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),

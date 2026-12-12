@@ -184,6 +184,7 @@ CAPACITY_BASIS_KEYS = (
     "workdays",
     "ceremony_days",
     "hours_per_day",
+    "estimate_hours_per_day",
     "declared_off_hours",
     "holiday_hours",
     "formula",
@@ -1095,7 +1096,13 @@ def validate_draft(draft: Any) -> ValidationReport:
 
     basis = draft.get("capacity_basis")
     if isinstance(basis, Mapping):
-        _check_keys(report, basis, CAPACITY_BASIS_KEYS, "capacity_basis", optional=("snapshot",))
+        _check_keys(
+            report,
+            basis,
+            CAPACITY_BASIS_KEYS,
+            "capacity_basis",
+            optional=("snapshot", "estimate_hours_per_day"),
+        )
     elif basis is not None:
         report.error("INVALID_TYPE", "capacity_basis", "capacity_basis must be a mapping or null")
 

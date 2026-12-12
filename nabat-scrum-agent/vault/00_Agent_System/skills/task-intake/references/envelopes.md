@@ -36,10 +36,11 @@
   `pending`; offer `draft init`/registration before computing.
 - `SPRINT_NOT_SCRUM` — the task flow only plans Scrum sprints; do not force a
   number.
-- `INVALID_WORKWEEK` / `INVALID_HOURS_PER_DAY` / `INVALID_CONFIG` /
-  `INVALID_CALENDAR` / `INVALID_DECLARATION` — relay the configuration problem
-  in plain language; never edit `config.yaml`, `calendar.yaml`, or the Draft by
-  hand to work around it.
+- `INVALID_WORKWEEK` / `INVALID_HOURS_PER_DAY` /
+  `INVALID_ESTIMATE_HOURS_PER_DAY` / `INVALID_CONFIG` / `INVALID_CALENDAR` /
+  `INVALID_DECLARATION` — relay the configuration problem in plain language;
+  never edit `config.yaml`, `calendar.yaml`, or the Draft by hand to work
+  around it.
 - `STALE_CAPACITY` — the capacity snapshot is pending or stale. Say the plan
   changed since the number was computed and run `capacity compute` before
   consenting or reviewing; never consent against a stale number.

@@ -166,6 +166,7 @@ nabat:
   capacity:
     workdays: ["sat", "sun", "mon", "tue", "wed"]
     hours_per_day: 9                  # 1–24; the capacity day stays 9h in v2
+    estimate_hours_per_day: 8         # day/half-day input unit; ≤ hours_per_day
     ceremony_days: 1
     task_hours_step: 0.5
     utilization_decimals: 1
@@ -254,7 +255,8 @@ nabat:
       prompt: >
         Run the daily-management-report skill: generate the 48-hour management
         report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push,
-        and post to Mattermost.
+        post to the management channel, then run `metrics digest` so the helper
+        posts the totals-only team digest to the team channel.
 
     sprint-lifecycle-tick:
       job: sprint-lifecycle-tick

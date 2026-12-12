@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
-from . import language
+from . import intake, language
 from . import scheduler as calendar
 from .model import digest_text
 
@@ -53,12 +53,11 @@ REPLY_FORM = "remain <hours> <valid|reduced|extend> [; done <note>] [; blocked <
 
 _EPSILON = 1e-9
 _HOURS_CLAUSE = re.compile(
-    r"^remain\s+(?P<hours>\d+(?:\.\d+)?)\s*(?:h|hours?)?\s+"
-    r"(?P<kind>valid|reduced|extend)$",
+    r"^remain\s+(?P<hours>.+?)\s+(?P<kind>valid|reduced|extend)$",
     re.IGNORECASE,
 )
 _KIND_HOURS_CLAUSE = re.compile(
-    r"^(?P<kind>reduced|extend)\s+(?:to\s+)?(?P<hours>\d+(?:\.\d+)?)\s*(?:h|hours?)?$",
+    r"^(?P<kind>reduced|extend)\s+(?:to\s+)?(?P<hours>.+)$",
     re.IGNORECASE,
 )
 _VALID_CLAUSE = re.compile(r"^valid$", re.IGNORECASE)
@@ -521,14 +520,24 @@ def candidates_for(candidates: Sequence[Mapping[str, Any]], developer: str) -> l
 # ── Reply parsing ───────────────────────────────────────────────────────────
 
 
-def _hours_value(text: str) -> float | None:
+def _hours_value(text: str, *, hours_per_day: float | None = None) -> float | None:
+    """Hours named by one reply clause; a day phrase is converted at the boundary.
+
+    The conversion never touches the original estimate: the caller stores only
+    the proposed remaining hours.
+    """
     try:
-        value = float(text)
-    except (TypeError, ValueError):
+        estimate = intake.parse_estimate(
+            text,
+            hours_per_day=(
+                intake.DEFAULT_ESTIMATE_HOURS_PER_DAY
+                if hours_per_day is None
+                else hours_per_day
+            ),
+        )
+    except intake.EstimateError:
         return None
-    if value <= 0 or not _is_half_step(value):
-        return None
-    return value
+    return estimate.hours
 
 
 def _candidate_lookup(
@@ -563,6 +572,8 @@ def _parse_body(
     body: str,
     candidate: Mapping[str, Any],
     verbatim: str,
+    *,
+    hours_per_day: float | None = None,
 ) -> tuple[ParsedReply | None, str | None]:
     last_known = _number(candidate.get("last_known_remaining"))
     if last_known is None:
@@ -584,22 +595,24 @@ def _parse_body(
         if match:
             if kind is not None or requested is not None:
                 return None, f"{candidate.get('task_id')}: more than one remain clause"
-            requested = _hours_value(match.group("hours"))
+            requested = _hours_value(match.group("hours"), hours_per_day=hours_per_day)
             kind = match.group("kind").lower()
             if requested is None:
                 return None, (
-                    f"{candidate.get('task_id')}: hours must be a positive multiple of 0.5"
+                    f"{candidate.get('task_id')}: hours must be a positive multiple of "
+                    f"0.5; accepted: {intake.ACCEPTED_HOURS}"
                 )
             continue
         match = _KIND_HOURS_CLAUSE.match(clause)
         if match:
             if kind is not None or requested is not None:
                 return None, f"{candidate.get('task_id')}: more than one remain clause"
-            requested = _hours_value(match.group("hours"))
+            requested = _hours_value(match.group("hours"), hours_per_day=hours_per_day)
             kind = match.group("kind").lower()
             if requested is None:
                 return None, (
-                    f"{candidate.get('task_id')}: hours must be a positive multiple of 0.5"
+                    f"{candidate.get('task_id')}: hours must be a positive multiple of "
+                    f"0.5; accepted: {intake.ACCEPTED_HOURS}"
                 )
             continue
         if _VALID_CLAUSE.match(clause):
@@ -689,9 +702,16 @@ def _parse_body(
 
 
 def parse_reply(
-    reply: str, candidates: Sequence[Mapping[str, Any]]
+    reply: str,
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    hours_per_day: float | None = None,
 ) -> ParseResult:
-    """Parse the documented reply form; free text only when unambiguous."""
+    """Parse the documented reply form; free text only when unambiguous.
+
+    ``hours_per_day`` converts a day phrase in a remain clause at the boundary;
+    the original estimate is never recomputed.
+    """
     result = ParseResult()
     text = str(reply or "").strip()
     if not text:
@@ -717,7 +737,9 @@ def parse_reply(
                     "with the task id or Jira key"
                 )
                 continue
-        parsed, error = _parse_body(body, target, line)
+        parsed, error = _parse_body(
+            body, target, line, hours_per_day=hours_per_day
+        )
         if error:
             result.errors.append(error)
             continue
