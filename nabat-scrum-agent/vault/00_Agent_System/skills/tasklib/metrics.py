@@ -333,6 +333,7 @@ class MetricsError(TaskError):
     """A handled metrics failure carrying a manifest code."""
 
     code = "METRICS_LOG_INVALID"
+    reader = "operator"
 
 
 # ── Paths and identity ──────────────────────────────────────────────────────

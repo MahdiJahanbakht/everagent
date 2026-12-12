@@ -30,6 +30,7 @@ SKILL_ADMIN = "task-approval"
 
 class NotAuthorized(TaskError):
     code = "NOT_AUTHORIZED"
+    reader = "person"
 
 
 def _caller(actor: str | None) -> str:

@@ -430,10 +430,15 @@ exits without sending.
 Exactly one JSON document on stdout, nothing else:
 
 ```json
-{"ok": true, "code": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
+{"ok": true, "code": null, "reader": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
 ```
 
 * `code` is `null` on a plain success, a manifest code on a dry run or an error.
+* `reader` mirrors `code`: `null` on success, otherwise the audience the
+  failure is for — `person`, `operator` or `agent` (ADR 0004). The manifest
+  declares one reader per code; a raise overrides it only where one code serves
+  two audiences. Relay `person` as the agent's own speech, keep `operator`
+  English and say an admin must repair it, and never repeat `agent` to a person.
 * `details` explains a plan or a failure; `data` is the command's payload.
 * `warnings` never block a success.
 * Logs and tracebacks go to **stderr** only.
@@ -487,7 +492,9 @@ registry number, so `sprint-kickoff` can ask before it registers the sprint.
 
 1. Put the logic in a module (`tasklib/<concern>.py`) and the argument wiring in
    a thin entry point.
-2. Declare the command, its owning skill, and any new code in `manifest.json`.
+2. Declare the command, its owning skill, any new code in `manifest.json`, and
+   the code's `reader` (`person`, `operator` or `agent`, ADR 0004); the
+   structural test refuses a code or a class without one.
 3. Add a test under `tasklib/tests/` that drives the CLI as a subprocess against
    a temp vault and asserts the envelope, the exit code, and the files.
 

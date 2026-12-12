@@ -44,8 +44,11 @@ def bind_actor(actor: str | None, env: dict[str, str] | None = None) -> str:
     if candidate != session:
         from .errors import Unauthorized
 
+        # The call named someone other than the authenticated sender: the
+        # agent must correct its own invocation, so this is not person copy.
         raise Unauthorized(
             "the actor must be the sender of this conversation",
+            reader="agent",
             details={
                 "reason": "actor_mismatch",
                 "actor": candidate,

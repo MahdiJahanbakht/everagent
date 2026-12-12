@@ -25,6 +25,7 @@ class ConfigError(TaskError):
     """``config.yaml`` is unreadable or is not a YAML mapping."""
 
     code = "INVALID_CONFIG"
+    reader = "operator"
 
 
 def resolve(vault: Path, explicit: str | Path | None = None) -> Path | None:

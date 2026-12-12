@@ -45,6 +45,7 @@ if not CONFIG.is_file():
 ENVELOPE_FIELDS = [
     "ok",
     "code",
+    "reader",
     "message",
     "details",
     "warnings",

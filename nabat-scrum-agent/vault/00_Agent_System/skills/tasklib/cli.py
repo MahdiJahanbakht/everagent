@@ -2216,15 +2216,20 @@ def _emit_failure(
     registry: manifest.Manifest,
     details: dict | None = None,
     warnings: list[str] | None = None,
+    reader: str | None = None,
 ) -> int:
     try:
         exit_code = registry.exit_code(code)
     except KeyError:
         # A helper raised a code the manifest does not know: that is a helper
-        # bug, not a new exit code. Report it as an internal error.
+        # bug, not a new exit code. Report it as an internal error, whose
+        # reader is the agent's, not whatever the undeclared code claimed.
         diagnostics.log("command.code_undeclared", level="error", code=code)
         code, exit_code = "INTERNAL_ERROR", registry.exit_code("INTERNAL_ERROR")
-    payload = envelope.failure(code, message, details=details, warnings=warnings)
+        reader = None
+    payload = envelope.failure(
+        code, message, details=details, warnings=warnings, reader=reader, registry=registry
+    )
     diagnostics.log("command.failed", level="error", code=code, message=message)
     envelope.emit(payload)
     return exit_code
@@ -2243,6 +2248,7 @@ def main(argv: list[str] | None = None, *, skill: str | None = None) -> int:
             registry=registry,
             details=exc.details,
             warnings=exc.warnings,
+            reader=exc.reader_override,
         )
     except SystemExit as exc:  # --help and friends
         return int(exc.code or 0)
@@ -2256,6 +2262,7 @@ def main(argv: list[str] | None = None, *, skill: str | None = None) -> int:
             registry=registry,
             details=exc.details,
             warnings=exc.warnings,
+            reader=exc.reader_override,
         )
     except Exception:
         traceback.print_exc()
