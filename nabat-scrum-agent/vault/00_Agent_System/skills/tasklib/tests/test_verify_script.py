@@ -35,3 +35,6 @@ class VerifyScriptSelfTest(unittest.TestCase):
         self.assertIn("templates verify --all --strict", text)
         self.assertIn("single_writer_scan", text)
         self.assertIn("tasks write --all --dry-run", text)
+        self.assertIn("--section config", text)
+        self.assertIn("--section policy", text)
+        self.assertIn("Collaboration Policy v2", text)

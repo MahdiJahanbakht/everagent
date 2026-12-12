@@ -383,6 +383,108 @@ class TemplateLanguageTest(unittest.TestCase):
             self.assertIn(constant, text)
 
 
+class ArtifactTemplateLanguageTest(unittest.TestCase):
+    """A fenced block a skill writes into the vault is Persian (D9).
+
+    Content beats path: the prose around a template names the sprint folder or
+    the daily report, while the skill document itself stays English. Shell,
+    YAML, JSON and Mermaid blocks are machine text, and a directory tree is
+    structure rather than content, so both stay Latin.
+    """
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    MACHINE_LANGS = {"bash", "sh", "console", "yaml", "json", "mermaid", "text"}
+    TREE_MARKERS = ("├──", "└──")
+    PATH_MARKERS = (
+        "01_Sprints/",
+        "02_Daily_Reports/",
+        "00_Sprint_Overview.md",
+        "01_Daily_Clarifications.md",
+        "Daily_Report.md",
+    )
+
+    def sections(self, text: str) -> list[tuple[str, list[tuple[str, str]]]]:
+        """Heading-delimited sections paired with the fences inside each."""
+        sections: list[tuple[str, list[tuple[str, str]]]] = []
+        prose: list[str] = []
+        fences: list[tuple[str, str]] = []
+        in_fence = False
+        tag = ""
+        body: list[str] = []
+        for line in text.splitlines():
+            opening = re.match(r"^```(\S*)\s*$", line)
+            if opening and not in_fence:
+                in_fence, tag, body = True, opening.group(1), []
+                continue
+            if in_fence:
+                if line.strip() == "```":
+                    fences.append((tag, "\n".join(body)))
+                    in_fence = False
+                else:
+                    body.append(line)
+                continue
+            if re.match(r"^#{1,6}\s", line):
+                if prose or fences:
+                    sections.append(("\n".join(prose), fences))
+                prose, fences = [line], []
+                continue
+            prose.append(line)
+        if prose or fences:
+            sections.append(("\n".join(prose), fences))
+        return sections
+
+    def test_every_fenced_artifact_template_is_persian(self):
+        paths = sorted(SKILLS_DIR.glob("*/SKILL.md"))
+        paths += sorted(SKILLS_DIR.glob("*/references/*.md"))
+        offenders: list[tuple[str, str]] = []
+        for path in paths:
+            for section, fences in self.sections(path.read_text(encoding="utf-8")):
+                if not any(marker in section for marker in self.PATH_MARKERS):
+                    continue
+                for tag, body in fences:
+                    if tag in self.MACHINE_LANGS or not body.strip():
+                        continue
+                    if any(marker in body for marker in self.TREE_MARKERS):
+                        continue
+                    if not self.PERSIAN.search(body):
+                        offenders.append((str(path), body.splitlines()[0][:60]))
+        self.assertEqual(offenders, [])
+
+
+class ReportEmptyStateTest(unittest.TestCase):
+    """The report's empty state matches its template (D9).
+
+    Human prose writes «هیچ»; the metrics section owns its own «—» because a
+    renderer emits it. The skill must not promise a line the renderer removed.
+    """
+
+    def setUp(self):
+        self.skill = (SKILLS_DIR / "daily-management-report" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        self.template = (TEMPLATES_DIR / "daily-management-report-template.md").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_template_and_the_skill_use_the_same_empty_word(self):
+        self.assertIn("«هیچ»", self.template)
+        self.assertIn("«هیچ»", self.skill)
+        self.assertNotIn('Write "None"', self.skill)
+        self.assertNotIn("«None»", self.skill)
+
+    def test_the_skill_does_not_promise_the_removed_exceptions_line(self):
+        self.assertNotIn("No crossed exceptions", self.skill)
+
+    def test_the_metrics_section_owns_its_own_empty_dash(self):
+        from tasklib import metrics
+
+        section = "\n".join(metrics.pending_section_lines(None))
+        self.assertIn("—", section)
+        self.assertNotIn("هیچ", section)
+        contract = (TEMPLATES_DIR / "team-metrics-template.md").read_text(encoding="utf-8")
+        self.assertIn("## پیشنهادهای ایراد در انتظار", contract)
+
+
 class VaultCommitTest(unittest.TestCase):
     """One helper, one fixed Persian subject vocabulary (D9)."""
 
@@ -735,25 +837,31 @@ class ReviewLanguageTest(unittest.TestCase):
         self.assertTrue(notice.startswith("Nabat · Sprint-12 · پایان اسپرینت"), notice)
         self.assertIn("8 ساعت", notice)
         self.assert_no_english_sentence(notice)
-class SweepCLanguageTest(unittest.TestCase):
-    """Peer, carry, task, ad-hoc, tick and the reminder catalogue speak Persian (S16).
+
+
+class PersonReaderLanguageTest(unittest.TestCase):
+    """Every module speaks Persian to a person and English to the machine (D9).
 
     Structure only: a person-reader literal is Persian in ``problem؛ action``;
     an operator diagnostic keeps its exact English and gains a Persian frame;
     the machine values — codes, enums, ids, flows and audiences — stay Latin.
+    The AST walk covers every runtime module, not an allowlist, so a new
+    person-facing string cannot land untranslated.
     """
 
     PERSIAN = re.compile(r"[\u0600-\u06FF]")
-    SWEEP_MODULES = (
-        "peer.py",
-        "carry.py",
-        "commands/peer.py",
-        "commands/carry.py",
-        "commands/task.py",
-        "commands/adhoc.py",
-        "tick.py",
-        "notify.py",
-    )
+
+    def modules(self) -> tuple[str, ...]:
+        root = Path(language.__file__).parent
+        return tuple(
+            sorted(
+                str(path.relative_to(root))
+                for path in root.rglob("*.py")
+                if "tests" not in path.parts
+                and "__pycache__" not in path.parts
+                and path.name != "__init__.py"
+            )
+        )
 
     def message_text(self, node: ast.AST) -> str | None:
         """The literal copy of a raise, or ``None`` when it is computed."""
@@ -785,10 +893,10 @@ class SweepCLanguageTest(unittest.TestCase):
             return call.args[1] if len(call.args) > 1 else None
         return first
 
-    def test_every_person_literal_in_the_sweep_is_persian(self):
+    def test_every_person_literal_in_every_module_is_persian(self):
         codes = manifest_module.api().codes
         offenders = []
-        for relative in self.SWEEP_MODULES:
+        for relative in self.modules():
             path = Path(language.__file__).parent / relative
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -804,10 +912,10 @@ class SweepCLanguageTest(unittest.TestCase):
                     offenders.append((relative, node.lineno, text[:70]))
         self.assertEqual(offenders, [])
 
-    def test_every_person_failure_envelope_in_the_sweep_is_persian(self):
+    def test_every_person_failure_envelope_in_every_module_is_persian(self):
         codes = manifest_module.api().codes
         offenders = []
-        for relative in self.SWEEP_MODULES:
+        for relative in self.modules():
             path = Path(language.__file__).parent / relative
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):

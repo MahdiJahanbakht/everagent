@@ -139,7 +139,7 @@ def overload(
         current = metadata.get("revision")
         if base_revision is not None and base_revision != current:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                "پیش نویس پس از خواندن شما تغییر کرده است؛ آن را دوباره بخوانید و تکرار کنید",
                 code="STALE_REVISION",
                 details={
                     "path": str(path),

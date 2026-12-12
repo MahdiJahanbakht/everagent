@@ -33,7 +33,7 @@ which made a clean build impossible and made an unrelated Dockerfile edit fail.
 
 ### `docker compose build` is fast; the test suite is not
 
-`docker compose build` builds the `runtime` target and stops there. The 845-test
+`docker compose build` builds the `runtime` target and stops there. The unit
 suite lives in the `gate` stage, because it is validation rather than part of
 the artifact, and CI plus `verify.sh` both run it. Build it when you want the
 image-layout proof:
@@ -100,8 +100,17 @@ docker exec nabat-scrum-agent cat /home/hermes/.hermes/logs/errors.log
 Every operational knob lives under `nabat:` in `config.yaml`; the top level
 stays Hermes's own schema. This section is generated from
 `vault/00_Agent_System/skills/tasklib/config_schema.py` — edit the schema, then
-regenerate it; a drift test fails if the two disagree. `task config check`
-prints the same values against the deployed file.
+regenerate it from the repo root:
+
+```bash
+cd nabat-scrum-agent
+PYTHONPATH=vault/00_Agent_System/skills python3 -m tasklib.config_schema
+```
+
+The command rewrites only the marked section and reports `already current` when
+nothing moved; `tests.test_config_schema.GeneratedReferenceTest` fails if the
+README and the schema ever disagree. `task config check` prints the same values
+against the deployed file.
 
 <!-- BEGIN GENERATED CONFIG REFERENCE -->
 Every key below lives under `nabat:` in `config.yaml`. An absent block
@@ -191,19 +200,66 @@ frontmatter carries `schedule: config`, never an expression.
 | cron managed-state path | $HERMES_HOME/nabat/managed-crons.json | Reconcile bookmark; derived, never hand-edited. |
 <!-- END GENERATED CONFIG REFERENCE -->
 
+### Task flow commands (collaboration policy v2)
+
+These are the commands v2 adds or re-aims. Every one returns a single JSON
+envelope with `reader` (`person`, `operator` or `agent`) beside `code`; the
+owning skill's reference carries the full flag set.
+
+| Command | Owner | What it does |
+|---|---|---|
+| `config check [--json]` | `task-approval` | Validate `config.yaml` against the one schema and print every effective value, its source and its reload class. `--json` adds the raw document. |
+| `cron reconcile [--dry-run]` | `task-scheduler` | Make the managed Hermes jobs match `nabat.schedules`: create, edit in place, or remove only what a previous reconcile recorded. `--dry-run` prints the plan. |
+| `request decline --reason-code <capacity\|conflict\|skills\|scope_unclear\|other> [--note "<private>"]` | `task-intake` | Terminal decline of a peer request. The exact code and note stay in the target's `peer_declines[]`; the creator sees only the coarse band and the one-working-day contest deadline. |
+| `request contest --reason "<why>"` | `task-intake` | Creator or admin reopens a decline as an escalation (`escalation_source: declined`) inside the one-working-day window. |
+| `request uphold --admin <admin> --reason "<why>"` | `task-approval` | Finalise the declined request. `request override` is refused for the `wrong_ask` band. |
+| `metrics digest --actor scheduler [--sprint "<Sprint name>"] [--now <ISO>] [--dry-run]` | `task-scheduler` | Render and post the totals-only town-square digest after the 12:00 report. Skips a non-working day, an empty or unchanged sprint, and a team below three active developers. |
+
+v2 records: the self-consent mark, the self-decision mark plus
+`conflict_roles`, the decline block (`reason_band`, `contest_deadline`,
+`appealable`), `peer_declines[]` in the target's Draft only, and
+`override_after_decline`.
+
+v2 ledger kinds: `review_decision`, `review_expiry_warning`, `adhoc_consent`
+(alongside the existing reminder and carry kinds).
+
 ## Skills
 
 | Skill | Trigger | Schedule | Description |
 |-------|---------|----------|-------------|
 | sprint-kickoff | Admin command | Manual | Register metadata, scaffold vault, post neutral "planning opened" (no Scrum task writes) |
-| task-intake | All users | Manual | Draft intake, dedup, capacity, submit, peer/ad-hoc/carry, private `my metrics` |
-| task-approval | Admin command | Manual | Review decisions, manager-assigned work, escalation, carry, post-approval edits |
-| task-scheduler | Cron | `config: task-sweep` | One global reminder sweep and metrics replay; private DMs only |
+| task-intake | All users | Manual | Draft intake, dedup, capacity, submit, peer/ad-hoc/carry, decline and contest, Jalali dates, private `my metrics` |
+| task-approval | Admin command | Manual | Review decisions, manager-assigned work, escalation and contest uphold, carry, post-approval edits, `config check` |
+| task-scheduler | Cron | `config: task-sweep` | One global reminder sweep, metrics replay, `cron reconcile`, and the 12:00 `metrics digest`; private DMs only |
 | sprint-lifecycle | Admin command + cron | `config: sprint-lifecycle-tick` | Create/start/end/update Scrum/Kanban sprints; auto transition + 14-day rollover |
 | check-sprint-status | All users | Manual | Read-only sprint list/status |
-| nightly-audit-and-ping | Cron | `config: nightly-audit` | Jira ↔ GitLab audit, polite developer DMs |
-| daily-management-report | Cron | `config: daily-report` | 48h report with Mermaid diagrams |
+| nightly-audit-and-ping | Cron | `config: nightly-audit` | Jira ↔ GitLab audit, Persian audit log and developer DMs |
+| daily-management-report | Cron | `config: daily-report` | Persian 48h report with Mermaid diagrams, then the totals-only team digest |
 | agent-backlog-groomer | Admin command | Manual | Capture/refine/stage improvements |
+
+## Collaboration policy v2
+
+The v2 policy (spec #66, scheduled by
+[`docs/plan/collaboration-v2-backlog.md`](../docs/plan/collaboration-v2-backlog.md))
+is implemented as slices S0–S18:
+
+- one `nabat:` config schema, `config check`, a generated reference, and
+  `nabat.schedules` with `cron reconcile`;
+- a `reader` on every failure and in the envelope, one Persian voice for the
+  person, English diagnostics, and Jalali input stored as ISO;
+- estimate days converted to hours, self-consent and self-decision, banded
+  declines with contest and uphold, and mid-sprint first notices;
+- one ledgered Persian DM per review decision;
+- town-square totals above the three-developer floor, with the per-person table
+  and series kept private;
+- one Persian vault-commit helper, Persian artifact templates, and the
+  five structural tests in `verify.sh --section policy`.
+
+The operator rollout record, including the deployment step after the PR merge
+and the two known gaps filed as
+[#87](https://github.com/MahdiJahanbakht/everagent/issues/87), is in
+[`docs/runbooks/task-management-rollout.md`](../docs/runbooks/task-management-rollout.md)
+§13.
 
 ## Integrations
 

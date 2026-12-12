@@ -798,7 +798,8 @@ class SubmitTest(IntakeTestCase):
         before, _body = self.read_draft("Sprint-16", self.DEVELOPER)
 
         payload = self.submit_fail("REVIEW_BLOCKED", "--sprint", "Sprint-16")
-        self.assertIn("zero capacity", payload["message"])
+        self.assertIn("ظرفیت", payload["message"])
+        self.assertIn("صفر", payload["message"])
         self.assertIn("zero_capacity_with_tasks", payload["details"]["reasons"])
 
         after, _body = self.read_draft("Sprint-16", self.DEVELOPER)
@@ -890,7 +891,8 @@ class GuardTest(IntakeTestCase):
     def test_an_unknown_assignee_lists_up_to_three_candidates(self):
         payload = self.add_fail("UNKNOWN_ASSIGNEE", "--assignee", "jane")
         self.assertEqual(payload["details"]["candidates"][:3], ["jane.doe"])
-        self.assertIn("team mapping", payload["message"])
+        self.assertIn("team-mapping.yaml", payload["message"])
+        self.assertIn("jane.doe", payload["message"])
 
     def test_another_developer_cannot_be_the_assignee_of_this_draft(self):
         payload = self.add_fail("INVALID_VALUE", "--assignee", "john.smith")

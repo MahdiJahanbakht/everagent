@@ -21,9 +21,8 @@ flow. The only exception is the guarded legacy Kanban branch described below.
 
 1. Resolve the sender's Mattermost username (strip one leading `@`, ignore
    case). The sender must be in `MM_ADMIN_USERS`; that list is the sole
-   authority. The `gateway.mattermost.rbac` lists in `config.yaml` are
-   documentation-only and grant nothing. If the sender is not an admin, reply
-   once and stop.
+   authority; no config block grants admin power. If the sender is not an
+   admin, reply once and stop.
 2. The sprint metadata is present: sprint name, goal, method, and start and end
    dates. If it is not, ask the admin for the missing metadata only.
 
@@ -151,26 +150,26 @@ deterministic writer fills after approval:
 ```markdown
 # <Sprint_Name>
 
-**Sprint:** #<number>
-**Goal:** <Sprint Goal>
-**Method:** <Sprint Method>
-**Duration:** <Start Date> → <End Date>
+**اسپرینت:** #<number>
+**هدف:** <Sprint Goal>
+**روش:** <Sprint Method>
+**بازه:** <Start Date> → <End Date>
 
-## Tasks
+## تسک ها
 
-| Task | Owner | State |
-|------|-------|-------|
-| — | — | no tasks written yet |
+| # | کلید | عنوان | مسئول | ساعت | وضعیت |
+|---|-----|-------|----------|-------|--------|
+| — | — | — | — | — | هنوز تسکی نوشته نشده |
 
-## Capacity
+## ظرفیت
 
 <capacity notes supplied with the sprint metadata, if any>
 
-## Risks & Dependencies
+## ریسک ها و وابستگی ها
 
 <risks and dependencies supplied with the sprint metadata, if any>
 
-## Notes
+## یادداشت ها
 
 <notes supplied with the sprint metadata, if any>
 ```
@@ -188,7 +187,7 @@ deterministic writer fills after approval:
 
 ## Step 6 — Post the neutral "planning opened" announcement
 
-Post to the team channel (`config.yaml → gateway.mattermost.listen_channels[0]`).
+Post to the team channel (`MM_TEAM_CHANNEL`).
 Render each date as `YYYY-MM-DD (Jalali)` per `docs/agents/language.md`.
 
 ```markdown

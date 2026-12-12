@@ -150,7 +150,7 @@ def write(
 
     if task_id is not None and not planned:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -659,8 +659,8 @@ def post_approve(
     admin_name = rbac.require_admin(admin, env)
     if field not in POST_APPROVAL_FIELDS:
         raise TaskError(
-            f"{field!r} is not a post-approval editable field; only the summary and the "
-            "managed description block can change",
+            f"`{field}` پس از تأیید قابل ویرایش نیست؛ فقط خلاصه و بلوک توضیحات مدیریت "
+            "شده تغییر می کند",
             code="FIELD_NOT_EDITABLE",
             details={"field": field, "accepted": list(POST_APPROVAL_FIELDS)},
         )
@@ -689,7 +689,7 @@ def post_approve(
     path, _metadata, _task = _find_task_draft(vault, context.name, task_id)
     if path is None:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -701,7 +701,7 @@ def post_approve(
         jira = task.get("jira") if isinstance(task.get("jira"), dict) else {}
         if task.get("state") != "written" and not jira.get("written_at"):
             raise TaskError(
-                f"task {task_id} has not been written yet; use review edit before approval",
+                f"تسک `{task_id}` هنوز نوشته نشده است؛ پیش از تأیید از `review edit` استفاده کنید",
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )
@@ -808,7 +808,7 @@ def cancel(
     path, _metadata, _task = _find_task_draft(vault, context.name, task_id)
     if path is None:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -830,8 +830,8 @@ def cancel(
             )
         if task.get("state") not in ("approved", "written"):
             raise TaskError(
-                f"task {task_id} is {task.get('state')}; post-approval cancel applies to "
-                "an approved or written task",
+                f"تسک `{task_id}` در وضعیت `{task.get('state')}` است؛ لغو پس از تأیید فقط "
+                "برای تسک تأییدشده یا نوشته شده است",
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )

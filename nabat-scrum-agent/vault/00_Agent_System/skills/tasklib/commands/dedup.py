@@ -30,7 +30,7 @@ def _task_or_error(metadata: Mapping[str, Any], task_id: str, path: Path) -> Map
     task = intake.find_task(metadata, task_id)
     if task is None:
         raise TaskError(
-            f"task {task_id!r} is not in this Draft",
+            f"تسک `{task_id}` در این پیش نویس نیست",
             code="TASK_NOT_FOUND",
             details={"task_id": task_id, "path": str(path)},
         )
@@ -41,13 +41,14 @@ def _require_open(task: Mapping[str, Any], *, task_id: str, path: Path) -> None:
     state = str(task.get("state") or "")
     if state == "cancelled":
         raise TaskError(
-            f"task {task_id} is cancelled; dedup cannot change it",
+            f"تسک `{task_id}` لغو شده است؛ تکراری زدایی آن را تغییر نمی دهد",
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": state},
         )
     if state not in ("drafting", "ready", "needs_refinement"):
         raise TaskError(
-            f"task {task_id} is {state}; dedup changes need a send-back or an admin edit",
+            f"تسک `{task_id}` در وضعیت `{state}` است؛ تغییر تکراری زدایی به بازگشت برای "
+            "اصلاح یا ویرایش مدیر نیاز دارد",
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": state},
         )
@@ -368,7 +369,7 @@ def search(
         _require_open(task, task_id=task_id, path=path)
         if not str(task.get("title") or "").strip():
             raise TaskError(
-                f"task {task_id} has no title, so dedup cannot search for it",
+                f"تسک `{task_id}` عنوان ندارد؛ تکراری زدایی نمی تواند جستجو کند",
                 code="TASK_INCOMPLETE",
                 details={"task_id": task_id, "missing_fields": ["title"]},
             )
@@ -558,7 +559,7 @@ def resolve(
         _require_open(task, task_id=task_id, path=path)
         if task.get("dedup_status") == "escalated" and choice != "cancel":
             raise TaskError(
-                f"{task_id} is escalated; only an admin can decide it with `dedup decide`",
+                f"`{task_id}` ارجاع شده است؛ فقط مدیر با `dedup decide` می تواند تصمیم بگیرد",
                 code="DEDUP_REQUIRED",
                 details={"task_id": task_id, "dedup_status": "escalated"},
             )
@@ -572,7 +573,7 @@ def resolve(
                 return {"already": True, "task": task, "log_ref": task.get("dedup_log_ref")}
             if task.get("dedup_override"):
                 raise TaskError(
-                    f"{task_id} already has a manager override; an admin must decide it",
+                    f"`{task_id}` پیش تر جایگزینی مدیر دارد؛ تصمیم آن با ادمین است",
                     code="ALREADY_DECIDED",
                     details={
                         "task_id": task_id,
@@ -599,8 +600,8 @@ def resolve(
                     )
             if str(task.get("state")) not in ("drafting", "needs_refinement"):
                 raise TaskError(
-                    f"{task_id} is {task.get('state')} with a dedup decision; change it "
-                    "by reopening the task first",
+                    f"`{task_id}` در وضعیت `{task.get('state')}` با تصمیم تکراری زدایی "
+                    "است؛ نخست تسک را باز کنید",
                     code="TASK_NOT_EDITABLE",
                     details={"task_id": task_id, "state": task.get("state")},
                 )
@@ -697,7 +698,7 @@ def resolve(
                         "log_ref": task.get("dedup_log_ref"),
                     }
                 raise TaskError(
-                    f"{task_id} cannot update {key or '(no key)'}: {reason}",
+                    f"`{task_id}` نمی تواند `{key or '(no key)'}` را به روز کند؛ {reason}",
                     code="DEDUP_UPDATE_INVALID",
                     details={"task_id": task_id, "key": key, "reason": reason},
                 )
@@ -714,7 +715,7 @@ def resolve(
             allowed, why = model.transition_allowed(str(task.get("state")), "cancelled", role)
             if not allowed:
                 raise TaskError(
-                    f"task {task_id} cannot be cancelled: {why}",
+                    f"تسک `{task_id}` لغو نمی شود؛ {why}",
                     code="TASK_NOT_EDITABLE",
                     details={"task_id": task_id, "state": task.get("state")},
                 )
@@ -1001,7 +1002,7 @@ def decide(
     path = draft_commands.draft_path(vault, sprint_name, developer_name)
     if not path.is_file():
         raise TaskError(
-            f"no Draft exists for {developer_name} in {sprint_name}",
+            f"برای `{developer_name}` در `{sprint_name}` پیش نویسی نیست",
             code="DRAFT_NOT_FOUND",
             details={"path": str(path)},
         )
@@ -1012,7 +1013,7 @@ def decide(
         task = _task_or_error(metadata, task_id, path)
         if task.get("state") == "cancelled":
             raise TaskError(
-                f"task {task_id} is cancelled; there is nothing to decide",
+                f"تسک `{task_id}` لغو شده است؛ چیزی برای تصمیم نیست",
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": "cancelled"},
             )
@@ -1031,7 +1032,7 @@ def decide(
             if existing == desired and (choice != "update" or str(existing_key) == str(key)):
                 return {"already": True, "task": task, "log_ref": task.get("dedup_log_ref")}
             raise TaskError(
-                f"{task_id} already has a dedup decision; the first decision stands",
+                f"`{task_id}` پیش تر تصمیم تکراری زدایی دارد؛ نخستین تصمیم معتبر است",
                 code="ALREADY_DECIDED",
                 details={
                     "task_id": task_id,
@@ -1061,7 +1062,7 @@ def decide(
             if not validation.get("ok"):
                 reason = validation.get("reason") or validation.get("escalation")
                 raise TaskError(
-                    f"{task_id} cannot update {key or '(no key)'}: {reason}",
+                    f"`{task_id}` نمی تواند `{key or '(no key)'}` را به روز کند؛ {reason}",
                     code="DEDUP_UPDATE_INVALID",
                     details={"task_id": task_id, "key": key, "reason": reason},
                 )
@@ -1077,7 +1078,7 @@ def decide(
             allowed, why = model.transition_allowed(str(task.get("state")), "cancelled", "manager")
             if not allowed:
                 raise TaskError(
-                    f"task {task_id} cannot be cancelled: {why}",
+                    f"تسک `{task_id}` لغو نمی شود؛ {why}",
                     code="TASK_NOT_EDITABLE",
                     details={"task_id": task_id, "state": task.get("state")},
                 )

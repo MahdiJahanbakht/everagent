@@ -86,20 +86,20 @@ Group anomalies by **developer** (Jira assignee). For each developer with anomal
 Append the audit results to the active sprint's `01_Daily_Clarifications.md`:
 
 ```markdown
-## Audit — YYYY-MM-DD 20:00
+## حسابرسی — YYYY-MM-DD 20:00
 
-### Anomalies Detected
-| Task | Developer | Anomaly Type | Detail |
+### ناهمگامی های یافت شده
+| تسک | مسئول | نوع ناهمگامی | جزئیات |
 |------|-----------|-------------|--------|
-| PROJ-42 | jane.doe | stalled | In Progress 30h, no commits |
+| PROJ-42 | jane.doe | stalled | 30 ساعت در وضعیت In Progress، بدون کامیت |
 
-### DMs Sent
-| Developer | Post ID | Anomaly Count | Deferred? |
+### پیام های مستقیم ارسال شده
+| مسئول | شناسه پست | تعداد ناهمگامی | تعویق؟ |
 |-----------|---------|---------------|-----------|
-| jane.doe | abc123 | 2 | No |
+| jane.doe | abc123 | 2 | خیر |
 
-### Developer Replies
-<!-- Populated as replies arrive via gateway -->
+### پاسخ های توسعه دهندگان
+<!-- با رسیدن پاسخ ها از طریق gateway پر می شود -->
 
 ---
 ```

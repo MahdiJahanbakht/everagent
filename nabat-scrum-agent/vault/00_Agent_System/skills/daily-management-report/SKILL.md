@@ -133,7 +133,7 @@ List any unresolved permission or integration failure that leaves the agent's ow
 - The concrete fix an admin must apply
 - Whether a retry is pending and when
 
-Write "None" when there is nothing outstanding. Do not bury a permission failure inside a generic "tooling issue" line.
+When there is nothing outstanding, write «هیچ». Do not bury a permission failure inside a generic "tooling issue" line.
 
 #### MR Review Status
 List MRs waiting for review, sorted by wait time (longest first). Flag any exceeding the `mr_review_wait_hours` threshold.
@@ -169,7 +169,7 @@ From `review status` (step 1g), one line per undecided mid-sprint proposal:
 - State that sprint close is the only deadline and name the close date. Never
   invent a decision deadline and never say a proposal was approved, written, or
   carried unless the record shows it.
-- If no proposal is undecided, write «None».
+- If no proposal is undecided, write «هیچ».
 
 #### Town-square totals
 
@@ -201,7 +201,7 @@ Save the report to `02_Daily_Reports/YYYY-MM-DD_Daily_Report.md`.
 
 ### Step 5 — Publish to Mattermost
 
-Post the full report to the **management channel** (`config.yaml → gateway.mattermost.listen_channels → management channel`). Never post the report, the per-developer table, or a metric to a team channel; the 12:00 team digest is the helper's separate, totals-only post.
+Post the full report to the **management channel** (`MM_MANAGEMENT_CHANNEL`). Never post the report, the per-developer table, or a metric to a team channel; the 12:00 team digest is the helper's separate, totals-only post.
 
 Post via Hermes's built-in Mattermost channel messaging. Mattermost supports Mermaid rendering — include the diagrams directly.
 

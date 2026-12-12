@@ -74,6 +74,15 @@ parenthetical on a date, which uses Persian digits.
   «برای تأیید `review accept` را بزنید».
 - A report is Persian only. No English duplicate, no parallel translation.
 
+## Templates inside skill documents
+
+Content beats path. A literal message the agent sends, or a template it writes
+into the sprint folder or the daily report, is Persian even when the skill
+document around it is English. Instructions, rationale, checklists, schemas and
+envelopes stay English. `tests/test_language.py` fails a fenced sprint-folder or
+daily-report template that contains no Persian, while shell, YAML, Mermaid and
+directory-tree blocks stay Latin.
+
 ## Composing a failure
 
 Every failure declares its reader (ADR 0004). `tasklib/language.failure(
@@ -155,11 +164,13 @@ names.
 
 ## History
 
-The rule is forward-only. Existing reports, closed-sprint drafts,
-manager-review and carry-over records, consent records and sprint snapshots stay
-in English and are never rewritten. Those files are audit evidence, and the
-snapshot and consent records are explicitly immutable. Translating the current
-active sprint's human documents is a separate, explicit request.
+The rule is forward-only, with two named exceptions. The current sprint overview
+is translated once (its seven headings and table header); the two imported
+`vault/Agents` notes stay English as pre-policy library material. Existing
+reports, closed-sprint drafts, manager-review and carry-over records, consent
+records and sprint snapshots stay in English and are never rewritten. Those
+files are audit evidence, and the snapshot and consent records are explicitly
+immutable.
 
 ## Enforcement
 
@@ -168,6 +179,12 @@ active sprint's human documents is a separate, explicit request.
 - The build gate fails if this file disappears or `AGENTS.md` stops linking it.
 - From the artifact stage, a test requires the human-facing templates to
   contain Persian.
+- D9's five structural tests (readers, artifact-template fences, the vault-commit
+  helper, the report's empty state and manifest coverage) are reachable from
+  `verify.sh --section policy` and the offline gate.
+- The person-reader AST walk covers every runtime module, not an allowlist: a
+  `person` raise or failure envelope whose literal copy has no Persian fails the
+  build.
 - Tests assert structure (codes, enums, ids, counts, the expected Persian term),
   not whole English sentences.
 

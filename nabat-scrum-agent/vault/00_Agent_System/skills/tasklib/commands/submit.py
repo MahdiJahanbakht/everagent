@@ -103,15 +103,15 @@ def submit(
         if not report.valid:
             first = report.errors[0]
             raise TaskError(
-                f"the Draft is not valid, so it cannot be submitted: {first.message}",
+                f"پیش نویس معتبر نیست و ارسال نمی شود؛ {first.message}",
                 code="DRAFT_INVALID",
                 details={"path": str(path), **report.to_data()},
             )
         gate = plan_engine.review_gate(metadata)
         if plan_engine.GATE_ZERO_CAPACITY in gate.reasons:
             raise TaskError(
-                "the sprint has zero capacity left and the plan has tasks; no consent can "
-                "fix that, so nothing was submitted",
+                "ظرفیت اسپرینت صفر است و برنامه تسک دارد؛ تأیید اضافه بار این را درست "
+                "نمی کند، پس چیزی ارسال نشد",
                 code="REVIEW_BLOCKED",
                 details={
                     "path": str(path),

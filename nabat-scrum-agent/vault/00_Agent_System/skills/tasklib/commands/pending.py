@@ -150,7 +150,7 @@ def answer(
         task = intake.find_task(metadata, target)
         if task is None:
             raise TaskError(
-                f"the open question points at {target!r}, which is not in this Draft",
+                f"پرسش باز به `{target}` اشاره می کند که در این پیش نویس نیست",
                 code="TASK_NOT_FOUND",
                 details={"task_id": target, "path": str(path)},
             )
@@ -170,7 +170,7 @@ def answer(
             proposal = pending.get("proposal") or {}
             if proposal.get(field) is None:
                 raise TaskError(
-                    f"there is no proposal for {field!r} to confirm; send a value",
+                    f"برای `{field}` پیشنهادی برای تأیید نیست؛ یک مقدار بفرستید",
                     code="INVALID_VALUE",
                     details={"field": field, "task_id": target, "question": pending.get("question")},
                 )

@@ -311,6 +311,22 @@ class GeneratedReferenceTest(unittest.TestCase):
         section = text.split(REFERENCE_BEGIN, 1)[1].split(REFERENCE_END, 1)[0].strip()
         self.assertEqual(section, config_schema.render_reference().strip())
 
+    def test_the_regenerator_replaces_only_the_marked_section(self):
+        text = (
+            "before\n"
+            f"{config_schema.REFERENCE_BEGIN}\nstale\n{config_schema.REFERENCE_END}\n"
+            "after\n"
+        )
+        updated = config_schema.replace_reference(text)
+        self.assertTrue(updated.startswith("before\n"))
+        self.assertTrue(updated.endswith("\nafter\n"))
+        self.assertIn(config_schema.render_reference().strip(), updated)
+        self.assertNotIn("stale", updated)
+
+    def test_a_readme_without_the_markers_is_refused(self):
+        with self.assertRaises(ValueError):
+            config_schema.replace_reference("no markers here\n")
+
 
 class CronCase(ConfigCase):
     def setUp(self):

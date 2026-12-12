@@ -8,9 +8,9 @@
 
 | Skill | Status | Trigger | Schedule | Description |
 |-------|--------|---------|----------|-------------|
-| `task-intake` | active | all-users command | manual | Draft intake and resume, dedup, capacity and declared days off, submit, peer/ad-hoc/carry requests, and the caller's private `my metrics` view |
-| `task-approval` | active | admin-only command | manual | Dedup decisions, the batched sprint/ad-hoc review, manager-assigned work, peer escalation, carry decisions, post-approval edits, and manager metrics/faults |
-| `task-scheduler` | active | cron | `config: task-sweep` | One global reminder sweep, the write retry, the metrics replay, and the 12:00 totals-only town-square digest; private DMs otherwise. The ad-hoc proposal post is a management surface, not a team channel |
+| `task-intake` | active | all-users command | manual | Draft intake and resume, dedup, capacity and declared days off, submit, peer/carry requests with decline and contest, Jalali dates in the person voice, and the caller's private `my metrics` view |
+| `task-approval` | active | admin-only command | manual | Dedup decisions, the batched sprint/ad-hoc review, manager-assigned work, peer escalation and contest uphold, carry decisions, post-approval edits, `config check`, and manager metrics/faults |
+| `task-scheduler` | active | cron | `config: task-sweep` | One global reminder sweep, the write retry, the metrics replay, `cron reconcile`, and the 12:00 totals-only `metrics digest`; private DMs otherwise. The ad-hoc proposal post is a management surface, not a team channel |
 | `sprint-kickoff` | active | admin-only command | manual | Register sprint metadata, scaffold the vault folder, and post one neutral "planning opened"; no Scrum task parsing, validation, or Jira task writes |
 | `sprint-lifecycle` | active | admin-only command + cron | `config: sprint-lifecycle-tick` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover, plus the deterministic 00:05 tick |
 | `check-sprint-status` | active | all-users command | manual | Read-only sprint list/status for any team member |
@@ -22,8 +22,16 @@
 
 | Capability | Status | Description |
 |------------|--------|-------------|
+| One config schema | active | `config check [--json]` validates the deployed `nabat:` zone, prints every effective value, source and reload class, and refuses an unknown, mistyped or out-of-range key. The README reference is generated from the schema and a drift test pins it |
+| Declarative cron | active | `nabat.schedules` is the only cron definition; `cron reconcile [--dry-run]` creates, edits in place, or removes only the managed Hermes jobs. `verify.sh --section config` fails on drift or on a `TZ` that differs from `nabat.sprint.timezone` |
+| Reader taxonomy | active | Every failure declares `person`, `operator` or `agent` on its class and carries `reader` beside `code` in the envelope. Person failures speak Persian in the «problem؛ action» voice, operator diagnostics stay English and framed, and agent errors are never relayed |
+| Jalali dates | active | Every date-taking command accepts Gregorian and Jalali input, stores ISO, and shows the Jalali date in parentheses; a year-less date resolves inside the command's window or asks one clarifying question |
+| Decline and contest | active | A target's decline carries a catalogued reason code whose coarse band the creator sees. The creator or an admin contests inside one working day; an admin upholds the decline or uses the marked override only in the allowed bands |
+| Decision notices | active | Accept, edit, send-back and cancel each send one ledgered Persian DM to the developer, rebuilt from the review record and Draft after a deferral or a crash |
+| Two metrics audiences | active | Town-square gets team totals with no names or vault paths, above the three-active-developer floor. The per-person table stays in the admin report and the append-only private log |
+| Persian vault history | active | Every task-skill vault commit message is composed by `tasklib.language.vault_commit` with one of five fixed Persian subjects and Latin ids, dates, sprint names and paths. The two deployment-level commits outside the helper are tracked as gap #87 |
 | Vault Git sync | active | Checkpoint commits at task boundaries (task ready, cancelled, declarations confirmed, submitted, day boundary, stop); the 00:05 tick makes its own single commit |
-| RBAC enforcement | active | Helper-enforced: only `MM_ADMIN_USERS` grants admin power, and the `gateway.mattermost.rbac` lists in `config.yaml` are documentation only and grant nothing |
+| RBAC enforcement | active | Helper-enforced: only `MM_ADMIN_USERS` grants admin power. The deleted `gateway.mattermost` block granted nothing, and no config list substitutes for the env allowlist |
 | Identity binding | active | `whoami` / `admin whoami` read the gateway-authenticated sender; the helper refuses an `--actor` that differs, and startup fails if `team-mapping.yaml` is still the scaffold |
 | Cutover guard | active | `feature guard --sprint` names the owner of a sprint: the new task flow at or above the cutover, the legacy path below it or when the feature is off, or neither when no sprint can be named |
 | Single-writer gate | active | Only `tasks write` may create, update, or attach a Scrum Jira task; post-approval edits, cancellations, ad-hoc, peer, and carry changes all become a `pending_action` for that one writer, and `verify.sh` fails on any other reference |

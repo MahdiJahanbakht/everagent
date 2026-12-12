@@ -170,11 +170,13 @@ class BacklogTest(unittest.TestCase):
         self.assertIn("**Status:** proposed", entry)
         self.assertIn("**Priority:** low", entry)
 
-    def test_bl_006_covers_dm_copy_and_tone(self):
+    def test_bl_006_is_superseded_by_d9s_voice(self):
         entry = self.text.split("### BL-006", 1)[1].split("---", 1)[0]
         self.assertRegex(entry.lower(), r"dm (copy|wording|tone)|copy and tone")
-        self.assertIn("**Status:** proposed", entry)
+        self.assertIn("**Status:** superseded", entry)
         self.assertIn("**Priority:** medium", entry)
+        self.assertIn("D9", entry)
+        self.assertIn("#62", entry)
 
 
 class SoulTest(unittest.TestCase):

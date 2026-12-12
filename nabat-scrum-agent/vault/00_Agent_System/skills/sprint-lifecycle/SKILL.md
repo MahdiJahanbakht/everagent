@@ -18,7 +18,7 @@ Before the first mutation, read `/workspace/vault/00_Agent_System/skills/sprint-
 
 ## Admin check
 
-The admins are the Mattermost usernames in `MM_ADMIN_USERS` (also `gateway.mattermost.rbac.admins` in `config.yaml`). Match the sender's username, ignoring a leading `@`.
+The admins are the Mattermost usernames in `MM_ADMIN_USERS`. Match the sender's username, ignoring a leading `@`.
 
 If you cannot determine the sender or read the admin list, decline. If the sender is not an admin, reply once: "فرمان های چرخه اسپرینت فقط توسط ادمین انجام می شود؛ لطفاً به ادمین مراجعه کنید." Then stop. Do not run the helper.
 
@@ -76,7 +76,7 @@ After a successful **start** or **end** (manual), a **create** that returns an a
 
 ### Announcements
 
-Post to the team channel (`gateway.mattermost.listen_channels[0]`).
+Post to the team channel (`MM_TEAM_CHANNEL`).
 Render each date as `YYYY-MM-DD (Jalali)` per `docs/agents/language.md`.
 
 Start:

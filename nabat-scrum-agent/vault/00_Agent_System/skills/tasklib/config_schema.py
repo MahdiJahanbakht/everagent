@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
@@ -848,6 +849,29 @@ def render_reference() -> str:
     return "\n".join(lines) + "\n"
 
 
+REFERENCE_BEGIN = "<!-- BEGIN GENERATED CONFIG REFERENCE -->"
+REFERENCE_END = "<!-- END GENERATED CONFIG REFERENCE -->"
+
+
+def replace_reference(text: str) -> str:
+    """Return ``text`` with the generated reference section rewritten."""
+    if REFERENCE_BEGIN not in text or REFERENCE_END not in text:
+        raise ValueError("the reference has no generated-section markers")
+    before, rest = text.split(REFERENCE_BEGIN, 1)
+    _old, after = rest.split(REFERENCE_END, 1)
+    return f"{before}{REFERENCE_BEGIN}\n{render_reference()}{REFERENCE_END}{after}"
+
+
+def write_reference(path: Path) -> bool:
+    """Rewrite the generated section in ``path``; return True if it changed."""
+    text = path.read_text(encoding="utf-8")
+    updated = replace_reference(text)
+    if updated == text:
+        return False
+    path.write_text(updated, encoding="utf-8")
+    return True
+
+
 __all__ = (
     "CONFIG_VERSION",
     "ConfigFieldError",
@@ -865,6 +889,8 @@ __all__ = (
     "LIVE",
     "NEXT_SPRINT",
     "NOT_CONFIGURABLE",
+    "REFERENCE_BEGIN",
+    "REFERENCE_END",
     "RELOAD_CLASSES",
     "RESTART",
     "SCHEDULE_DEFAULTS",
@@ -872,5 +898,13 @@ __all__ = (
     "defaults",
     "env_reference",
     "render_reference",
+    "replace_reference",
     "validate",
+    "write_reference",
 )
+
+
+if __name__ == "__main__":
+    readme = Path(__file__).resolve().parents[4] / "README.md"
+    changed = write_reference(readme)
+    print(("updated" if changed else "already current") + f": {readme}")
