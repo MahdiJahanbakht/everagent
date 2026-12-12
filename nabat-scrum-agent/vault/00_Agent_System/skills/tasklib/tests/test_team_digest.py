@@ -677,3 +677,22 @@ class SeriesRetentionTest(DigestHarness):
             encoding="utf-8",
         )
         self.assertEqual(metrics_engine.load_log(path)["series"], [])
+
+
+class MergedMrCarryTest(DigestHarness):
+    def test_a_close_time_merged_mr_read_reaches_the_series_and_the_row(self):
+        # The close seam accepts the GitLab read when one runs; with no read the
+        # field is null and the row renders an em dash (see LeadershipDigestTest).
+        self.seed((DEVELOPER, OTHER, THIRD))
+        result = metrics_engine.write_snapshot(
+            self.vault,
+            sprint=SPRINT,
+            now=MONDAY,
+            merged_mrs={DEVELOPER: 3, OTHER: 0, THIRD: 1},
+        )
+        self.assertTrue(result["written"], result)
+        point = self.log(DEVELOPER)["series"][0]
+        self.assertEqual(point["merged_mrs"], 3)
+        section = self.daily()["data"]["section"]
+        row = next(line for line in section.splitlines() if line.startswith(f"| {DEVELOPER} |"))
+        self.assertTrue(row.rstrip().endswith("| 3 |"), row)
