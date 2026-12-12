@@ -966,7 +966,8 @@ def search_corpus(
         1
         for draft in drafts
         for item in draft.get("requests") or []
-        if isinstance(item, Mapping) and item.get("state") != "cancelled"
+        if isinstance(item, Mapping)
+        and item.get("state") not in ("cancelled", "target_declined")
     )
 
     key_references: dict[str, list[dict[str, str]]] = {}
@@ -1113,7 +1114,10 @@ def search_corpus(
             if candidate is not None:
                 candidates.append(candidate)
         for request in draft.get("requests") or []:
-            if not isinstance(request, Mapping) or request.get("state") == "cancelled":
+            if not isinstance(request, Mapping) or request.get("state") in (
+                "cancelled",
+                "target_declined",
+            ):
                 continue
             assignee = _text(request.get("target"))
             evaluated = evaluate(

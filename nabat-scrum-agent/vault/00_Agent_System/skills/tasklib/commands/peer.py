@@ -22,11 +22,13 @@ from .. import (
     envelope,
     feature,
     intake,
+    language,
     locking,
     model,
     peer,
     plan as plan_engine,
     rbac,
+    refusals,
 )
 from ..errors import TaskError, Unauthorized, UsageError
 from ..transports import mattermost
@@ -230,6 +232,32 @@ def _actor_is(name: str, expected: str, code: str, message: str, *, reason: str)
             code=code,
             details={"reason": reason, "actor": name, "expected": expected},
         )
+
+
+def _reason_codes() -> str:
+    return "، ".join(f"`{code}`" for code in peer.DECLINE_REASONS)
+
+
+def _reason_required() -> TaskError:
+    return TaskError(
+        language.failure(
+            "برای رد یک درخواست همتا باید کد دلیل بفرستید",
+            f"یکی از کدهای {_reason_codes()} را با `--reason-code` بفرستید",
+        ),
+        code="REQUEST_DECLINE_REASON_REQUIRED",
+        details={"accepted": list(peer.DECLINE_REASONS), "field": "reason_code"},
+    )
+
+
+def _reason_unknown(code: str) -> TaskError:
+    return TaskError(
+        language.failure(
+            "کد دلیلی که فرستادید در فهرست نیست",
+            f"یکی از کدهای {_reason_codes()} را با `--reason-code` بفرستید",
+        ),
+        code="REQUEST_DECLINE_REASON_UNKNOWN",
+        details={"accepted": list(peer.DECLINE_REASONS), "value": code},
+    )
 
 
 # ── Content parsing ─────────────────────────────────────────────────────────
@@ -580,8 +608,7 @@ def create(
             requests = []
             metadata["requests"] = requests
         request_id = model.next_request_id(developer_name, requests)
-        config = dedup.load_config(vault, config_path)
-        wanted = dedup.normalize_text(values.get("title"), config.stopwords)
+        key = refusals.content_key(values)
         for existing in requests:
             if not isinstance(existing, Mapping):
                 continue
@@ -589,13 +616,33 @@ def create(
                 continue
             if rbac.normalize(existing.get("target")) != target_name:
                 continue
-            if dedup.normalize_text(existing.get("title"), config.stopwords) == wanted:
+            if refusals.content_key(existing) == key:
                 raise TaskError(
                     f"{target_name!r} already declined this work this sprint; the same "
                     "content cannot be sent to them again",
                     code="REQUEST_DECLINED_BEFORE",
                     details={"target": target_name, "previous": existing.get("id")},
                 )
+        refused = refusals.find(
+            vault,
+            sprint=context["name"],
+            developer=target_name,
+            key=key,
+        )
+        if refused is not None:
+            raise TaskError(
+                language.failure(
+                    "همین محتوا را این همکار در این اسپرینت یک بار رد کرده است",
+                    "محتوای کار را واقعاً تغییر دهید یا همکار دیگری را انتخاب کنید",
+                ),
+                code="REQUEST_DECLINED_BEFORE",
+                details={
+                    "target": target_name,
+                    "previous": refused.get("ref"),
+                    "refused_source": refused.get("source"),
+                    "sprint": context["name"],
+                },
+            )
         corpus = _dedup_corpus(
             vault,
             sprint=context["name"],
@@ -1476,6 +1523,8 @@ def decline(
     sprint: str,
     request_id: str,
     actor: str | None = None,
+    reason_code: str | None = None,
+    note: str | None = None,
     now_value: str | None = None,
     config_path: str | None = None,
     base_revision: int | None = None,
@@ -1489,7 +1538,9 @@ def decline(
     _require_scrum(context)
     _require_sprint_open(context, action="decline")
     now = _now(context, now_value)
-    _creator, creator_path, _metadata, request = _load_request(vault, context["name"], request_id)
+    creator, creator_path, _metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
     target = rbac.normalize(request.get("target"))
     _actor_is(
         identity.actor.username,
@@ -1499,6 +1550,23 @@ def decline(
         reason="not_the_target",
     )
     if request.get("state") == "target_declined":
+        decline = request.get("decline")
+        final = (
+            not isinstance(decline, Mapping)
+            or decline.get("appealable") is not True
+            or isinstance(request.get("contest"), Mapping)
+        )
+        if final:
+            raise TaskError(
+                f"peer request {request_id} is already finally declined; "
+                "a materially revised ask is a new request",
+                code="ALREADY_DECIDED",
+                details={
+                    "request_id": request_id,
+                    "state": "target_declined",
+                    "winner": "target_declined",
+                },
+            )
         return envelope.ok(
             f"درخواست همتا {request_id} از قبل رد شده است؛ چیزی تغییر نکرد",
             data={"request": peer.request_summary(request, reveal_decline=True)},
@@ -1509,8 +1577,26 @@ def decline(
             code="REQUEST_NOT_OPEN",
             details={"request_id": request_id, "state": request.get("state")},
         )
+    code = str(reason_code or "").strip().lower()
+    if not code:
+        raise _reason_required()
+    band = peer.decline_band(code)
+    if band is None:
+        raise _reason_unknown(code)
+    note_text = str(note or "").strip() or None
+    mapping = _mapping(vault)
+    deadline = peer.contest_deadline(
+        now,
+        window=peer.preferred_window(mapping.get(creator)),
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+        sprint_end=context["end_date"],
+    )
     at = model.now_iso()
     warnings = list(state.warnings)
+    sprint_ref = draft_commands.SprintRef(
+        name=context["name"], number=context["number"], registered=True
+    )
     if effective_dry_run:
         return envelope.ok(
             f"اجرای آزمایشی: {request_id} رد می‌شد",
@@ -1522,12 +1608,61 @@ def decline(
                         "action": "decline_request",
                         "path": str(creator_path),
                         "request_id": request_id,
+                        "target_path": str(
+                            draft_commands.draft_path(vault, context["name"], target)
+                        ),
+                        "reason_band": band,
+                        "contest_deadline": peer._iso(deadline),
                         "next_revision": _metadata.get("revision"),
                     }
                 ]
             },
-            data={"request_id": request_id},
+            data={"request_id": request_id, "reason_band": band},
         )
+
+    # The exact code and note go to the target's own Draft first, so a crash
+    # between the two writes can only leave a private record behind, never a
+    # creator-visible one.
+    target_path = draft_commands.draft_path(vault, context["name"], target)
+    with locking.lock_for(target_path):
+        target_identity = draft_commands.resolve_identity(vault, target, target, env=env)
+        target_metadata, _created, build_warnings = capture.load_or_build(
+            vault, target_identity, sprint_ref, at=at
+        )
+        warnings.extend(build_warnings)
+        entries = target_metadata.get("peer_declines")
+        if not isinstance(entries, list):
+            entries = []
+            target_metadata["peer_declines"] = entries
+        record = peer.peer_decline_entry(
+            request_id=request_id,
+            sprint=context["name"],
+            creator=creator,
+            title=request.get("title"),
+            at=at,
+            reason_code=code,
+            note=note_text,
+        )
+        entries[:] = [
+            entry
+            for entry in entries
+            if not (
+                isinstance(entry, Mapping)
+                and str(entry.get("request_id")) == str(request_id)
+            )
+        ]
+        entries.append(record)
+        capture.audit(
+            target_metadata,
+            actor=identity.actor.username,
+            role="developer",
+            action="request.declined_private",
+            task_id=request_id,
+            detail=f"reason {code} kept in the target's own Draft; band {band}",
+        )
+        capture.finish(target_metadata, actor=identity.actor.username, material_change=False)
+        capture.validate_and_save(target_path, target_metadata)
+
     with locking.lock_for(creator_path):
         metadata, _body = draft_commands.load_draft(creator_path)
         capture.check_base_revision(metadata, creator_path, base_revision)
@@ -1544,7 +1679,12 @@ def decline(
                 code="REQUEST_NOT_OPEN",
                 details={"request_id": request_id, "state": stored.get("state")},
             )
-        stored["decline"] = peer.decline_fields(at=at)
+        stored["decline"] = peer.decline_fields(
+            at=at,
+            reason_band=band,
+            contest_deadline=peer._iso(deadline),
+            appealable=True,
+        )
         stored["state"] = "target_declined"
         stored["target_responded_at"] = at
         stored["updated_at"] = at
@@ -1554,16 +1694,339 @@ def decline(
             role="developer",
             action="request.declined",
             task_id=request_id,
-            detail="terminal decline; no reason is revealed to the creator",
+            detail=f"terminal decline; band {band}; contest deadline {peer._iso(deadline)}",
         )
         capture.finish(metadata, actor=identity.actor.username, material_change=False)
         capture.validate_and_save(creator_path, metadata)
+
+    try:
+        refusals.record(
+            vault,
+            sprint=context["name"],
+            developer=target,
+            source="peer_request",
+            ref=request_id,
+            content=stored,
+            at=at,
+        )
+    except TaskError as exc:
+        warnings.append(
+            f"the decline stands but the refusal ledger was not written ({exc.message})"
+        )
+
+    notice = peer.render_decline_notice(
+        stored,
+        creator_display=_creator_display(mapping, creator),
+        target=target,
+        contest_deadline_at=peer._iso(deadline),
+    )
+    delivered = True
+    try:
+        _deliver(text=notice, recipient=creator)
+    except mattermost.MattermostUnavailable as exc:
+        delivered = False
+        warnings.append(
+            f"the decline was saved but the DM to {creator} failed ({exc}); "
+            "the request stays declined and the creator can read it with request status"
+        )
     return envelope.ok(
-        f"{target} {request_id} را رد کرد؛ درخواست بسته شد و این اسپرینت دوباره فرستاده نمی‌شود",
+        f"{target} {request_id} را رد کرد؛ باند دلیل {band} و مهلت اعتراض "
+        f"{peer._iso(deadline)} ثبت شد",
         data={
             "path": str(creator_path),
+            "target_path": str(target_path),
             "revision": metadata.get("revision"),
             "request": peer.request_summary(stored, reveal_decline=True),
+            "reason_band": band,
+            "contest_deadline": peer._iso(deadline),
+            "delivery": {"sent": delivered, "recipient": creator},
+        },
+        warnings=warnings,
+    )
+
+
+# ── Contest and uphold ──────────────────────────────────────────────────────
+
+
+def _require_declined_escalation(
+    request: Mapping[str, Any], *, action: str
+) -> None:
+    state = str(request.get("state") or "")
+    if state in peer.ACCEPTED_STATES or state in ("cancelled", "overridden"):
+        raise TaskError(
+            f"peer request {request.get('id')} is {state}; {action} is no longer possible",
+            code="ALREADY_DECIDED",
+            details={"request_id": request.get("id"), "state": state, "winner": state},
+        )
+    if state != "escalated" or request.get("escalation_source") != "declined":
+        raise TaskError(
+            f"peer request {request.get('id')} is {state}; {action} needs a contested decline",
+            code="REQUEST_NOT_ESCALATED",
+            details={"request_id": request.get("id"), "state": state},
+        )
+
+
+def contest(
+    vault: Path,
+    *,
+    sprint: str,
+    request_id: str,
+    actor: str | None = None,
+    reason: str | None = None,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """The creator, or any admin, contests a decline inside its one-day window."""
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to contest a decline")
+    actor_name = rbac.normalize(actor)
+    identity = draft_commands.resolve_identity(vault, actor_name, env=env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    _require_sprint_open(context, action="contest")
+    now = _now(context, now_value)
+    creator, creator_path, metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    target = rbac.normalize(request.get("target"))
+    contestant = identity.actor.username
+    if contestant == target or not (
+        contestant == creator or rbac.is_admin(contestant, env)
+    ):
+        raise Unauthorized(
+            "only the creator or an admin may contest a decline; the target has no standing",
+            details={
+                "reason": "not_a_participant",
+                "actor": contestant or None,
+                "creator": creator,
+            },
+        )
+    _require_contestable(request, now=now, request_id=request_id)
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"اجرای آزمایشی: رد {request_id} بازپس‌گیری می‌شد و به تصمیم مدیر می‌رفت",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "contest_decline",
+                        "path": str(creator_path),
+                        "request_id": request_id,
+                        "by": contestant,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id},
+        )
+    with locking.lock_for(creator_path):
+        stored_metadata, _body = draft_commands.load_draft(creator_path)
+        capture.check_base_revision(stored_metadata, creator_path, base_revision)
+        stored = peer.find_request(stored_metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} is not in the creator's Draft",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        _require_contestable(stored, now=now, request_id=request_id)
+        peer.mark_contest(stored, by=contestant, reason=text, at=at)
+        capture.audit(
+            stored_metadata,
+            actor=contestant,
+            role=identity.actor_role,
+            action="request.contested",
+            task_id=request_id,
+            detail=f"contest by {contestant}: {text}",
+        )
+        capture.finish(stored_metadata, actor=contestant, material_change=False)
+        capture.validate_and_save(creator_path, stored_metadata)
+    admins = rbac.admins(env)
+    return envelope.ok(
+        f"اعتراض روی {request_id} ثبت شد؛ پرونده برای تصمیم مدیر باز شد",
+        data={
+            "path": str(creator_path),
+            "revision": stored_metadata.get("revision"),
+            "request": peer.request_summary(stored, reveal_decline=True),
+            "delivery": {
+                "admins": admins,
+                "channel": "peer_escalation",
+                "note": "the next sweep DMs every admin privately with the case",
+            },
+        },
+        warnings=warnings,
+    )
+
+
+def _require_contestable(
+    request: Mapping[str, Any], *, now: datetime, request_id: str
+) -> None:
+    decline = request.get("decline")
+    contest = request.get("contest")
+    if not isinstance(decline, Mapping) or decline.get("appealable") is not True:
+        raise TaskError(
+            language.failure(
+                "این درخواست دیگر قابل اعتراض نیست",
+                "وضعیت آن را با `request status` ببینید و اگر کار تغییر کرده درخواست تازه‌ای بسازید",
+            ),
+            code="REQUEST_NOT_CONTESTABLE",
+            details={"request_id": request_id, "state": request.get("state")},
+        )
+    if isinstance(contest, Mapping) and contest.get("outcome") not in (None, "pending"):
+        raise TaskError(
+            language.failure(
+                "این رد یک بار به تصمیم مدیر رفته و تصمیمش گرفته شده است",
+                "با `request status` نتیجه را ببینید",
+            ),
+            code="REQUEST_NOT_CONTESTABLE",
+            details={
+                "request_id": request_id,
+                "contest_outcome": contest.get("outcome"),
+            },
+        )
+    if request.get("state") != "target_declined":
+        raise TaskError(
+            language.failure(
+                "این درخواست در وضعیتی نیست که اعتراض بپذیرد",
+                "با `request status` وضعیت را ببینید",
+            ),
+            code="REQUEST_NOT_CONTESTABLE",
+            details={"request_id": request_id, "state": request.get("state")},
+        )
+    deadline = peer.contest_deadline_moment(request, now)
+    if deadline is None or now > deadline:
+        raise TaskError(
+            language.failure(
+                "مهلت یک‌روزه اعتراض به این رد گذشته است",
+                "رد نهایی است؛ فقط اگر کار را واقعاً تغییر داده‌اید درخواست تازه‌ای بسازید",
+            ),
+            code="REQUEST_CONTEST_WINDOW_CLOSED",
+            details={
+                "request_id": request_id,
+                "contest_deadline": (
+                    decline.get("contest_deadline") if isinstance(decline, Mapping) else None
+                ),
+            },
+        )
+
+
+def uphold(
+    vault: Path,
+    *,
+    sprint: str,
+    admin: str | None = None,
+    request_id: str,
+    reason: str | None = None,
+    now_value: str | None = None,
+    config_path: str | None = None,
+    base_revision: int | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """A manager agrees with the decline: it becomes final and the creator knows."""
+    text = str(reason or "").strip()
+    if not text:
+        raise UsageError("--reason is required to uphold a decline")
+    admin_name = rbac.require_admin(admin, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    _require_scrum(context)
+    now = _now(context, now_value)
+    creator, creator_path, metadata, request = _load_request(
+        vault, context["name"], request_id
+    )
+    admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
+    _require_declined_escalation(request, action="uphold")
+    at = model.now_iso()
+    warnings = list(state.warnings)
+    if effective_dry_run:
+        return envelope.ok(
+            f"اجرای آزمایشی: رد {request_id} نهایی می‌شد",
+            code="DRY_RUN",
+            dry_run=True,
+            details={
+                "planned": [
+                    {
+                        "action": "uphold_decline",
+                        "path": str(creator_path),
+                        "request_id": request_id,
+                        "by": admin_name,
+                        "next_revision": metadata.get("revision"),
+                    }
+                ]
+            },
+            data={"request_id": request_id},
+        )
+    with locking.lock_for(creator_path):
+        stored_metadata, _body = draft_commands.load_draft(creator_path)
+        capture.check_base_revision(stored_metadata, creator_path, base_revision)
+        stored = peer.find_request(stored_metadata, request_id)
+        if stored is None:
+            raise TaskError(
+                f"peer request {request_id!r} is not in the creator's Draft",
+                code="REQUEST_NOT_FOUND",
+                details={"request_id": request_id},
+            )
+        _require_declined_escalation(stored, action="uphold")
+        peer.mark_contest_decided(
+            stored, outcome="upheld", by=admin_name, at=at, note=text
+        )
+        peer.close_decline_window(stored, at=at)
+        stored["state"] = "target_declined"
+        stored["updated_at"] = at
+        capture.audit(
+            stored_metadata,
+            actor=admin_name,
+            role="manager",
+            action="request.uphold",
+            task_id=request_id,
+            detail=f"uphold {request_id}: the decline stands: {text}",
+        )
+        if conflict_roles:
+            peer.mark_self_decided(stored, roles=conflict_roles, at=at)
+            capture.audit(
+                stored_metadata,
+                actor=admin_name,
+                role="manager",
+                action="request.self_decided",
+                task_id=request_id,
+                detail=f"uphold {request_id} role={','.join(conflict_roles)}",
+            )
+        capture.finish(stored_metadata, actor=admin_name, material_change=False)
+        capture.validate_and_save(creator_path, stored_metadata)
+    delivered = True
+    if conflict_roles and admin_name == creator:
+        delivered = False
+    else:
+        try:
+            _deliver(
+                text=peer.render_uphold_notice(
+                    stored,
+                    admin=admin_name,
+                    creator_display=_creator_display(_mapping(vault), creator),
+                ),
+                recipient=creator,
+            )
+        except mattermost.MattermostUnavailable as exc:
+            delivered = False
+            warnings.append(f"the uphold was saved but the DM to {creator} failed ({exc})")
+    return envelope.ok(
+        f"{admin_name} رد {request_id} را تأیید کرد؛ درخواست نهایی شد",
+        data={
+            "path": str(creator_path),
+            "revision": stored_metadata.get("revision"),
+            "request": peer.request_summary(stored, reveal_decline=True),
+            "delivery": {"sent": delivered, "recipient": creator},
+            "self_decided": bool(conflict_roles),
+            "conflict_roles": list(conflict_roles),
         },
         warnings=warnings,
     )
@@ -1616,6 +2079,10 @@ def withdraw(
             code="REQUEST_NOT_OPEN",
             details={"request_id": request_id, "state": request.get("state")},
         )
+    contest_mode = (
+        request.get("state") == "escalated"
+        and request.get("escalation_source") == "declined"
+    )
     at = model.now_iso()
     warnings = list(state.warnings)
     if effective_dry_run:
@@ -1626,15 +2093,19 @@ def withdraw(
             details={
                 "planned": [
                     {
-                        "action": "withdraw_request",
+                        "action": (
+                            "withdraw_contest" if contest_mode else "withdraw_request"
+                        ),
                         "path": str(creator_path),
                         "request_id": request_id,
-                        "cancellation_reason": "creator_withdrew",
+                        "cancellation_reason": (
+                            None if contest_mode else "creator_withdrew"
+                        ),
                         "next_revision": _metadata.get("revision"),
                     }
                 ]
             },
-            data={"request_id": request_id},
+            data={"request_id": request_id, "contest": contest_mode},
         )
     with locking.lock_for(creator_path):
         metadata, _body = draft_commands.load_draft(creator_path)
@@ -1658,25 +2129,50 @@ def withdraw(
                 code="REQUEST_NOT_OPEN",
                 details={"request_id": request_id, "state": stored.get("state")},
             )
-        peer.cancel(stored, reason="creator_withdrew", at=at)
-        if str(reason or "").strip():
-            stored["note"] = str(reason).strip()
-        capture.audit(
-            metadata,
-            actor=identity.actor.username,
-            role="developer",
-            action="request.withdrawn",
-            task_id=request_id,
-            detail="creator withdrew the request",
-        )
+        if contest_mode:
+            peer.mark_contest_decided(
+                stored,
+                outcome="withdrawn",
+                by=identity.actor.username,
+                at=at,
+                note=str(reason or "").strip() or None,
+            )
+            peer.close_decline_window(stored, at=at)
+            stored["state"] = "target_declined"
+            stored["updated_at"] = at
+            capture.audit(
+                metadata,
+                actor=identity.actor.username,
+                role="developer",
+                action="request.contest_withdrawn",
+                task_id=request_id,
+                detail="the creator dropped the contest; the decline stands",
+            )
+        else:
+            peer.cancel(stored, reason="creator_withdrew", at=at)
+            if str(reason or "").strip():
+                stored["note"] = str(reason).strip()
+            capture.audit(
+                metadata,
+                actor=identity.actor.username,
+                role="developer",
+                action="request.withdrawn",
+                task_id=request_id,
+                detail="creator withdrew the request",
+            )
         capture.finish(metadata, actor=identity.actor.username, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     return envelope.ok(
-        f"درخواست همتا {request_id} پس گرفته شد؛ دیگر منتظر {request.get('target')} نیست",
+        (
+            f"اعتراض روی {request_id} پس گرفته شد؛ رد مسئول به قوت خود می‌ماند"
+            if contest_mode
+            else f"درخواست همتا {request_id} پس گرفته شد؛ دیگر منتظر {request.get('target')} نیست"
+        ),
         data={
             "path": str(creator_path),
             "revision": metadata.get("revision"),
-            "request": peer.request_summary(stored),
+            "request": peer.request_summary(stored, reveal_decline=True),
+            "contest": contest_mode,
         },
         warnings=warnings,
     )
@@ -1707,6 +2203,35 @@ def _reconcile_reason(
         target_exempt=target in exemptions,
         target_mapped=target in mapping,
     )
+
+
+def _contest_expiry(
+    request: Mapping[str, Any],
+    *,
+    now: datetime,
+    status: str,
+    end_date: date | None,
+) -> bool:
+    """An open contest at sprint close expires; it never outlives its sprint."""
+    contest = request.get("contest")
+    if not isinstance(contest, Mapping) or contest.get("outcome") != "pending":
+        return False
+    if status == "completed":
+        return True
+    return end_date is not None and now.date() >= end_date
+
+
+def _decline_window_closed(request: Mapping[str, Any], now: datetime) -> bool:
+    """The one-day window passed with no contest: final and unappealable."""
+    if request.get("state") != "target_declined":
+        return False
+    decline = request.get("decline")
+    if not isinstance(decline, Mapping) or decline.get("appealable") is not True:
+        return False
+    if isinstance(request.get("contest"), Mapping):
+        return False
+    deadline = peer.contest_deadline_moment(request, now)
+    return deadline is not None and now > deadline
 
 
 def status(
@@ -1835,11 +2360,80 @@ def status(
                 reason = current_reason
                 revision = metadata.get("revision")
             request = stored
+    expired = _contest_expiry(
+        request, now=now, status=raw_status, end_date=end_date
+    )
+    closed = _decline_window_closed(request, now)
+    if expired or closed:
+        if effective_dry_run:
+            return envelope.ok(
+                (
+                    f"اجرای آزمایشی: اعتراض {request_id} با بسته شدن اسپرینت منقضی می‌شد"
+                    if expired
+                    else f"اجرای آزمایشی: مهلت اعتراض {request_id} بسته می‌شد"
+                ),
+                code="DRY_RUN",
+                dry_run=True,
+                details={
+                    "planned": [
+                        {
+                            "action": "expire_contest" if expired else "close_decline_window",
+                            "path": str(creator_path),
+                            "request_id": request_id,
+                            "next_revision": _metadata.get("revision"),
+                        }
+                    ]
+                },
+                data={"request": peer.request_summary(request, reveal_decline=True)},
+            )
+        at = model.now_iso()
+        with locking.lock_for(creator_path):
+            metadata, _body = draft_commands.load_draft(creator_path)
+            capture.check_base_revision(metadata, creator_path, base_revision)
+            stored = peer.find_request(metadata, request_id)
+            if stored is None:
+                raise TaskError(
+                    f"peer request {request_id!r} is not in the creator's Draft",
+                    code="REQUEST_NOT_FOUND",
+                    details={"request_id": request_id},
+                )
+            if _contest_expiry(stored, now=now, status=raw_status, end_date=end_date):
+                peer.mark_contest_decided(
+                    stored,
+                    outcome="expired",
+                    by="scheduler",
+                    at=at,
+                    note="the sprint closed with the contest open",
+                )
+                peer.close_decline_window(stored, at=at)
+                stored["state"] = "target_declined"
+                stored["updated_at"] = at
+                capture.audit(
+                    metadata,
+                    actor="scheduler",
+                    role="scheduler",
+                    action="request.contest_expired",
+                    task_id=request_id,
+                    detail="the contest was open at sprint close",
+                )
+                capture.finish(metadata, actor="scheduler", material_change=False)
+                capture.validate_and_save(creator_path, metadata)
+                expired = True
+            elif _decline_window_closed(stored, now):
+                peer.close_decline_window(stored, at=at)
+                capture.finish(metadata, actor=identity.actor.username, material_change=False)
+                capture.validate_and_save(creator_path, metadata)
+                closed = True
+            request = stored
+            revision = metadata.get("revision")
     summary = peer.request_summary(
         request,
         capacity_preview=preview,
-        reveal_decline=viewer_is_target or admin,
+        reveal_decline=True,
     )
+    if viewer_is_target:
+        # The target is never told they were contested; the band is their own.
+        summary["contest"] = None
     if reason is not None:
         message = f"درخواست همتا {request_id} لغو شده است ({reason})"
     else:
@@ -1854,13 +2448,102 @@ def status(
             "revision": revision,
             "request": summary,
             "reconciled": reason,
+            "contest_expired": bool(expired),
         },
         warnings=warnings,
     )
 
 
-# ── Manager decisions on an escalated request ────────────────────────────────
+def expire_contests(
+    vault: Path,
+    *,
+    sprint: str,
+    now_value: str | None = None,
+    dry_run: bool = False,
+    notify: bool = True,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """At sprint close an open contest expires; the decline keeps its band.
 
+    Called by the close tick for a completed sprint. It is idempotent: an
+    outcome that is no longer ``pending`` is left alone, and the decline's
+    reason band and code are never rewritten — expiry does not invent a reason.
+    """
+    context = sprint_context(vault, sprint, config_path=config_path)
+    now = _now(context, now_value)
+    status = str(context.get("status") or "")
+    end_date = context["end_date"]
+    drafts = review_commands.load_drafts(vault, str(context["name"]))
+    expired: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for creator in sorted(drafts):
+        path = draft_commands.draft_path(vault, str(context["name"]), creator)
+        for request in peer.ordered_requests(drafts[creator]):
+            if not _contest_expiry(
+                request, now=now, status=status, end_date=end_date
+            ):
+                continue
+            entry: dict[str, Any] = {
+                "request_id": request.get("id"),
+                "creator": creator,
+                "target": request.get("target"),
+            }
+            if dry_run:
+                expired.append(entry)
+                continue
+            at = model.now_iso()
+            with locking.lock_for(path):
+                metadata, _body = draft_commands.load_draft(path)
+                stored = peer.find_request(metadata, str(request.get("id")))
+                if stored is None or not _contest_expiry(
+                    stored, now=now, status=status, end_date=end_date
+                ):
+                    continue
+                peer.mark_contest_decided(
+                    stored,
+                    outcome="expired",
+                    by="scheduler",
+                    at=at,
+                    note="the sprint closed with the contest open",
+                )
+                peer.close_decline_window(stored, at=at)
+                stored["state"] = "target_declined"
+                stored["updated_at"] = at
+                capture.audit(
+                    metadata,
+                    actor="scheduler",
+                    role="scheduler",
+                    action="request.contest_expired",
+                    task_id=str(stored.get("id")),
+                    detail="the contest was open at sprint close",
+                )
+                capture.finish(metadata, actor="scheduler", material_change=False)
+                capture.validate_and_save(path, metadata)
+            entry["at"] = at
+            expired.append(entry)
+            if notify:
+                try:
+                    _deliver(
+                        text=peer.render_contest_expired_notice(
+                            stored, sprint=str(context["name"])
+                        ),
+                        recipient=creator,
+                    )
+                except mattermost.MattermostUnavailable as exc:
+                    warnings.append(
+                        f"contest {entry['request_id']} expired but the DM to "
+                        f"{creator} failed ({exc})"
+                    )
+    return {
+        "sprint": str(context["name"]),
+        "status": "dry_run" if dry_run else "expired",
+        "expired": expired,
+        "warnings": warnings,
+    }
+
+
+# ── Manager decisions on an escalated request ────────────────────────────────
 _OVERLOAD_GATE_REASONS = frozenset(
     {
         plan_engine.GATE_OVERLOAD_UNCONSENTED,
@@ -1894,8 +2577,9 @@ def _require_escalated(request: Mapping[str, Any], *, action: str) -> None:
     state = str(request.get("state") or "")
     if state == "target_declined":
         raise TaskError(
-            f"peer request {request.get('id')} was declined; a decline cannot be "
-            f"overridden. A manager creates a manager-assigned task instead",
+            f"peer request {request.get('id')} was declined; a decline can only be "
+            f"contested inside its window, then upheld or overridden. A manager "
+            f"creates a manager-assigned task instead",
             code="ALREADY_DECIDED",
             details={"request_id": request.get("id"), "state": state, "winner": state},
         )
@@ -1934,6 +2618,7 @@ def _build_override_task(
     now: datetime,
     context: Mapping[str, Any],
     conflict_roles: Sequence[str] = (),
+    after_decline: bool = False,
 ) -> dict[str, Any]:
     fields = peer.override_task_fields(
         request,
@@ -1943,6 +2628,7 @@ def _build_override_task(
         phase=peer.phase_for(now, start_date=context["start_date"]),
         admin=admin,
         reason=reason,
+        after_decline=after_decline,
     )
     tasks = metadata.get("tasks")
     if not isinstance(tasks, list):
@@ -1973,10 +2659,11 @@ def _build_override_task(
             "override_by": admin,
             "override_at": at,
             "override_reason": reason,
+            "override_after_decline": bool(after_decline),
             "manager_consent": fields["manager_consent"],
             "manager_consent_by": admin,
             "manager_consent_at": at,
-            "consent_source": "peer_override",
+            "consent_source": fields["consent_source"],
             "self_consented": False,
             "assignee_confirmation": {"state": "not_required", "at": None, "note": None},
         }
@@ -2030,6 +2717,22 @@ def override(
     )
     admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     _require_escalated(request, action="override")
+    after_decline = (
+        request.get("escalation_source") == "declined"
+        and str(request.get("state")) == "escalated"
+    )
+    if after_decline and peer.reason_band_of(request) == "wrong_ask":
+        raise TaskError(
+            language.failure(
+                "رد مسئول در باند `wrong_ask` است و جایگزینی روی آن مجاز نیست",
+                "رد را با `request uphold` نهایی کنید یا کار را برای سازنده روشن کنید",
+            ),
+            code="REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON",
+            details={
+                "request_id": request_id,
+                "reason_band": peer.reason_band_of(request),
+            },
+        )
     target = rbac.normalize(request.get("target"))
     target_path = draft_commands.draft_path(vault, context["name"], target)
     warnings = list(state.warnings)
@@ -2113,6 +2816,7 @@ def override(
                 now=now,
                 context=context,
                 conflict_roles=conflict_roles,
+                after_decline=after_decline,
             )
             capture.audit(
                 metadata,
@@ -2167,6 +2871,15 @@ def override(
                 task_id=request_id,
                 detail=f"task {task.get('id')} in {target}'s Draft: {text}",
             )
+            if after_decline:
+                capture.audit(
+                    creator_metadata,
+                    actor=admin_name,
+                    role="manager",
+                    action="request.override_after_decline",
+                    task_id=request_id,
+                    detail=f"band {peer.reason_band_of(stored)}; task {task.get('id')}",
+                )
             if conflict_roles:
                 peer.mark_self_decided(stored, roles=conflict_roles, at=at)
                 capture.audit(
@@ -2211,6 +2924,23 @@ def override(
             vault, developer=target, sprint=context["name"], event="task ready"
         )
     )
+    creator_notice = {"sent": False, "recipient": creator, "skipped": None}
+    if after_decline:
+        if admin_name == creator:
+            creator_notice["skipped"] = "self_decided"
+        else:
+            try:
+                _deliver(
+                    text=peer.render_after_decline_override_notice(
+                        stored, admin=admin_name, task_id=str(task.get("id"))
+                    ),
+                    recipient=creator,
+                )
+                creator_notice["sent"] = True
+            except mattermost.MattermostUnavailable as exc:
+                warnings.append(
+                    f"the override was saved but the DM to {creator} failed ({exc})"
+                )
     return envelope.ok(
         f"{admin_name} {request_id} را جایگزین کرد؛ {task.get('id')} در "
         f"پیش‌نویس {target} تأیید شد" + (" و هنوز تأیید اضافه‌بار می‌خواهد" if gate_reason else ""),
@@ -2220,10 +2950,11 @@ def override(
             "sprint": context["name"],
             "revision": target_metadata.get("revision"),
             "idempotent": idempotent,
-            "request": peer.request_summary(stored),
+            "request": peer.request_summary(stored, reveal_decline=True),
             "task": intake.task_summary(task, developer=target),
             "capacity": capacity,
             "gate": {"reason": gate_reason} if gate_reason else None,
+            "after_decline": after_decline,
             "self_decided": bool(conflict_roles),
             "conflict_roles": list(conflict_roles),
             "delivery": {
@@ -2231,6 +2962,7 @@ def override(
                 "recipient": target,
                 "skipped": delivery_skipped,
             },
+            "creator_delivery": creator_notice,
         },
         warnings=warnings,
     )
@@ -2259,9 +2991,19 @@ def extend(
     )
     admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     request_state = str(request.get("state") or "")
+    if request_state == "target_declined" or (
+        request_state == "escalated" and request.get("escalation_source") == "declined"
+    ):
+        raise TaskError(
+            language.failure(
+                "درخواستی که رد شده تمدید نمی‌شود",
+                "اگر کار را واقعاً تغییر داده‌اید درخواست تازه‌ای بسازید",
+            ),
+            code="REQUEST_NOT_EXTENDABLE_AFTER_DECLINE",
+            details={"request_id": request_id, "state": request_state},
+        )
     if (
-        request_state == "target_declined"
-        or request_state in peer.ACCEPTED_STATES
+        request_state in peer.ACCEPTED_STATES
         or request_state == "cancelled"
     ):
         _require_escalated(request, action="extend")
@@ -2316,7 +3058,18 @@ def extend(
                 details={"request_id": request_id},
             )
         current = str(stored.get("state") or "")
-        if current == "target_declined" or current in peer.ACCEPTED_STATES or current == "cancelled":
+        if current == "target_declined" or (
+            current == "escalated" and stored.get("escalation_source") == "declined"
+        ):
+            raise TaskError(
+                language.failure(
+                    "درخواستی که رد شده تمدید نمی‌شود",
+                    "اگر کار را واقعاً تغییر داده‌اید درخواست تازه‌ای بسازید",
+                ),
+                code="REQUEST_NOT_EXTENDABLE_AFTER_DECLINE",
+                details={"request_id": request_id, "state": current},
+            )
+        if current in peer.ACCEPTED_STATES or current == "cancelled":
             _require_escalated(stored, action="extend")
         if stored.get("extended") is True:
             raise TaskError(
@@ -2391,6 +3144,19 @@ def cancel(
     )
     admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     _require_escalated(request, action="cancel")
+    if request.get("escalation_source") == "declined":
+        raise TaskError(
+            language.failure(
+                "این درخواست به‌خاطر رد مسئول باز شده و لغو نمی‌شود",
+                "با `request uphold` رد را نهایی کنید یا با `request override` کار را واگذار کنید",
+            ),
+            code="ALREADY_DECIDED",
+            details={
+                "request_id": request_id,
+                "state": request.get("state"),
+                "winner": "target_declined",
+            },
+        )
     at = model.now_iso()
     warnings = list(state.warnings)
     if effective_dry_run:

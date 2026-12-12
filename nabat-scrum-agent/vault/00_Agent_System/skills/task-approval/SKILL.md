@@ -88,6 +88,7 @@ conversation.
 | Decide an escalated task | `dedup decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --choice <new\|update\|cancel> [--key <KEY>] [--override]` |
 | Assign work directly | `task assign --sprint "<Sprint name>" --admin <admin> --assignee <dev> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n>` |
 | Override a peer deadline | `request override --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
+| Uphold a contested decline | `request uphold --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
 | Extend a peer deadline once | `request extend --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn>` |
 | Cancel an escalated peer request | `request cancel --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
 | Open a carry-over review | `carry open --sprint "<Sprint name>" [--now <ISO>] [--send\|--no-send]` |

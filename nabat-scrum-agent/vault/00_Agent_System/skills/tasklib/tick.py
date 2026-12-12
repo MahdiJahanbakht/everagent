@@ -41,6 +41,7 @@ from . import (
 )
 from .model import iso_moment as _iso
 from .commands import carry as carry_commands
+from .commands import peer as peer_commands
 from .commands import review as review_commands
 from .commands import write as write_commands
 from .errors import LockTimeout, TaskError
@@ -1337,6 +1338,7 @@ def _run_locked(
             "registry": {"transitions": [], "anomalies": []},
             "carry_close": [],
             "review_expire": [],
+            "contest_expire": [],
             "migration": [],
             "writer": [],
             "awaiting_consent": [],
@@ -1367,6 +1369,7 @@ def _run_locked(
     #    one a previous tick crashed before closing (idempotent).
     carry_closed: list[dict[str, Any]] = []
     reviews_expired: list[dict[str, Any]] = []
+    contests_expired: list[dict[str, Any]] = []
     for sprint in entries:
         if str(sprint.get("status")) != "completed":
             continue
@@ -1406,6 +1409,30 @@ def _run_locked(
             extra_anomalies.append(
                 {
                     "type": "review_expire_failed",
+                    "sprint": name,
+                    "message": exc.message,
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
+                }
+            )
+
+        # A contest left open at sprint close expires; the decline stands.
+        try:
+            contests_expired.append(
+                peer_commands.expire_contests(
+                    vault,
+                    sprint=name,
+                    now_value=_iso(now),
+                    dry_run=dry_run,
+                    notify=not dry_run,
+                    config_path=config_path,
+                    env=env,
+                )
+            )
+        except TaskError as exc:
+            warnings.append(f"{name}: contest expiry failed ({exc.message})")
+            extra_anomalies.append(
+                {
+                    "type": "contest_expire_failed",
                     "sprint": name,
                     "message": exc.message,
                     "next": "تیک بعدی دوباره تلاش می‌کند",
@@ -1688,6 +1715,7 @@ def _run_locked(
         },
         "carry_close": carry_closed,
         "review_expire": reviews_expired,
+        "contest_expire": contests_expired,
         "migration": migrations,
         "writer": writer_results,
         "awaiting_consent": awaiting_consent,

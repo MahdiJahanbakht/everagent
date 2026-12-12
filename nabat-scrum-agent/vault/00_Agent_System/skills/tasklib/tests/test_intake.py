@@ -408,9 +408,9 @@ class PendingAnswerTest(IntakeTestCase):
         self.assertEqual(self.metadata()["pending"]["field"], "hours_needed")
         payload = self.answer_fail("INVALID_HOURS", "3.3", confirm=True)
 
-        self.assertIn("multiple of 0.5", payload["message"])
+        self.assertIn("0.5", payload["message"])
         self.assertIn("پذیرفته‌شده:", payload["message"])
-        self.assertIn("قدم بعدی:", payload["message"])
+        self.assertIn("دوباره پاسخ را بفرستید", payload["message"])
         details = payload["details"]
         self.assertEqual(details["field"], "hours_needed")
         self.assertEqual(details["attempts"], 1)
@@ -427,7 +427,7 @@ class PendingAnswerTest(IntakeTestCase):
     def test_empty_criteria_are_rejected_and_the_question_stays_open(self):
         self.add_ok("--title", GOOD["title"], "--cause", GOOD["cause"], "--proposed-solution", GOOD["solution"])
         payload = self.answer_fail("INVALID_CRITERIA", "   ;  ", confirm=True)
-        self.assertIn("criterion", payload["message"])
+        self.assertIn("معیار پذیرش", payload["message"])
         self.assertEqual(self.metadata()["pending"]["field"], "acceptance_criteria")
         self.assertEqual(self.metadata()["pending"]["attempts"], 1)
 

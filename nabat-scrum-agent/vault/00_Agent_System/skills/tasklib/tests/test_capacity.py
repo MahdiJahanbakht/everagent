@@ -252,7 +252,7 @@ class ShapeTableCliTest(CapacityTestCase):
         self.init("Sprint-17")
         payload = self.compute("Sprint-17")
         self.assertTrue(
-            any("ceremony day(s)" in warning for warning in payload["warnings"]),
+            any("روز مراسم" in warning for warning in payload["warnings"]),
             payload["warnings"],
         )
 
@@ -383,13 +383,13 @@ class DeclarationCliTest(CapacityTestCase):
         before = self.metadata()["revision"]
         payload = self.remove("Sprint-12", DEVELOPER, "--date", "2026-12-06")
         self.assertEqual(payload["data"]["revision"], before)
-        self.assertTrue(any("nothing changed" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("تغییر نکرد" in warning for warning in payload["warnings"]))
 
     def test_a_declaration_outside_the_window_is_ignored_with_a_warning(self):
         self.init()
         self.compute()
         payload = self.declare("Sprint-12", DEVELOPER, "--date", "2026-12-20", "--hours", "9")
-        self.assertTrue(any("outside the sprint window" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("بیرون از بازه" in warning for warning in payload["warnings"]))
         self.compute()
         self.assertEqual(self.metadata()["capacity_hours"], 81)
 
@@ -397,7 +397,7 @@ class DeclarationCliTest(CapacityTestCase):
         self.init()
         self.compute()
         payload = self.declare("Sprint-12", DEVELOPER, "--date", "2026-12-10", "--hours", "9")
-        self.assertTrue(any("not a working day" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("روز کاری نیست" in warning for warning in payload["warnings"]))
         self.compute()
         self.assertEqual(self.metadata()["capacity_hours"], 81)
 
@@ -513,8 +513,8 @@ class ZeroCapacityTest(CapacityTestCase):
         self.assertIsNone(planned["utilization_pct"])
         self.assertIs(planned["overload"], True)
         self.assertEqual(planned["gap_hours"], 6)
-        self.assertTrue(any("zero capacity" in warning for warning in payload["warnings"]), payload["warnings"])
-        self.assertTrue(any("planned tasks but zero capacity" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("ظرفیت اسپرینت پس از تعطیلی‌ها" in warning for warning in payload["warnings"]), payload["warnings"])
+        self.assertTrue(any("ظرفیت صفر است" in warning for warning in payload["warnings"]))
         view = self.ok("draft", "show", "--sprint", "Sprint-16", "--actor", DEVELOPER)["data"]["capacity"]
         self.assertEqual(view["capacity_hours"], 0)
         self.assertEqual(view["planned_hours"], 6)

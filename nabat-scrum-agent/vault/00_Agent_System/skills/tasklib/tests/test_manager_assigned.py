@@ -666,3 +666,65 @@ class WriterConsentSourceTest(ManagerAssignedHarness):
         self.assertEqual(payload["data"]["results"][0]["status"], "blocked")
         self.assertEqual(payload["data"]["results"][0]["gate_reason"], "consent_missing")
         self.assertEqual(self.calls(), [])
+
+
+class RefusalLedgerTest(ManagerAssignedHarness):
+    """One refusal ledger per person per sprint across both decline paths."""
+
+    def request_create(self, *, values=None, creator=OTHER, now=NOW):
+        values = dict(content()) if values is None else dict(values)
+        args = [
+            "request", "create",
+            "--sprint", SPRINT,
+            "--developer", creator,
+            "--target", DEVELOPER,
+            "--title", str(values.pop("title")),
+            "--cause", str(values.pop("cause")),
+            "--proposed-solution", str(values.pop("proposed_solution")),
+        ]
+        for criterion in values.pop("criteria"):
+            args.extend(["--criterion", str(criterion)])
+        args.extend(["--hours", str(values.pop("hours"))])
+        args.extend(["--actor", creator, "--now", now])
+        return self.vault_cli(*args, env=self.env())
+
+    def test_a_peer_refusal_blocks_the_same_content_as_an_assigned_task(self):
+        self.ok("draft", "init", "--sprint", SPRINT, "--actor", OTHER, env=self.env())
+        created = self.payload(self.request_create(), 0)
+        self.assertIs(created["ok"], True, created)
+        request_id = created["data"]["request"]["id"]
+
+        declined = self.payload(
+            self.vault_cli(
+                "request", "decline", "--sprint", SPRINT, "--request-id", request_id,
+                "--reason-code", "conflict", "--actor", DEVELOPER, "--now", NOW,
+                env=self.env(),
+            ),
+            0,
+        )
+        self.assertIs(declined["ok"], True, declined)
+
+        blocked = self.assign_fail("ASSIGNMENT_DECLINED", values=content())
+        self.assertEqual(blocked["details"]["refused_source"], "peer_request")
+        self.assertEqual(blocked["details"]["declined_request_id"], request_id)
+        self.assertEqual(len(self.metadata()["tasks"]), 0)
+
+        changed = self.assign_ok(values=content(title="Wire the invoicing webhook"))
+        self.assertEqual(changed["data"]["task"]["state"], "drafting")
+
+    def test_a_task_refusal_blocks_the_same_content_as_a_peer_request(self):
+        self.assign_ok()
+        payload = self.payload(self.decline(f"{DEVELOPER}-T1", "Conflicts with my leave"), 0)
+        self.assertIs(payload["ok"], True, payload)
+        self.ok("draft", "init", "--sprint", SPRINT, "--actor", OTHER, env=self.env())
+
+        blocked = self.payload(self.request_create(), 2)
+        self.assertIs(blocked["ok"], False, blocked)
+        self.assertEqual(blocked["code"], "REQUEST_DECLINED_BEFORE")
+        self.assertEqual(blocked["details"]["refused_source"], "task_assign")
+        self.assertEqual(blocked["details"]["previous"], f"{DEVELOPER}-T1")
+
+        changed = self.payload(
+            self.request_create(values=content(title="Wire the invoicing webhook")), 0
+        )
+        self.assertIs(changed["ok"], True, changed)

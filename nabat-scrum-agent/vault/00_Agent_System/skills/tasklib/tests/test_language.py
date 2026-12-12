@@ -22,8 +22,8 @@ SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import language  # noqa: E402
-from tasklib.errors import UsageError  # noqa: E402
+from tasklib import capacity, intake, language, model  # noqa: E402
+from tasklib.errors import TaskError, UsageError  # noqa: E402
 
 TODAY = date(2026, 12, 8)  # 17 Azar 1405
 
@@ -516,6 +516,116 @@ class VaultCommitProducerTest(unittest.TestCase):
             self.assertIn(subject, text, relative)
             for english in self.ENGLISH_SUBJECTS:
                 self.assertNotIn(english, text, f"{relative} still says {english!r}")
+
+
+class IntakeFlowLanguageTest(unittest.TestCase):
+    """The intake, capacity and draft flow split speech from diagnostics (S14).
+
+    Structure only: a person failure is Persian in «problem؛ action»; an
+    operator diagnostic keeps its exact English and gains a Persian frame; an
+    internal ``ValueError`` stays English.
+    """
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    ENGLISH_SENTENCE = re.compile(
+        r"[A-Za-z][A-Za-z'’_-]*(?:\s+[A-Za-z][A-Za-z'’_-]*){3,}"
+    )
+
+    def assert_person_voice(self, text):
+        self.assertTrue(self.PERSIAN.search(text), text)
+        self.assertIn("؛", text)
+        self.assertNotIn("!", text)
+        self.assertIsNone(
+            self.ENGLISH_SENTENCE.search(re.sub(r"`[^`]*`", " ", text)), text
+        )
+
+    def test_every_intake_answer_rejection_is_persian(self):
+        for field, value, code in (
+            ("title", "   ", "INVALID_TITLE"),
+            ("title", "x" * 256, "INVALID_TITLE"),
+            ("cause", "  ", "INVALID_VALUE"),
+            ("proposed_solution", "", "INVALID_VALUE"),
+            ("acceptance_criteria", " ; ", "INVALID_CRITERIA"),
+            ("hours_needed", "3.3", "INVALID_HOURS"),
+        ):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(intake.FieldValueError) as caught:
+                    intake.parse_field(field, value)
+                error = caught.exception
+                self.assertEqual(error.code, code)
+                self.assertTrue(self.PERSIAN.search(error.what_failed), error.what_failed)
+                message = intake.failure_message(error, task_id=None)
+                self.assert_person_voice(message)
+                self.assertIn("پذیرفته‌شده:", message)
+
+    def test_the_intake_failure_action_is_last(self):
+        error = intake.FieldValueError("INVALID_HOURS", "hours_needed", "ساعت نامعتبر است")
+        text = intake.failure_message(error, task_id="jane.doe-T1")
+        self.assertTrue(text.endswith("` را بزنید"), text)
+        self.assertIn("task edit --task-id jane.doe-T1", text)
+
+    def test_every_derived_state_reason_is_persian(self):
+        cases = [
+            [],
+            [{"state": "cancelled"}],
+            [{"state": "needs_refinement"}],
+            [{"state": "manager_review"}],
+            [{"state": "writing"}],
+            [{"state": "drafting"}],
+            [{"state": "ready"}],
+            [{"state": "approved"}],
+            [{"state": "written"}],
+        ]
+        for tasks in cases:
+            with self.subTest(tasks=tasks):
+                _state, reason = model.derive_state(tasks)
+                self.assertTrue(self.PERSIAN.search(reason), reason)
+
+    def test_draft_validation_issues_are_persian(self):
+        report = model.validate_draft({})
+        self.assertFalse(report.valid)
+        for issue in report.errors:
+            self.assertTrue(issue.code.isascii(), issue.code)
+            self.assertTrue(self.PERSIAN.search(issue.message), issue.message)
+
+    def test_a_transition_refusal_is_persian(self):
+        allowed, reason = model.transition_allowed("drafting", "written", "developer")
+        self.assertFalse(allowed)
+        self.assertTrue(self.PERSIAN.search(reason), reason)
+
+    def test_a_person_declaration_failure_is_persian(self):
+        with self.assertRaises(TaskError) as caught:
+            capacity._hours(10, code="INVALID_DECLARATION", field_name="declared_days_off.hours")
+        self.assertEqual(caught.exception.code, "INVALID_DECLARATION")
+        self.assert_person_voice(str(caught.exception))
+
+    def test_a_capacity_warning_is_persian_with_latin_codes(self):
+        result = capacity.compute_capacity(
+            sprint=capacity.SprintWindow(
+                name="Sprint-12",
+                number=12,
+                start_date=date(2026, 12, 8),
+                end_date=date(2026, 12, 19),
+            ),
+            declarations=[{"date": "2026-12-20", "hours": 9}],
+        )
+        self.assertIn("declared_day_outside_window", result.warnings)
+        for detail in result.warning_details:
+            self.assertTrue(detail["code"].isascii(), detail["code"])
+            self.assertTrue(self.PERSIAN.search(detail["message"]), detail["message"])
+
+    def test_an_operator_diagnostic_keeps_english_and_gains_a_persian_frame(self):
+        with self.assertRaises(TaskError) as caught:
+            capacity.config_from_mapping("not a mapping")
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("capacity must be a mapping"), message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+
+    def test_a_programming_error_stays_english(self):
+        with self.assertRaises(ValueError) as caught:
+            intake.parse_estimate("4", hours_per_day=0)
+        self.assertTrue(str(caught.exception).isascii(), str(caught.exception))
+        self.assertNotIn("؛", str(caught.exception))
 
 
 if __name__ == "__main__":

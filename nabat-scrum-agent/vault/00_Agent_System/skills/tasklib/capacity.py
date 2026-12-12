@@ -22,7 +22,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
-from . import config_schema
+from . import config_schema, language
 from .errors import TaskError
 
 SCHEMA_VERSION = 1
@@ -67,6 +67,15 @@ class CapacityError(TaskError):
         details: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(message, code=code, details=details)
+
+
+def _operator(problem: str) -> str:
+    """Frame an exact English operator diagnostic for the person who saw it."""
+    return language.failure(
+        problem,
+        "این خطا را به مدیر سیستم بگویید تا مقدار را در `config.yaml` یا تقویم اسپرینت اصلاح کند",
+        reader="operator",
+    )
 
 
 # ── Inputs ──────────────────────────────────────────────────────────────────
@@ -147,7 +156,7 @@ def parse_workdays(value: Any) -> tuple[str, ...]:
     """
     if not isinstance(value, (list, tuple)) or not value:
         raise CapacityError(
-            "capacity.workdays must be a non-empty list of weekday names",
+            _operator("capacity.workdays must be a non-empty list of weekday names"),
             code="INVALID_WORKWEEK",
             details={"accepted": list(WEEKDAYS), "value": value},
         )
@@ -157,7 +166,7 @@ def parse_workdays(value: Any) -> tuple[str, ...]:
         name = FULL_WEEKDAY_NAMES.get(raw, raw)
         if name not in WEEKDAYS:
             raise CapacityError(
-                f"{item!r} is not a weekday name",
+                _operator(f"{item!r} is not a weekday name"),
                 code="INVALID_WORKWEEK",
                 details={"accepted": list(WEEKDAYS), "value": item},
             )
@@ -174,24 +183,48 @@ def parse_date(value: Any, *, code: str, field_name: str) -> date:
     try:
         return date.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
+        if code == "INVALID_DECLARATION":
+            message = language.failure(
+                f"تاریخ `{field_name}` باید به شکل `YYYY-MM-DD` باشد",
+                "تاریخ روز مرخصی را اصلاح کنید و دوباره بفرستید",
+            )
+        else:
+            message = _operator(f"{field_name} must be YYYY-MM-DD, got {value!r}")
         raise CapacityError(
-            f"{field_name} must be YYYY-MM-DD, got {value!r}",
+            message,
             code=code,
             details={"field": field_name, "value": value},
         ) from exc
 
 
 def _hours(value: Any, *, code: str, field_name: str, maximum: float = HOURS_PER_DAY) -> float:
+    person = code == "INVALID_DECLARATION"
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        message = (
+            language.failure(
+                f"ساعت `{field_name}` باید عددی بین 0 و {maximum:g} باشد",
+                "یک عدد درست در این بازه بفرستید",
+            )
+            if person
+            else _operator(f"{field_name} must be a number between 0 and {maximum:g}")
+        )
         raise CapacityError(
-            f"{field_name} must be a number between 0 and {maximum:g}",
+            message,
             code=code,
             details={"field": field_name, "value": value},
         )
     number = float(value)
     if number <= 0 or number > maximum:
+        message = (
+            language.failure(
+                f"ساعت `{field_name}` باید بزرگ‌تر از 0 و حداکثر {maximum:g} باشد",
+                "عدد ساعت روز مرخصی را اصلاح کنید",
+            )
+            if person
+            else _operator(f"{field_name} must be greater than 0 and at most {maximum:g}")
+        )
         raise CapacityError(
-            f"{field_name} must be greater than 0 and at most {maximum:g}",
+            message,
             code=code,
             details={"field": field_name, "value": value, "maximum": maximum},
         )
@@ -221,7 +254,7 @@ def resolve_config_path(vault: Path, explicit: str | Path | None = None) -> Path
         path = Path(explicit).expanduser()
         if not path.is_file():
             raise CapacityError(
-                f"capacity config {path} does not exist",
+                _operator(f"capacity config {path} does not exist"),
                 code="INVALID_CONFIG",
                 details={"path": str(path)},
             )
@@ -271,7 +304,7 @@ def config_from_mapping(block: Any) -> CapacityConfig:
         return defaults
     if not isinstance(block, Mapping):
         raise CapacityError(
-            "capacity must be a mapping",
+            _operator("capacity must be a mapping"),
             code="INVALID_CONFIG",
             details={"accepted": ["workdays", "hours_per_day", "ceremony_days"]},
         )
@@ -282,13 +315,13 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     hours = block.get("hours_per_day", defaults.hours_per_day)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)):
         raise CapacityError(
-            "capacity.hours_per_day must be a number between 1 and 24",
+            _operator("capacity.hours_per_day must be a number between 1 and 24"),
             code="INVALID_HOURS_PER_DAY",
             details={"value": hours},
         )
     if not 1 <= float(hours) <= 24:
         raise CapacityError(
-            "capacity.hours_per_day must be between 1 and 24",
+            _operator("capacity.hours_per_day must be between 1 and 24"),
             code="INVALID_HOURS_PER_DAY",
             details={"value": hours},
         )
@@ -296,19 +329,19 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     estimate = block.get("estimate_hours_per_day", defaults.estimate_hours_per_day)
     if isinstance(estimate, bool) or not isinstance(estimate, (int, float)):
         raise CapacityError(
-            "capacity.estimate_hours_per_day must be a positive multiple of 0.5",
+            _operator("capacity.estimate_hours_per_day must be a positive multiple of 0.5"),
             code="INVALID_ESTIMATE_HOURS_PER_DAY",
             details={"value": estimate},
         )
     if float(estimate) <= 0 or abs(round(float(estimate) * 2) - float(estimate) * 2) > 1e-9:
         raise CapacityError(
-            "capacity.estimate_hours_per_day must be a positive multiple of 0.5",
+            _operator("capacity.estimate_hours_per_day must be a positive multiple of 0.5"),
             code="INVALID_ESTIMATE_HOURS_PER_DAY",
             details={"value": estimate},
         )
     if float(estimate) > float(hours):
         raise CapacityError(
-            "capacity.estimate_hours_per_day must be at most capacity.hours_per_day",
+            _operator("capacity.estimate_hours_per_day must be at most capacity.hours_per_day"),
             code="INVALID_ESTIMATE_HOURS_PER_DAY",
             details={"value": estimate, "hours_per_day": hours},
         )
@@ -316,7 +349,7 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     ceremony = block.get("ceremony_days", defaults.ceremony_days)
     if isinstance(ceremony, bool) or not isinstance(ceremony, int) or ceremony < 0:
         raise CapacityError(
-            "capacity.ceremony_days must be a non-negative integer",
+            _operator("capacity.ceremony_days must be a non-negative integer"),
             code="INVALID_CONFIG",
             details={"value": ceremony},
         )
@@ -324,7 +357,7 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     step = block.get("task_hours_step", defaults.task_hours_step)
     if isinstance(step, bool) or not isinstance(step, (int, float)) or float(step) <= 0:
         raise CapacityError(
-            "capacity.task_hours_step must be a positive number",
+            _operator("capacity.task_hours_step must be a positive number"),
             code="INVALID_CONFIG",
             details={"value": step},
         )
@@ -332,7 +365,7 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     decimals = block.get("utilization_decimals", defaults.utilization_decimals)
     if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
         raise CapacityError(
-            "capacity.utilization_decimals must be a non-negative integer",
+            _operator("capacity.utilization_decimals must be a non-negative integer"),
             code="INVALID_CONFIG",
             details={"value": decimals},
         )
@@ -360,26 +393,26 @@ def load_calendar(vault: Path, sprint_name: str) -> CalendarInput:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError as exc:
         raise CapacityError(
-            f"cannot read {path}: {exc}",
+            _operator(f"cannot read {path}: {exc}"),
             code="INVALID_CALENDAR",
             details={"path": str(path)},
         ) from exc
     except yaml.YAMLError as exc:
         raise CapacityError(
-            f"{path} is not valid YAML: {exc}",
+            _operator(f"{path} is not valid YAML: {exc}"),
             code="INVALID_CALENDAR",
             details={"path": str(path)},
         ) from exc
     if not isinstance(raw, Mapping):
         raise CapacityError(
-            f"{path} must be a mapping",
+            _operator(f"{path} must be a mapping"),
             code="INVALID_CALENDAR",
             details={"path": str(path)},
         )
     schema = raw.get("schema_version")
     if schema is not None and schema != SCHEMA_VERSION:
         raise CapacityError(
-            f"{path} declares schema_version {schema!r}, expected {SCHEMA_VERSION}",
+            _operator(f"{path} declares schema_version {schema!r}, expected {SCHEMA_VERSION}"),
             code="INVALID_CALENDAR",
             details={"path": str(path), "schema_version": schema},
         )
@@ -393,7 +426,7 @@ def load_calendar(vault: Path, sprint_name: str) -> CalendarInput:
         value = raw.get("ceremony_days")
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise CapacityError(
-                "calendar.ceremony_days must be a non-negative integer",
+                _operator("calendar.ceremony_days must be a non-negative integer"),
                 code="INVALID_CALENDAR",
                 details={"path": str(path), "value": value},
             )
@@ -404,7 +437,7 @@ def load_calendar(vault: Path, sprint_name: str) -> CalendarInput:
         not isinstance(entry, Mapping) for entry in holidays
     ):
         raise CapacityError(
-            "calendar.team_holidays must be a list of mappings",
+            _operator("calendar.team_holidays must be a list of mappings"),
             code="INVALID_CALENDAR",
             details={"path": str(path)},
         )
@@ -434,7 +467,7 @@ def _team_holidays(
     for entry in entries:
         if not isinstance(entry, Mapping):
             raise CapacityError(
-                "each team holiday must be a mapping with a date",
+                _operator("each team holiday must be a mapping with a date"),
                 code="INVALID_CALENDAR",
                 details={"value": entry},
             )
@@ -448,7 +481,7 @@ def _team_holidays(
         if not (start <= holiday < end) or _weekday_name(holiday) not in workday_names:
             warnings.add(
                 "team_holiday_on_non_working_day",
-                f"team holiday {holiday.isoformat()} is outside the sprint window or not a working day; ignored",
+                f"تعطیلی تیمی {holiday.isoformat()} بیرون از بازه اسپرینت یا در روز غیرکاری است؛ نادیده گرفته شد",
             )
             continue
         applied[holiday] = min(day_hours, applied.get(holiday, 0.0) + hours)
@@ -478,7 +511,7 @@ def _declarations(
     for entry in entries or []:
         if not isinstance(entry, Mapping):
             raise CapacityError(
-                "each declared day off must be a mapping with a date and hours",
+                "هر روز مرخصی اعلام‌شده باید تاریخ و ساعت داشته باشد",
                 code="INVALID_DECLARATION",
                 details={"value": entry},
             )
@@ -494,19 +527,19 @@ def _declarations(
         if not (start <= declared < end):
             warnings.add(
                 "declared_day_outside_window",
-                f"declared day {declared.isoformat()} is outside the sprint window; ignored",
+                f"روز مرخصی {declared.isoformat()} بیرون از بازه اسپرینت است؛ نادیده گرفته شد",
             )
             continue
         if _weekday_name(declared) not in workday_names:
             warnings.add(
                 "declared_day_on_non_working_day",
-                f"declared day {declared.isoformat()} is not a working day; ignored",
+                f"روز مرخصی {declared.isoformat()} در روز کاری نیست؛ نادیده گرفته شد",
             )
             continue
         if declared in seen:
             warnings.add(
                 "duplicate_declaration",
-                f"more than one declaration on {declared.isoformat()}; the hours are merged and capped",
+                f"بیش از یک اعلام روز مرخصی برای {declared.isoformat()} هست؛ ساعت‌ها با هم جمع و محدود شدند",
             )
         seen.add(declared)
         applied[declared] = applied.get(declared, 0.0) + hours
@@ -560,7 +593,7 @@ def compute_capacity(
 
     if not 1 <= float(config.hours_per_day) <= 24:
         raise CapacityError(
-            "capacity.hours_per_day must be between 1 and 24",
+            _operator("capacity.hours_per_day must be between 1 and 24"),
             code="INVALID_HOURS_PER_DAY",
             details={"value": config.hours_per_day},
         )
@@ -571,8 +604,10 @@ def compute_capacity(
         or estimate_day > float(config.hours_per_day)
     ):
         raise CapacityError(
+            _operator(
             "capacity.estimate_hours_per_day must be a positive 0.5 multiple no "
-            "greater than hours_per_day",
+            "greater than hours_per_day"
+        ),
             code="INVALID_ESTIMATE_HOURS_PER_DAY",
             details={
                 "value": config.estimate_hours_per_day,
@@ -581,7 +616,7 @@ def compute_capacity(
         )
     if config.ceremony_days < 0:
         raise CapacityError(
-            "capacity.ceremony_days must be a non-negative integer",
+            _operator("capacity.ceremony_days must be a non-negative integer"),
             code="INVALID_CONFIG",
             details={"value": config.ceremony_days},
         )
@@ -619,8 +654,8 @@ def compute_capacity(
     ):
         warnings.add(
             "ceremony_exceeds_workdays",
-            f"the sprint has {len(workdays)} working day(s) but reserves {ceremony_days} "
-            "ceremony day(s); no delivery capacity is left before the ceremony",
+            f"اسپرینت {len(workdays)} روز کاری دارد اما {ceremony_days} "
+            "روز مراسم رزرو شده است؛ ظرفیتی برای تحویل پیش از مراسم نمی‌ماند",
         )
 
     ceremony_set = set(ceremony_dates)
@@ -667,12 +702,12 @@ def compute_capacity(
     if capacity <= 0:
         warnings.add(
             "zero_capacity",
-            "the sprint has zero capacity after holidays and ceremony time",
+            "ظرفیت اسپرینت پس از تعطیلی‌ها و زمان مراسم صفر است",
         )
     if capacity <= 0 and planned > 0:
         warnings.add(
             "capacity_zero_with_tasks",
-            "the developer has planned tasks but zero capacity; overload consent cannot resolve this",
+            "تسک برنامه‌ریزی‌شده دارد اما ظرفیت صفر است؛ تأیید اضافه‌بار این را حل نمی‌کند",
         )
 
     consent = _normalise_consent(consent)
