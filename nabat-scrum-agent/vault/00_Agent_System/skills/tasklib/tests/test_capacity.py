@@ -467,10 +467,16 @@ class ConfigCliTest(CapacityTestCase):
         self.write_capacity_config({"workdays": ["sat", "funday"]})
         self.fail("INVALID_WORKWEEK", "capacity", "compute", "--sprint", "Sprint-12", "--developer", DEVELOPER)
 
-    def test_an_invalid_hours_per_day_is_rejected(self):
+    def test_an_out_of_range_hours_per_day_is_rejected(self):
+        self.init()
+        self.write_capacity_config({"hours_per_day": 25})
+        self.fail("INVALID_HOURS_PER_DAY", "capacity", "compute", "--sprint", "Sprint-12", "--developer", DEVELOPER)
+
+    def test_a_short_capacity_day_is_accepted(self):
         self.init()
         self.write_capacity_config({"hours_per_day": 8})
-        self.fail("INVALID_HOURS_PER_DAY", "capacity", "compute", "--sprint", "Sprint-12", "--developer", DEVELOPER)
+        payload = self.compute()
+        self.assertEqual(payload["data"]["snapshot"]["counts"]["capacity_hours"], 72)
 
     def test_an_absent_capacity_block_uses_the_defaults(self):
         self.init()

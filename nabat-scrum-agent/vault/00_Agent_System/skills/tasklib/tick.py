@@ -29,8 +29,8 @@ import yaml
 
 from . import (
     atomic,
-    capacity as capacity_engine,
     carry as carry_engine,
+    configfile,
     feature,
     language,
     locking,
@@ -40,7 +40,6 @@ from . import (
     writer,
 )
 from .model import iso_moment as _iso
-from .commands import capacity as capacity_commands
 from .commands import carry as carry_commands
 from .commands import review as review_commands
 from .commands import write as write_commands
@@ -139,37 +138,13 @@ def is_stale(state: Mapping[str, Any], now: datetime) -> bool:
 def sprint_timezone(vault: Path, config_path: str | None) -> Any:
     from zoneinfo import ZoneInfo
 
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    name = capacity_commands._timezone(Path(vault), None, config_file)
-    return ZoneInfo(name)
+    return ZoneInfo(timezone_name(vault, config_path))
 
 
 def timezone_name(vault: Path, config_path: str | None) -> str:
-    from zoneinfo import ZoneInfo
+    from . import configfile
 
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    name = capacity_commands._timezone(Path(vault), None, config_file)
-    ZoneInfo(name)  # fail early on an unknown zone, like the registry helper
-    return name
-
-
-def registry_path(vault: Path, config_path: str | None = None, override: str | None = None) -> Path:
-    if override:
-        return Path(override)
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    configured = None
-    if config_file is not None and Path(config_file).is_file():
-        try:
-            raw = yaml.safe_load(Path(config_file).read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            raw = {}
-        sprint = raw.get("sprint") if isinstance(raw, Mapping) else {}
-        if isinstance(sprint, Mapping):
-            configured = str(sprint.get("registry") or "").strip() or None
-    if configured:
-        candidate = Path(configured)
-        return candidate if candidate.is_absolute() else Path(vault) / candidate
-    return Path(vault) / "01_Sprints" / "sprint-registry.yaml"
+    return configfile.sprint_timezone_name(Path(vault), None, config_path)
 
 
 def _sprint_state_script() -> Path:
@@ -1184,7 +1159,9 @@ def run(
     tz_name = timezone_name(vault, config_path)
     zone = sprint_timezone(vault, config_path)
     local_now = now.astimezone(zone)
-    reg = registry_path(vault, config_path, str(registry) if registry else None)
+    reg = configfile.sprint_registry_path(
+        Path(vault), config_path, str(registry) if registry else None
+    )
     config = writer.load_config(vault, config_path)
     bridge = mattermost.transport_for(source)
     jira = writer.transport_for(source)
@@ -1716,7 +1693,6 @@ __all__ = (
     "lock_path",
     "migrate_sprint",
     "read_state",
-    "registry_path",
     "registry_tick",
     "run",
     "state_path",

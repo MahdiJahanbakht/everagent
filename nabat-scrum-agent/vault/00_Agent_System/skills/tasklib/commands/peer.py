@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .. import (
     capacity as capacity_engine,
     checkpoint,
+    configfile,
     dedup,
     envelope,
     feature,
@@ -85,7 +86,7 @@ def sprint_context(vault: Path, sprint: str, *, config_path: str | None = None) 
     config_file = capacity_engine.resolve_config_path(vault, config_path)
     config = capacity_engine.load_config(config_file)
     calendar = capacity_engine.load_calendar(vault, name)
-    timezone_name = capacity_commands._timezone(
+    timezone_name = configfile.sprint_timezone_name(
         vault, str(raw.get("timezone") or "").strip() or None, config_file
     )
     holidays: list[date] = []
@@ -148,7 +149,7 @@ def _grace_timezone(vault: Path, context: Mapping[str, Any] | None, config_path:
     if context is not None:
         return context["timezone"]
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    name = capacity_commands._timezone(vault, None, config_file)
+    name = configfile.sprint_timezone_name(vault, None, config_file)
     return ZoneInfo(name)
 
 

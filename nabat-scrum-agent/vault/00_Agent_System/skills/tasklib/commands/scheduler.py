@@ -20,6 +20,7 @@ from typing import Any, Mapping, Sequence
 
 from .. import capacity as capacity_engine
 from .. import carry as carry_engine
+from .. import configfile
 from .. import envelope, feature, language, locking, model, notify, peer as peer_engine, rbac
 from .. import review as review_engine
 from .. import scheduler as calendar
@@ -74,7 +75,7 @@ def _default_timezone(vault: Path, config_path: str | None) -> Any:
     from zoneinfo import ZoneInfo
 
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    name = capacity_commands._timezone(vault, None, config_file)
+    name = configfile.sprint_timezone_name(vault, None, config_file)
     return ZoneInfo(name)
 
 
@@ -1210,7 +1211,7 @@ def sweep(
         # The 09:00 slot catches up a missed tick when a due sprint is still
         # planned. It re-enters the same global lock held above, runs once, and
         # the tick's own state write makes a second sweep a no-op.
-        registry_file = tick_engine.registry_path(vault, config_path)
+        registry_file = configfile.sprint_registry_path(Path(vault), config_path)
         due, decision = tick_engine.catch_up_decision(
             vault, now=now, registry=registry_file, from_sweep=True
         )

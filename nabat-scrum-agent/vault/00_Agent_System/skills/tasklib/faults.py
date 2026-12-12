@@ -72,7 +72,6 @@ RESPONSE_EVENTS = frozenset(
 
 # The conflict-resolution order for an evidence count used to derive severity.
 DEFAULT_CONFIG: dict[str, Any] = {
-    "proposal_hour": 12,
     "decision_working_days": 2,
     "reproposal_cooldown_sprints": 2,
     "types": {
@@ -112,25 +111,11 @@ def _now() -> str:
     return model.now_iso()
 
 
-def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
-    result = dict(base)
-    for key, value in override.items():
-        if isinstance(value, Mapping) and isinstance(result.get(key), Mapping):
-            result[key] = _merge(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
 def load_config(vault: Path) -> dict[str, Any]:
-    """Read the ``faults`` block; an absent block or file means the defaults."""
+    """Read ``nabat.faults`` through the one config reader."""
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault))
-    block = raw.get("faults") if isinstance(raw.get("faults"), Mapping) else None
-    if not isinstance(block, Mapping):
-        return dict(DEFAULT_CONFIG)
-    return _merge(DEFAULT_CONFIG, dict(block))
+    return configfile.load_effective(Path(vault)).subtree("faults")
 
 
 def _int(value: Any, default: int) -> int:

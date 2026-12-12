@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import envelope, feature, tick
+from .. import configfile, envelope, feature, tick
 from .. import scheduler as calendar
 
 SKILL = "sprint-lifecycle"
@@ -128,7 +128,7 @@ def catch_up(
     source = dict(env) if env is not None else dict(os.environ)
     path = Path(vault)
     now = _now(path, now_value, config_path)
-    reg = tick.registry_path(path, config_path, registry)
+    reg = configfile.sprint_registry_path(path, config_path, registry)
     due, decision = tick.catch_up_decision(
         path,
         now=now,

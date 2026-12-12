@@ -61,7 +61,9 @@ class _LazyCommandModule:
 adhoc_commands = _LazyCommandModule("adhoc")
 capacity_commands = _LazyCommandModule("capacity")
 carry_commands = _LazyCommandModule("carry")
+config_commands = _LazyCommandModule("config")
 consent_commands = _LazyCommandModule("consent")
+cron_commands = _LazyCommandModule("cron")
 dedup_commands = _LazyCommandModule("dedup")
 draft_commands = _LazyCommandModule("draft")
 feature_commands = _LazyCommandModule("feature")
@@ -175,6 +177,25 @@ def build_parser(skill: str | None = None) -> Parser:
         help="first sprint number owned by the new flow",
     )
     mode.add_argument("--dry-run", action="store_true", help="report the planned change only")
+
+    config = root.add_parser("config", help="validate config.yaml and print its effective values")
+    config_verbs = config.add_subparsers(dest="verb", required=True)
+    config_check = config_verbs.add_parser(
+        "check", help="validate every nabat: key and print the effective value and reload class"
+    )
+    config_check.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    config_check.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    config_check.add_argument("--json", dest="as_json", action="store_true",
+                              help="include the raw nabat: document")
+
+    cron = root.add_parser("cron", help="reconcile the managed Hermes cron jobs")
+    cron_verbs = cron.add_subparsers(dest="verb", required=True)
+    cron_reconcile = cron_verbs.add_parser(
+        "reconcile", help="create, edit in place, or remove jobs to match nabat.schedules"
+    )
+    cron_reconcile.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    cron_reconcile.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    cron_reconcile.add_argument("--dry-run", action="store_true", help="report the plan only")
 
     draft = root.add_parser("draft", help="create, read, or validate a developer Draft")
     draft_verbs = draft.add_subparsers(dest="verb", required=True)
@@ -1298,6 +1319,20 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
         return identity_commands.whoami(vault)
     if args.group == "admin" and args.verb == "whoami":
         return identity_commands.whoami(vault)
+
+    if args.group == "config" and args.verb == "check":
+        return config_commands.check(
+            vault,
+            config_path=args.config_path,
+            as_json=args.as_json,
+        )
+
+    if args.group == "cron" and args.verb == "reconcile":
+        return cron_commands.reconcile(
+            vault,
+            config_path=args.config_path,
+            dry_run=args.dry_run,
+        )
 
     if args.group == "feature" and args.verb == "show":
         return feature_commands.show(vault)

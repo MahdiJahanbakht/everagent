@@ -197,11 +197,19 @@ class DeclarationValidationTest(unittest.TestCase):
             capacity.parse_workdays(["sat", "funday"])
         self.assertEqual(caught.exception.code, "INVALID_WORKWEEK")
 
-    def test_hours_per_day_is_fixed_at_nine(self):
+    def test_hours_per_day_is_a_range_not_a_fixed_nine(self):
+        result = capacity.compute_capacity(
+            sprint=window("2026-12-05", "2026-12-19"),
+            config=capacity.CapacityConfig(hours_per_day=8),
+            calendar=capacity.CalendarInput(),
+            declarations=[],
+            tasks=[],
+        )
+        self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.compute_capacity(
                 sprint=window("2026-12-05", "2026-12-19"),
-                config=capacity.CapacityConfig(hours_per_day=8),
+                config=capacity.CapacityConfig(hours_per_day=25),
                 calendar=capacity.CalendarInput(),
                 declarations=[],
                 tasks=[],

@@ -7,13 +7,9 @@ persists the result under the record lock. It owns no formula.
 
 from __future__ import annotations
 
-import os
-import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping
-
-import yaml
 
 from .. import capacity as engine
 from .. import checkpoint, diagnostics, envelope, feature, language, locking, model, rbac
@@ -127,37 +123,6 @@ def _cli_date(value: str, flag: str) -> date:
             details={"accepted": "2026-12-06", "value": value},
         ) from exc
 
-
-def _timezone(vault: Path, requested: str | None, config_path: Path | None) -> str:
-    name = (requested or "").strip()
-    if not name and config_path is not None:
-        try:
-            raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            raw = {}
-        sprint = raw.get("sprint") if isinstance(raw, Mapping) else None
-        if isinstance(sprint, Mapping) and sprint.get("timezone"):
-            name = _expand_env(str(sprint.get("timezone")).strip())
-    if not name:
-        name = (os.environ.get("SPRINT_TIMEZONE") or engine.DEFAULT_TIMEZONE).strip()
-    try:
-        from zoneinfo import ZoneInfo
-
-        ZoneInfo(name)
-    except Exception as exc:
-        raise UsageError(
-            f"unknown timezone {name!r}",
-            details={"timezone": name, "error": str(exc)},
-        ) from exc
-    return name
-
-
-def _expand_env(value: str) -> str:
-    """Resolve a lone ``${VAR}`` placeholder the way Hermes interpolates config."""
-    match = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value or "")
-    if not match:
-        return value
-    return os.environ.get(match.group(1), "").strip()
 
 
 def _inputs(
@@ -301,7 +266,8 @@ def compute(
     metadata, _body = draft_commands.load_draft(path)
     today_value = _cli_date(today, "--today") if today else None
     config_file = engine.resolve_config_path(vault, config_path)
-    timezone_name = _timezone(vault, timezone_name, config_file)
+    from .. import configfile
+    timezone_name = configfile.sprint_timezone_name(vault, timezone_name, config_file)
 
     warnings = list(state.warnings)
 

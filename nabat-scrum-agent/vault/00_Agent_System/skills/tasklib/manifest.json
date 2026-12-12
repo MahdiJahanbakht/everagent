@@ -36,6 +36,22 @@
       "supports_dry_run": false
     },
     {
+      "name": "config check",
+      "skill": "task-approval",
+      "summary": "Validate every key in the nabat: zone and print its effective value, default, reader and reload class; unknown or invalid keys fail closed with the key named.",
+      "mutates": false,
+      "requires_feature": false,
+      "supports_dry_run": false
+    },
+    {
+      "name": "cron reconcile",
+      "skill": "task-scheduler",
+      "summary": "Create, edit in place, or remove the Hermes cron jobs that nabat.schedules declares, leaving unmanaged jobs untouched; idempotent and safe to run at container start.",
+      "mutates": true,
+      "requires_feature": false,
+      "supports_dry_run": true
+    },
+    {
       "name": "draft init",
       "skill": "task-intake",
       "summary": "Create one developer's Draft for one sprint with canonical frontmatter, a generated body, revision, and audit; idempotent when it already exists.",
@@ -812,7 +828,7 @@
     "INVALID_HOURS_PER_DAY": {
       "ok": false,
       "exit_code": 2,
-      "description": "capacity.hours_per_day must be the fixed v1 value 9."
+      "description": "capacity.hours_per_day is not a number between 1 and 24."
     },
     "INVALID_CONFIG": {
       "ok": false,
@@ -1193,6 +1209,11 @@
       "ok": false,
       "exit_code": 2,
       "description": "The retention window is not a non-negative integer; no metrics log was pruned."
+    },
+    "CRON_RECONCILE_FAILED": {
+      "ok": false,
+      "exit_code": 2,
+      "description": "The Hermes cron store was unreadable or a cron create/edit/remove failed; the old job and the managed bookmark were left intact."
     },
     "TEMPLATE_INVALID": {
       "ok": false,

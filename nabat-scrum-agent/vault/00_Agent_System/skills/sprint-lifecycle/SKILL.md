@@ -2,7 +2,7 @@
 name: sprint-lifecycle
 description: Create, start, end, and update sprints (number, name, goal, start/end dates). Admin-only commands arrive via Mattermost DM or @mention; a daily 00:05 tick auto-starts and auto-ends sprints, and creates a 14-day rollover with carried tasks when no next sprint exists.
 trigger: admin-only
-schedule: "5 0 * * *"
+schedule: config            # nabat.schedules.sprint-lifecycle-tick
 ---
 
 # Sprint Lifecycle

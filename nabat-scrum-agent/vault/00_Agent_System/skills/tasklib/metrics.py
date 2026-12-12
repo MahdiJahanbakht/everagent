@@ -36,7 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, locking, rbac
+from . import atomic, config_schema, locking, rbac
 from .errors import TaskError
 
 SCHEMA_VERSION = 1
@@ -1374,15 +1374,13 @@ def _queued_subjects(vault: Path) -> set[str]:
 # ledger, and it never backfills history. A fault ages out of the rolling log
 # but remains in the snapshots and the ledger.
 
-DEFAULT_RETENTION_SPRINTS = 12
+DEFAULT_RETENTION_SPRINTS = config_schema.DEFAULT_RETENTION_SPRINTS
 
 
 def _metrics_config(vault: Path) -> dict[str, Any]:
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault))
-    block = raw.get("metrics")
-    return dict(block) if isinstance(block, Mapping) else {}
+    return configfile.load_effective(Path(vault)).subtree("metrics")
 
 
 def retention_sprints(vault: Path) -> int:
@@ -2233,10 +2231,9 @@ def _done_events(
 def _sprint_timezone_name(vault: Path) -> str:
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault))
-    sprint = raw.get("sprint")
-    name = sprint.get("timezone") if isinstance(sprint, Mapping) else None
-    return str(name or "Asia/Tehran")
+    name = configfile.load_effective(Path(vault)).get("sprint.timezone")
+    resolved = configfile.expand_env(str(name or ""))
+    return resolved or config_schema.DEFAULT_TIMEZONE
 
 
 def _team_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

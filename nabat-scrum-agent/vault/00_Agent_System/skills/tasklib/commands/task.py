@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from .. import (
     capacity as capacity_engine,
     checkpoint,
+    configfile,
     dedup,
     envelope,
     feature,
@@ -1026,7 +1027,7 @@ def assign(
     sprint_ref = capacity_commands._resolve_sprint(vault, sprint)
     sprint_name = str(sprint_ref["name"])
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    timezone_name = capacity_commands._timezone(vault, None, config_file)
+    timezone_name = configfile.sprint_timezone_name(vault, None, config_file)
     now = _moment(now_value, timezone_name)
 
     if str(sprint_ref.get("status") or "").lower() == "completed" or now.date() >= sprint_ref["end_date"]:
@@ -1440,7 +1441,7 @@ def _recompute_declined_capacity(
     try:
         sprint_ref = capacity_commands._resolve_sprint(vault, sprint_name)
         config_file = capacity_engine.resolve_config_path(vault, None)
-        timezone_name = capacity_commands._timezone(vault, None, config_file)
+        timezone_name = configfile.sprint_timezone_name(vault, None, config_file)
         _assign_capacity(
             vault,
             sprint_ref,
