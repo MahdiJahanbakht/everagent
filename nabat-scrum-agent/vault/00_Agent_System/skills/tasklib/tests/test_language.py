@@ -630,7 +630,7 @@ class IntakeFlowLanguageTest(unittest.TestCase):
 
 
 class SweepCLanguageTest(unittest.TestCase):
-    """Peer, carry, task, tick and the reminder catalogue speak Persian (S16).
+    """Peer, carry, task, ad-hoc, tick and the reminder catalogue speak Persian (S16).
 
     Structure only: a person-reader literal is Persian in ``problem؛ action``;
     an operator diagnostic keeps its exact English and gains a Persian frame;
@@ -644,6 +644,7 @@ class SweepCLanguageTest(unittest.TestCase):
         "commands/peer.py",
         "commands/carry.py",
         "commands/task.py",
+        "commands/adhoc.py",
         "tick.py",
         "notify.py",
     )
@@ -696,6 +697,61 @@ class SweepCLanguageTest(unittest.TestCase):
                 if not self.PERSIAN.search(text):
                     offenders.append((relative, node.lineno, text[:70]))
         self.assertEqual(offenders, [])
+
+    def test_every_person_failure_envelope_in_the_sweep_is_persian(self):
+        codes = manifest_module.api().codes
+        offenders = []
+        for relative in self.SWEEP_MODULES:
+            path = Path(language.__file__).parent / relative
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                if getattr(node.func, "attr", None) != "failure":
+                    continue
+                if getattr(node.func.value, "id", None) != "envelope":
+                    continue
+                if len(node.args) < 2 or not isinstance(node.args[0], ast.Constant):
+                    continue
+                code = node.args[0].value
+                if (codes.get(code) or {}).get("reader") != "person":
+                    continue
+                text = self.message_text(node.args[1])
+                if text is not None and not self.PERSIAN.search(text):
+                    offenders.append((relative, node.lineno, code))
+        self.assertEqual(offenders, [])
+
+    def test_the_created_task_failure_follows_the_envelope_reader(self):
+        from tasklib import envelope
+        from tasklib.commands import adhoc as adhoc_commands
+
+        person = adhoc_commands._review_failure_message(
+            envelope.failure("ROUND_CAP_REACHED", "reason text"),
+            task_id="jane.doe-T1",
+            state="manager_review",
+        )
+        self.assertIn("؛", person)
+        self.assertIn("jane.doe-T1", person)
+        self.assertIn("manager_review", person)
+        self.assertNotIn("reason text", person)
+
+        operator = adhoc_commands._review_failure_message(
+            envelope.failure("FEATURE_DISABLED", "feature off"),
+            task_id="jane.doe-T1",
+            state="ready",
+        )
+        self.assertTrue(operator.startswith("the ad-hoc review did not open"), operator)
+        self.assertIn("؛", operator)
+        self.assertIn("feature off", operator)
+
+        agent = adhoc_commands._review_failure_message(
+            envelope.failure("USAGE_ERROR", "bad call"),
+            task_id="jane.doe-T1",
+            state="ready",
+        )
+        self.assertEqual(
+            agent, "the ad-hoc review did not open after the task was created: bad call"
+        )
 
     def test_every_reminder_kind_renders_persian_due_copy(self):
         self.assertEqual(len(notify.CATALOGUE), 18)
