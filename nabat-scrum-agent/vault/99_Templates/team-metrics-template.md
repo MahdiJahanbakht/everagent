@@ -331,6 +331,48 @@ Rendering rules:
 - A failed team post is a ledgered failure, DMed to the admins with the channel and the fix,
   and retried. There is no management-channel fallback.
 
+## Rendered bodies (Persian)
+
+The person-facing renders are fixed Persian templates owned by the helper; the
+model composes none of them. Names, numbers and enum values stay Latin inside
+them, and the team renderer is never handed a per-person row.
+
+Town-square (`metrics digest`) — aggregate totals only, above the floor:
+
+```text
+🌱 **{sprint} · روز {day} از {days} · {days_remaining} روز باقی‌مانده**
+تعهد: {committed_tasks} تسک · انجام‌شده: {done_tasks} تسک
+ساعت تعهد: {committed_hours} · ساعت تحویل‌شده: {delivered_hours} · ساعت باقی‌مانده: {remaining_hours}
+افزوده‌شده: {added_tasks} · منتقل‌شده: {carried_tasks}
+جمع تیمی برای {active_developers} توسعه‌دهنده فعال؛ هیچ عدد فردی در این کانال منتشر نمی‌شود.
+```
+
+Leadership digest (`metrics daily`) — the full per-developer table, unranked:
+
+```text
+## متریک‌های تیم (مدیریتی)
+
+اسپرینت {sprint} · {active_developers} توسعه‌دهنده · مرتب بر اساس نام کاربری؛ بدون رتبه‌بندی، بدون مقایسه و بدون روند.
+
+| نام کاربری | برنامه‌ریزی‌شده | انجام‌شده | ساعت تعهد | ساعت تحویل | MR ادغام‌شده |
+|---|---|---|---|---|---|
+جمع تیم: {committed_tasks} تسک تعهد · {done_tasks} تسک انجام‌شده · ساعت باقی‌مانده {remaining_hours}
+```
+
+Pending fault proposals (manager review, admin-only):
+
+```text
+## پیشنهادهای ایراد در انتظار
+
+_فقط ادمین._
+
+| پیشنهاد | موضوع | نوع | شدت | شواهد | مهلت |
+|---|---|---|---|---|---|
+```
+
+An empty section renders `—`; human prose writes «هیچ». The renderer, not this
+document, owns the words; this block records only the shape the team sees.
+
 ## Update and append rules
 
 1. **Append at transition**: the helper writes the metrics event in the same lock/commit as

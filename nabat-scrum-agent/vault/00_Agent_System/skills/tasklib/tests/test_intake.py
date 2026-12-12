@@ -8,6 +8,7 @@ command per turn.
 
 from __future__ import annotations
 
+import re
 import subprocess
 
 import yaml
@@ -16,6 +17,17 @@ from .support import CliTestCase
 
 DEVELOPER = "jane.doe"
 SPRINT = "Sprint-12"
+PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+
+def assert_intake_commit(case: CliTestCase, message: str, *details: str) -> None:
+    """An intake checkpoint: the fixed Persian subject, Latin ids after it."""
+    subject, separator, rest = message.partition(": ")
+    case.assertEqual(separator, ": ", message)
+    case.assertEqual(subject, "دریافت برنامه", message)
+    case.assertTrue(PERSIAN.search(rest), message)
+    for detail in details:
+        case.assertIn(detail, rest, message)
 GOOD = {
     "title": "Add SSO callback validation",
     "cause": "The SSO callback accepts unsigned state and can be replayed.",
@@ -998,8 +1010,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 task ready")
-
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "تسک آماده"
+        )
         self.ok(
             "capacity",
             "compute",
@@ -1015,7 +1028,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 submitted")
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "پیش‌نویس ارسال شد"
+        )
 
     def test_a_task_cancelled_checkpoint_uses_its_own_event(self):
         import subprocess
@@ -1047,7 +1062,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 task cancelled")
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "تسک لغو شد"
+        )
 
 
     def test_a_checkpoint_never_stages_an_unrelated_vault_file(self):
@@ -1190,6 +1207,10 @@ class DeclarationCheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(
-            log.stdout.strip(), "Intake: jane.doe Sprint-12 declarations confirmed"
+        assert_intake_commit(
+            self,
+            log.stdout.strip(),
+            "jane.doe",
+            "Sprint-12",
+            "اعلام ظرفیت تأیید شد",
         )

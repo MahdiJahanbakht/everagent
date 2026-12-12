@@ -7,6 +7,7 @@ never reaches a Jira field unconverted.
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 import unittest
@@ -346,7 +347,7 @@ class AgentInstructionFilesTest(unittest.TestCase):
 
 
 class TemplateLanguageTest(unittest.TestCase):
-    """The two templates a person fills in are Persian, not English."""
+    """The templates a person reads are Persian, not English."""
 
     PERSIAN = re.compile(r"[\u0600-\u06FF]")
 
@@ -354,9 +355,167 @@ class TemplateLanguageTest(unittest.TestCase):
         for name in (
             "sprint-input-template.md",
             "daily-management-report-template.md",
+            "team-metrics-template.md",
         ):
             text = (TEMPLATES_DIR / name).read_text(encoding="utf-8")
             self.assertTrue(self.PERSIAN.search(text), name)
+
+    def test_the_team_metrics_contract_records_the_fixed_persian_renders(self):
+        from tasklib import metrics
+
+        text = (TEMPLATES_DIR / "team-metrics-template.md").read_text(encoding="utf-8")
+        for constant in (
+            metrics.TEAM_DIGEST_HEADER,
+            metrics.TEAM_DIGEST_COMMITMENT,
+            metrics.TEAM_DIGEST_HOURS,
+            metrics.TEAM_DIGEST_MOVEMENT,
+            metrics.TEAM_DIGEST_FLOOR_NOTE,
+            metrics.LEAD_HEADING,
+            metrics.LEAD_NOTE,
+            metrics.LEAD_TABLE_HEADER,
+            metrics.LEAD_TABLE_RULE,
+            metrics.LEAD_TOTALS_NOTE,
+            "## پیشنهادهای ایراد در انتظار",
+            "_فقط ادمین._",
+        ):
+            self.assertIn(constant, text)
+
+
+class VaultCommitTest(unittest.TestCase):
+    """One helper, one fixed Persian subject vocabulary (D9)."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+    def test_the_subject_vocabulary_is_the_five_fixed_subjects(self):
+        self.assertEqual(
+            tuple(language.COMMIT_SUBJECTS.values()),
+            ("دریافت برنامه", "آغاز اسپرینت", "چرخه اسپرینت", "گزارش روزانه", "ممیزی شبانه"),
+        )
+
+    def test_an_intake_message_is_persian_with_latin_ids(self):
+        message = language.vault_commit(
+            "intake", developer="jane.doe", sprint="Sprint-12", phase="task ready"
+        )
+        self.assertEqual(
+            message, "دریافت برنامه: jane.doe · Sprint-12 · تسک آماده"
+        )
+        self.assertTrue(self.PERSIAN.search(message))
+        self.assertIn("jane.doe", message)
+        self.assertIn("Sprint-12", message)
+
+    def test_every_subject_composes_with_a_latin_date(self):
+        for kind in language.COMMIT_SUBJECTS:
+            with self.subTest(kind=kind):
+                text = language.vault_commit(kind, day=date(2026, 12, 8))
+                self.assertTrue(text.startswith(language.COMMIT_SUBJECTS[kind]), text)
+                self.assertTrue(self.PERSIAN.search(text), text)
+                self.assertIn("2026-12-08", text)
+
+    def test_a_lifecycle_message_keeps_the_action_and_number_latin(self):
+        text = language.vault_commit("lifecycle", action="start", number=4)
+        self.assertEqual(text, "چرخه اسپرینت: start · #4")
+
+    def test_an_unknown_kind_or_phase_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.vault_commit("deploy")
+        with self.assertRaises(ValueError):
+            language.vault_commit("intake", developer="jane.doe", phase="rewritten")
+
+
+def _git_commit_message_expressions(tree: ast.AST) -> list[ast.expr]:
+    """Every expression passed as the ``-m`` value of a ``git commit`` call."""
+    found: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        literals = [
+            argument.value
+            for argument in node.args
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+        ]
+        if "commit" not in literals:
+            continue
+        for index, argument in enumerate(node.args[:-1]):
+            if isinstance(argument, ast.Constant) and argument.value == "-m":
+                found.append(node.args[index + 1])
+    return found
+
+
+class VaultCommitProducerTest(unittest.TestCase):
+    """Every commit path asks the helper; none composes a subject itself."""
+
+    TASKLIB = Path(__file__).resolve().parents[1]
+    SKILLS = TASKLIB.parent
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    ENGLISH_SUBJECTS = (
+        "Intake:",
+        "Sprint kickoff:",
+        "Sprint lifecycle:",
+        "Daily report:",
+        "Nightly audit:",
+    )
+
+    def test_a_git_commit_message_comes_from_the_helper(self):
+        producers: set[str] = set()
+        for path in sorted(self.TASKLIB.rglob("*.py")):
+            if "tests" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            messages = _git_commit_message_expressions(ast.parse(source))
+            if not messages:
+                continue
+            producers.add(path.name)
+            self.assertIn("language.vault_commit(", source, path.name)
+            for message in messages:
+                if isinstance(message, ast.Name):
+                    # A producer may assign the helper's output first.
+                    continue
+                if isinstance(message, ast.Call) and isinstance(message.func, ast.Attribute):
+                    self.assertEqual(message.func.attr, "vault_commit", path.name)
+                    continue
+                # checkpoint.message() is the named producer; its own test pins it.
+                self.assertIsInstance(message, ast.Call, path.name)
+                self.assertEqual(getattr(message.func, "id", None), "message", path.name)
+        self.assertEqual(producers, {"checkpoint.py", "tick.py"})
+
+    def test_the_checkpoint_message_is_persian_helper_output(self):
+        from tasklib import checkpoint
+
+        message = checkpoint.message("jane.doe", "Sprint-12", "task cancelled")
+        self.assertEqual(
+            message,
+            language.vault_commit(
+                "intake", developer="jane.doe", sprint="Sprint-12", phase="task cancelled"
+            ),
+        )
+        self.assertTrue(message.startswith(language.COMMIT_SUBJECTS["intake"]), message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+
+    def test_no_python_module_composes_an_english_commit_subject(self):
+        for path in sorted(self.TASKLIB.rglob("*.py")):
+            if "tests" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                    continue
+                for english in self.ENGLISH_SUBJECTS:
+                    self.assertNotIn(
+                        english, node.value, f"{path.name} still composes {english!r}"
+                    )
+
+    def test_every_vault_commit_template_is_persian(self):
+        sites = {
+            "sprint-kickoff/SKILL.md": "آغاز اسپرینت",
+            "sprint-lifecycle/SKILL.md": "چرخه اسپرینت",
+            "daily-management-report/SKILL.md": "گزارش روزانه",
+            "nightly-audit-and-ping/SKILL.md": "ممیزی شبانه",
+        }
+        for relative, subject in sites.items():
+            text = (self.SKILLS / relative).read_text(encoding="utf-8")
+            self.assertIn(subject, text, relative)
+            for english in self.ENGLISH_SUBJECTS:
+                self.assertNotIn(english, text, f"{relative} still says {english!r}")
 
 
 if __name__ == "__main__":

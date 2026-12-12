@@ -1184,7 +1184,7 @@ class CommitTest(TickHarness):
         self.assertEqual(commit["status"], "committed", commit)
         self.assertEqual(commit["push"], "no_upstream")
         self.assertEqual(len(self.commits()), 2)
-        self.assertTrue(self.commits()[0].startswith("چرخه اسپرینت: تیک 2026-12-03"))
+        self.assertTrue(self.commits()[0].startswith("چرخه اسپرینت: تیک · 2026-12-03"))
 
     def test_the_tick_commit_never_stages_runtime_state_or_temp_files(self):
         self.write_registry(self.adjacent_registry())

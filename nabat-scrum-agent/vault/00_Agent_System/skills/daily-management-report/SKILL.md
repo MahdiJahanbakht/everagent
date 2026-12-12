@@ -168,7 +168,7 @@ Save the report to `02_Daily_Reports/YYYY-MM-DD_Daily_Report.md`.
 ### Step 4 — Git Commit & Push
 
 1. `git add 02_Daily_Reports/YYYY-MM-DD_Daily_Report.md`
-2. `git commit -m "Daily report: YYYY-MM-DD"`
+2. `git commit -m "گزارش روزانه: YYYY-MM-DD"`
 3. `git push` (with rebase-retry on conflict)
 
 ### Step 5 — Publish to Mattermost

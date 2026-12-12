@@ -180,7 +180,9 @@ deterministic writer fills after approval:
 ## Step 5 — Git commit and push
 
 1. Stage the registry and the sprint folder.
-2. Commit with `Sprint kickoff: <Sprint_Name>`.
+2. Commit with `آغاز اسپرینت: <Sprint_Name>` — the fixed Persian subject, the
+   Latin sprint name after it. The vault commit vocabulary is fixed; do not
+   translate or reorder it.
 3. Push. On rejection, `git pull --rebase` and push once more. If it still
    fails, report the Git error to the admin; the local vault is still correct.
 

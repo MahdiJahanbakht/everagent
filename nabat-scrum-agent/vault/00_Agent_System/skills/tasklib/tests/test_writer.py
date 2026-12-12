@@ -998,7 +998,7 @@ class PartialDeliverableTest(WriterHarness):
         task = self.draft()["tasks"][0]
         self.assertEqual(task["state"], "written")
         self.assertEqual(task["jira"]["overview_sync"], "pending")
-        self.assertTrue(any("overview" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("نمای کلی" in warning for warning in payload["warnings"]))
 
 
 class TransportShapeTest(unittest.TestCase):

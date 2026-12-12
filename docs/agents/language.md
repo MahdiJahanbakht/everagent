@@ -24,7 +24,10 @@ are read by agents and engineers, not by the team.
   `daily-management-report-template`.
 - `vault/Agents/*.md` team-visible knowledge notes.
 - Jira issue prose the agent writes (summary and description text).
-- Vault Git commit messages.
+- Vault Git commit messages, composed only by `tasklib/language.vault_commit`:
+  one fixed Persian subject — دریافت برنامه، آغاز اسپرینت، چرخه اسپرینت،
+  گزارش روزانه، ممیزی شبانه — followed by Latin ids, dates, sprint names and
+  paths. No producer and no skill template builds the subject itself.
 
 **English:**
 

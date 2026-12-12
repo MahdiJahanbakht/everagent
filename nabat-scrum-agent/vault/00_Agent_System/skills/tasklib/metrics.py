@@ -360,6 +360,15 @@ class MetricsError(TaskError):
     reader = "operator"
 
 
+def _operator(problem: str) -> str:
+    """Frame an exact English operator diagnostic for the person who saw it."""
+    return language.failure(
+        problem,
+        "این خطا را به مدیر سیستم بگویید تا داده‌های متریک را بررسی و اصلاح کند",
+        reader="operator",
+    )
+
+
 # ── Paths and identity ──────────────────────────────────────────────────────
 
 
@@ -377,7 +386,7 @@ def _safe_user(value: Any) -> str:
         or candidate.startswith(".")
     ):
         raise MetricsError(
-            "a metrics subject must be one Mattermost username",
+            _operator("a metrics subject must be one Mattermost username"),
             code="METRICS_INVALID",
             details={"subject": candidate or None},
         )
@@ -424,8 +433,8 @@ def validate_payload(payload: Any) -> dict[str, Any]:
         return {}
     if not isinstance(payload, Mapping):
         raise MetricsError(
-            "a metrics payload must be a mapping of enums, numbers, booleans, "
-            "timestamps, or id lists",
+            _operator("a metrics payload must be a mapping of enums, numbers, booleans, "
+            "timestamps, or id lists"),
             code="METRICS_INVALID",
         )
     result: dict[str, Any] = {}
@@ -433,14 +442,16 @@ def validate_payload(payload: Any) -> dict[str, Any]:
         name = str(key)
         if name in FORBIDDEN_PAYLOAD_KEYS:
             raise MetricsError(
-                f"the metrics payload field {name!r} would carry free text",
+                _operator(f"the metrics payload field {name!r} would carry free text"),
                 code="METRICS_INVALID",
                 details={"field": name},
             )
         if not _valid_value(value):
             raise MetricsError(
-                f"the metrics payload value for {name!r} is not an enum, number, "
-                "boolean, timestamp, or list of ids",
+                _operator(
+                    f"the metrics payload value for {name!r} is not an enum, number, "
+                    "boolean, timestamp, or list of ids"
+                ),
                 code="METRICS_INVALID",
                 details={"field": name},
             )
@@ -451,21 +462,21 @@ def validate_payload(payload: Any) -> dict[str, Any]:
 def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
     if list(event) != list(EVENT_FIELDS):
         raise MetricsError(
-            "a metrics event must carry exactly the D14 envelope fields",
+            _operator("a metrics event must carry exactly the D14 envelope fields"),
             code="METRICS_INVALID",
             details={"fields": list(event), "expected": list(EVENT_FIELDS)},
         )
     name = str(event.get("event") or "")
     if name not in CATALOGUE:
         raise MetricsError(
-            f"{name!r} is not in the metrics event catalogue",
+            _operator(f"{name!r} is not in the metrics event catalogue"),
             code="METRICS_INVALID",
             details={"event": name},
         )
     role = str(event.get("actor_role") or "")
     if role not in ACTOR_ROLES:
         raise MetricsError(
-            f"{role!r} is not a metrics actor role",
+            _operator(f"{role!r} is not a metrics actor role"),
             code="METRICS_INVALID",
             details={"actor_role": role},
         )
@@ -473,7 +484,7 @@ def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
         value = event.get(field)
         if not isinstance(value, str) or not value.strip():
             raise MetricsError(
-                f"a metrics event needs a non-empty {field}",
+                _operator(f"a metrics event needs a non-empty {field}"),
                 code="METRICS_INVALID",
                 details={"field": field},
             )
@@ -481,7 +492,7 @@ def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
         event.get("sprint_number"), bool
     ):
         raise MetricsError(
-            "a metrics event needs an integer sprint_number",
+            _operator("a metrics event needs an integer sprint_number"),
             code="METRICS_INVALID",
             details={"sprint_number": event.get("sprint_number")},
         )
@@ -489,7 +500,7 @@ def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
         datetime.fromisoformat(str(event["at"]).replace("Z", "+00:00"))
     except ValueError as exc:
         raise MetricsError(
-            "a metrics event needs an ISO timestamp in at",
+            _operator("a metrics event needs an ISO timestamp in at"),
             code="METRICS_INVALID",
             details={"at": event.get("at")},
         ) from exc
@@ -497,14 +508,14 @@ def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
         value = event.get(field)
         if value is not None and (not isinstance(value, str) or not _valid_value(value)):
             raise MetricsError(
-                f"a metrics event needs an id or null in {field}",
+                _operator(f"a metrics event needs an id or null in {field}"),
                 code="METRICS_INVALID",
                 details={"field": field},
             )
     prefix = f"{event['sprint']}:{event['subject']}:{name}:"
     if not str(event["event_id"]).startswith(prefix) or str(event["event_id"]) == prefix:
         raise MetricsError(
-            "event_id must be <sprint>:<subject>:<event>:<occurrence-key>",
+            _operator("event_id must be <sprint>:<subject>:<event>:<occurrence-key>"),
             code="METRICS_INVALID",
             details={"event_id": event.get("event_id"), "prefix": prefix},
         )
@@ -531,7 +542,7 @@ def make_event(
     key = str(occurrence_key or "").strip()
     if not key or any(character.isspace() for character in key):
         raise MetricsError(
-            "a metrics event needs a non-empty occurrence key without whitespace",
+            _operator("a metrics event needs a non-empty occurrence key without whitespace"),
             code="METRICS_INVALID",
             details={"occurrence_key": key or None},
         )
@@ -574,19 +585,19 @@ def load_log(path: Path, *, developer: str | None = None) -> dict[str, Any]:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise MetricsError(
-            f"cannot read the metrics log {path}: {type(exc).__name__}",
+            _operator(f"cannot read the metrics log {path}: {type(exc).__name__}"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         ) from exc
     except yaml.YAMLError as exc:
         raise MetricsError(
-            f"the metrics log {path} is not valid YAML",
+            _operator(f"the metrics log {path} is not valid YAML"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         ) from exc
     if not isinstance(raw, Mapping):
         raise MetricsError(
-            f"the metrics log {path} must be a mapping",
+            _operator(f"the metrics log {path} must be a mapping"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -603,7 +614,7 @@ def load_log(path: Path, *, developer: str | None = None) -> dict[str, Any]:
         not isinstance(item, Mapping) for item in events
     ):
         raise MetricsError(
-            f"the metrics log {path} has a malformed events list",
+            _operator(f"the metrics log {path} has a malformed events list"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -615,7 +626,7 @@ def load_log(path: Path, *, developer: str | None = None) -> dict[str, Any]:
         not isinstance(item, Mapping) for item in series
     ):
         raise MetricsError(
-            f"the metrics log {path} has a malformed series list",
+            _operator(f"the metrics log {path} has a malformed series list"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -649,7 +660,7 @@ def _append_locked(
             event = validate_event(raw)
             if event["subject"] != subject:
                 raise MetricsError(
-                    "an event cannot be filed under another developer's subject",
+                    _operator("an event cannot be filed under another developer's subject"),
                     code="METRICS_INVALID",
                     details={"subject": event["subject"], "file_subject": subject},
                 )
@@ -694,7 +705,7 @@ def existing_event_ids(vault: Path, username: str) -> set[str]:
         return set()
     if path.is_dir():
         raise MetricsError(
-            f"the metrics log path {path} is not a file",
+            _operator(f"the metrics log path {path} is not a file"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -713,7 +724,7 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
     """Enum-only counts and sums; a ratio or a free-text value is refused."""
     if not isinstance(point, Mapping):
         raise MetricsError(
-            "a series point must be a mapping",
+            _operator("a series point must be a mapping"),
             code="METRICS_INVALID",
         )
     keys = tuple(point)
@@ -721,13 +732,13 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
     extra = [field for field in keys if field not in SERIES_FIELDS]
     if missing or extra:
         raise MetricsError(
-            "a series point must carry exactly the series fields",
+            _operator("a series point must carry exactly the series fields"),
             code="METRICS_INVALID",
             details={"missing": missing, "extra": extra},
         )
     if any(_RATIO_KEY.search(str(field)) for field in keys):
         raise MetricsError(
-            "a series point never stores a ratio",
+            _operator("a series point never stores a ratio"),
             code="METRICS_INVALID",
             details={"fields": list(keys)},
         )
@@ -735,7 +746,7 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
     parts = str(point.get("point_id") or "").split(":")
     if len(parts) != 3 or not parts[1]:
         raise MetricsError(
-            "a series point id is not the deterministic sprint:developer:number",
+            _operator("a series point id is not the deterministic sprint:developer:number"),
             code="METRICS_INVALID",
             details={"point_id": point.get("point_id")},
         )
@@ -743,14 +754,14 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
     number = point.get("sprint_number")
     if not isinstance(number, int) or isinstance(number, bool):
         raise MetricsError(
-            "a series point needs an integer sprint_number",
+            _operator("a series point needs an integer sprint_number"),
             code="METRICS_INVALID",
             details={"sprint_number": number},
         )
     expected = series_point_id(sprint, developer, number)
     if str(point.get("point_id") or "") != expected:
         raise MetricsError(
-            "a series point id is not the deterministic sprint:developer:number",
+            _operator("a series point id is not the deterministic sprint:developer:number"),
             code="METRICS_INVALID",
             details={"point_id": point.get("point_id"), "expected": expected},
         )
@@ -759,7 +770,7 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
         datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
     except ValueError as exc:
         raise MetricsError(
-            "a series point needs an ISO closed_at",
+            _operator("a series point needs an ISO closed_at"),
             code="METRICS_INVALID",
             details={"closed_at": closed_at},
         ) from exc
@@ -774,7 +785,7 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
         if value is None:
             if field not in SERIES_NULLABLE:
                 raise MetricsError(
-                    f"a series point needs a count for {field}",
+                    _operator(f"a series point needs a count for {field}"),
                     code="METRICS_INVALID",
                     details={"field": field},
                 )
@@ -782,13 +793,13 @@ def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise MetricsError(
-                f"a series point stores only counts and sums ({field})",
+                _operator(f"a series point stores only counts and sums ({field})"),
                 code="METRICS_INVALID",
                 details={"field": field, "value": value},
             )
         if float(value) < 0:
             raise MetricsError(
-                f"a series point cannot store a negative {field}",
+                _operator(f"a series point cannot store a negative {field}"),
                 code="METRICS_INVALID",
                 details={"field": field, "value": value},
             )
@@ -807,7 +818,7 @@ def series_point(
     developer = normalize_user(row.get("developer"))
     if not developer:
         raise MetricsError(
-            "a series point needs a developer",
+            _operator("a series point needs a developer"),
             code="METRICS_INVALID",
         )
     return validate_series_point(
@@ -860,7 +871,7 @@ def write_series(vault: Path, snapshot: Mapping[str, Any]) -> dict[str, Any]:
     at = str(snapshot.get("generated_at") or _now())
     if not sprint or not isinstance(number, int) or isinstance(number, bool):
         raise MetricsError(
-            "a series write needs the snapshot's sprint and number",
+            _operator("a series write needs the snapshot's sprint and number"),
             code="METRICS_INVALID",
         )
     appended: dict[str, list[str]] = {}
@@ -1655,7 +1666,10 @@ def retention_sprints(vault: Path) -> int:
     value = int(configured)
     if value < 0:
         raise MetricsError(
-            "metrics.retention_sprints must be zero or a positive integer",
+            language.failure(
+                "مقدار `metrics.retention_sprints` باید صفر یا عدد صحیح مثبت باشد",
+                "این مقدار را در `config.yaml` اصلاح کنید",
+            ),
             code="PRUNE_RETENTION_INVALID",
             details={"retention_sprints": configured},
         )
@@ -1673,7 +1687,10 @@ def prune(
     keep_sprints = retention_sprints(vault) if retention is None else int(retention)
     if keep_sprints < 0:
         raise MetricsError(
-            "the retention window must be zero or a positive integer",
+            language.failure(
+                "بازه نگه‌داری باید صفر یا عدد صحیح مثبت باشد",
+                "مقدار `--retention` را با یک عدد صحیح مثبت بزنید",
+            ),
             code="PRUNE_RETENTION_INVALID",
             details={"retention_sprints": keep_sprints},
         )
@@ -2176,13 +2193,13 @@ def load_snapshot(vault: Path, sprint: str) -> dict[str, Any] | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise MetricsError(
-            f"the sprint snapshot {path} is unreadable",
+            _operator(f"the sprint snapshot {path} is unreadable"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         ) from exc
     if not isinstance(raw, Mapping):
         raise MetricsError(
-            f"the sprint snapshot {path} must be a mapping",
+            _operator(f"the sprint snapshot {path} must be a mapping"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -2440,7 +2457,7 @@ def _search_issue_pages(transport: Any, jql: str) -> list[Mapping[str, Any]]:
         batch = page.get("issues") if isinstance(page, Mapping) else None
         if not isinstance(batch, list) or not all(isinstance(item, Mapping) for item in batch):
             raise MetricsError(
-                "the Jira search result was not a structured issue list",
+                _operator("the Jira search result was not a structured issue list"),
                 code="METRICS_INVALID",
             )
         issues.extend(batch)
@@ -2684,7 +2701,7 @@ def write_snapshot(
         except Exception:  # noqa: BLE001 - a series failure never blocks the close
             pass
         raise MetricsError(
-            f"the sprint snapshot for {sprint} is already written",
+            _operator(f"the sprint snapshot for {sprint} is already written"),
             code="SNAPSHOT_ALREADY_WRITTEN",
             details={"sprint": sprint, "path": str(path)},
         )
@@ -2757,7 +2774,7 @@ def write_snapshot(
     with locking.lock_for(path):
         if path.is_file():
             raise MetricsError(
-                f"the sprint snapshot for {sprint} is already written",
+                _operator(f"the sprint snapshot for {sprint} is already written"),
                 code="SNAPSHOT_ALREADY_WRITTEN",
                 details={"sprint": sprint, "path": str(path)},
             )
@@ -2856,7 +2873,10 @@ def sprint_metrics(vault: Path, sprint: str, *, now: str | None = None) -> dict[
         source = "log"
     if snapshot is None:
         raise MetricsError(
-            f"no metrics exist for sprint {resolved}",
+            language.failure(
+                f"برای اسپرینت {resolved} متریکی ثبت نشده است",
+                "نام اسپرینت را بررسی کنید یا پس از ثبت رویدادها دوباره بزنید",
+            ),
             code="METRICS_NOT_FOUND",
             details={"sprint": resolved},
         )
@@ -3000,26 +3020,26 @@ def _check_team_totals(totals: Mapping[str, Any]) -> None:
     """Fail closed on a non-aggregate or unknown key, before any rendering."""
     if not isinstance(totals, Mapping):
         raise MetricsError(
-            "the team digest needs an aggregate totals mapping",
+            _operator("the team digest needs an aggregate totals mapping"),
             code="METRICS_INVALID",
         )
     forbidden = sorted(str(key) for key in totals if key in TEAM_FORBIDDEN_FIELDS)
     if forbidden:
         raise MetricsError(
-            "the team digest never receives per-person rows",
+            _operator("the team digest never receives per-person rows"),
             code="METRICS_INVALID",
             details={"forbidden": forbidden},
         )
     unknown = sorted(str(key) for key in totals if key not in TEAM_TOTALS_FIELDS)
     if unknown:
         raise MetricsError(
-            "the team digest accepts only the aggregate totals whitelist",
+            _operator("the team digest accepts only the aggregate totals whitelist"),
             code="METRICS_INVALID",
             details={"unknown": unknown},
         )
     if _as_int(totals.get("active_developers")) < TEAM_FLOOR:
         raise MetricsError(
-            "no numeric team figure is published below three active developers",
+            _operator("no numeric team figure is published below three active developers"),
             code="TEAM_DIGEST_BELOW_FLOOR",
             details={"active_developers": totals.get("active_developers")},
         )
@@ -3029,7 +3049,7 @@ def _team_leak_check(text: str) -> None:
     match = _TEAM_LEAK.search(str(text or ""))
     if match:
         raise MetricsError(
-            "the team digest may not carry a vault path or a record id",
+            _operator("the team digest may not carry a vault path or a record id"),
             code="METRICS_INVALID",
             details={"match": match.group(0)},
         )
@@ -3310,13 +3330,13 @@ def load_digest(vault: Path, sprint: str) -> dict[str, Any]:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise MetricsError(
-            f"cannot read the team-digest ledger {path}: {exc}",
+            _operator(f"cannot read the team-digest ledger {path}: {exc}"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         ) from exc
     if not isinstance(raw, Mapping):
         raise MetricsError(
-            f"the team-digest ledger {path} must be a mapping",
+            _operator(f"the team-digest ledger {path} must be a mapping"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -3328,7 +3348,7 @@ def load_digest(vault: Path, sprint: str) -> dict[str, Any]:
         document["deliveries"] = []
     elif not isinstance(deliveries, list):
         raise MetricsError(
-            f"the team-digest ledger {path} has a malformed deliveries list",
+            _operator(f"the team-digest ledger {path} has a malformed deliveries list"),
             code="METRICS_LOG_INVALID",
             details={"path": str(path)},
         )
@@ -3521,13 +3541,13 @@ def pending_proposals(vault: Path) -> dict[str, Any]:
     """The admin-only proposal section, owned by the fault ledger."""
     path = root_path(vault) / "fault-proposals.yaml"
     if not path.is_file():
-        return {"available": False, "items": [], "note": "fault ledger not installed"}
+        return {"available": False, "items": [], "note": "دفتر ایرادها نصب نشده است"}
     try:
         from . import faults
 
         result = faults.pending(vault)
     except Exception:  # noqa: BLE001 - the report never invents a proposal
-        return {"available": False, "items": [], "note": "fault ledger unreadable"}
+        return {"available": False, "items": [], "note": "دفتر ایرادها خوانا نیست"}
     return {"available": True, "items": list(result.get("items") or [])}
 
 
@@ -3543,7 +3563,10 @@ def manager_user_view(
     resolved = _resolve_log(vault, username)
     if resolved is None:
         raise MetricsError(
-            f"no metrics log exists for {username}",
+            language.failure(
+                f"برای {username} دفتر متریکی وجود ندارد",
+                "نام کاربری را بررسی کنید یا از ادمین بخواهید نگاشت تیم را اصلاح کند",
+            ),
             code="METRICS_NOT_FOUND",
             details={"user": username, "path": str(log_path(vault, username))},
         )
@@ -3629,7 +3652,10 @@ def team_view(
     name = resolve_sprint(vault, sprint) if sprint else default_sprint(vault)
     if not name:
         raise MetricsError(
-            "there is no sprint to report on",
+            language.failure(
+                "اسپرینتی برای گزارش وجود ندارد",
+                "نام اسپرینت را با `--sprint` بفرستید یا از ادمین بخواهید اسپرینت را ثبت کند",
+            ),
             code="METRICS_NOT_FOUND",
             details={"sprint": None},
         )

@@ -1204,7 +1204,9 @@ def commit_tick(vault: Path, *, now: datetime) -> dict[str, Any]:
         return result
     status = _git(vault, "status", "--porcelain")
     if status.stdout.strip():
-        message = f"چرخه اسپرینت: تیک {language.format_date(now.date())}"
+        message = language.vault_commit(
+            "lifecycle", action="تیک", day=now.date()
+        )
         committed = _git(vault, "commit", "-m", message)
         if committed.returncode != 0:
             result.update(status="failed", error=committed.stderr.strip())
