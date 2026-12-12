@@ -103,4 +103,3 @@ error layer inherit their raise's code):
 - **mixed — 1 code.** `UNAUTHORIZED`: `person` by default, `operator` for an
   unmapped sender only an admin can add, `agent` for a call that named another
   sender or ran without a gateway session. Five raise sites override it.
-
