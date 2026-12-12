@@ -123,6 +123,46 @@ The immutable record of a developer's available hours and the inputs that produc
 _Persian_: تصویر ظرفیت
 _Avoid_: capacity estimate, availability
 
+**Estimate day**:
+The unit a developer plans in, fixed at eight hours and converted to hours at the boundary, so no artifact stores or re-renders a day; it is shorter than the capacity day because the last hour is overhead, not planned task time.
+_Persian_: روز برآورد
+_Avoid_: work day, capacity day, person-day
+
+**Capacity day**:
+The nine-hour working day capacity is computed from, one hour longer than the estimate day, because admin and meeting overhead is not planned task time.
+_Persian_: روز ظرفیت
+_Avoid_: workday, estimate day
+
+**Half day**:
+Half of the estimate day (4 hours) when a developer plans work, but half of the capacity day (4.5 hours) when an admin declares leave; the two differ on purpose.
+_Persian_: نیم‌روز
+_Avoid_: 4.5-hour day, partial day
+
+**Estimate day**:
+The unit a developer plans in, fixed at eight hours and converted to hours at the boundary, so no artifact stores or re-renders a day; it is shorter than the capacity day because the last hour is overhead, not planned task time.
+_Persian_: روز برآورد
+_Avoid_: work day, capacity day, person-day
+
+**Capacity day**:
+The nine-hour working day capacity is computed from, one hour longer than the estimate day, because admin and meeting overhead is not planned task time.
+_Persian_: روز ظرفیت
+_Avoid_: workday, estimate day
+
+**Half day**:
+Half of the estimate day (4 hours) when a developer plans work, but half of the capacity day (4.5 hours) when an admin declares leave; the two differ on purpose.
+_Persian_: نیم‌روز
+_Avoid_: 4.5-hour day, partial day
+
+**Sprint calendar**:
+The per-sprint record of declared exceptions to baseline capacity — team off days and workday or ceremony overrides — and the only channel through which capacity may change while a sprint is active.
+_Persian_: تقویم اسپرینت
+_Avoid_: schedule, config (baseline capacity lives in config, not here)
+
+**Team off day**:
+A whole or part of a working day that the whole team loses after the sprint has started, declared by an admin into that sprint's calendar and deducted from everyone's remaining capacity; it never rewrites an estimate or rebalances a plan on its own.
+_Persian_: تعطیلی تیمی
+_Avoid_: holiday, outage (a personal day off is capacity leave, not this)
+
 **Send-back**:
 A manager decision returning a developer's whole open batch for refinement, with notes.
 _Persian_: بازگشت برای اصلاح

@@ -772,7 +772,9 @@ class ConsentTest(FaultHarness):
 
     def test_pending_lists_the_evidence_and_deadline(self):
         self.proposal_id()
-        payload = self.ok("faults", "pending", "--actor", ADMIN, env=self.env())
+        payload = self.ok(
+            "faults", "pending", "--actor", ADMIN, "--now", NOW, env=self.env()
+        )
         items = payload["data"]["items"]
         self.assertEqual(len(items), 1)
         item = items[0]
