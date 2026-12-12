@@ -216,6 +216,30 @@ class DeclarationValidationTest(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, "INVALID_HOURS_PER_DAY")
 
+    def test_the_estimate_day_is_pinned_at_or_below_the_nine_hour_day(self):
+        # The nine-hour capacity day stays the default; the eight-hour estimate
+        # day may not exceed it, so a shipped config can never claim more
+        # estimate hours than a capacity day offers.
+        result = capacity.compute_capacity(
+            sprint=window("2026-12-05", "2026-12-19"),
+            config=capacity.CapacityConfig(),
+            calendar=capacity.CalendarInput(),
+            declarations=[],
+            tasks=[],
+        )
+        self.assertEqual(
+            result.snapshot["calendar"]["estimate_hours_per_day"], 8
+        )
+        with self.assertRaises(capacity.CapacityError) as caught:
+            capacity.compute_capacity(
+                sprint=window("2026-12-05", "2026-12-19"),
+                config=capacity.CapacityConfig(estimate_hours_per_day=10),
+                calendar=capacity.CalendarInput(),
+                declarations=[],
+                tasks=[],
+            )
+        self.assertEqual(caught.exception.code, "INVALID_ESTIMATE_HOURS_PER_DAY")
+
 
 class PayloadTest(unittest.TestCase):
     def test_the_plan_version_payload_has_the_material_inputs_only(self):

@@ -114,6 +114,7 @@ unknown key inside `nabat:` fails closed and names the key.
 |---|---|---|---|---|---|
 | `capacity.workdays` | weekday list | sat, sun, mon, tue, wed | next sprint | `tasklib.capacity` | Working weekdays, one of mon..sun; empty is invalid. |
 | `capacity.hours_per_day` | number | 9 | next sprint | `tasklib.capacity` | Hours in one full capacity day (1–24). |
+| `capacity.estimate_hours_per_day` | number | 8 | next sprint | `tasklib.intake` | Hours a day unit means at intake; a positive 0.5 multiple no greater than hours_per_day. Day and half-day are input units only. |
 | `capacity.ceremony_days` | integer | 1 | next sprint | `tasklib.capacity` | Ceremony days deducted from each work week (>=0). |
 | `capacity.task_hours_step` | number | 0.5 | next sprint | `tasklib.capacity` | Rounding step for task hours (>0). |
 | `capacity.utilization_decimals` | integer | 1 | next sprint | `tasklib.capacity` | Decimal places in a rendered utilization percentage (>=0). |

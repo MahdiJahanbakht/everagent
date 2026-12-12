@@ -22,7 +22,7 @@ from typing import Any, Mapping
 import frontmatter
 import yaml
 
-from .. import atomic, carry, envelope, feature, locking, model, notify, rbac, writer
+from .. import atomic, carry, envelope, feature, intake, locking, model, notify, rbac, writer
 from .. import plan as plan_engine
 from .. import scheduler as calendar
 from ..errors import TaskError, UsageError
@@ -106,6 +106,22 @@ def _audit_length(path: Path) -> int:
 
 def _context(vault: Path, sprint: str, config_path: str | None) -> dict[str, Any]:
     return review_commands.sprint_context(vault, sprint, config_path=config_path)
+
+
+def _estimate_hours(context: Mapping[str, Any], raw: Any) -> float | None:
+    """Convert one carry estimate phrase at the boundary; the original stands."""
+    if raw is None:
+        return None
+    config = context.get("config")
+    rate = float(getattr(config, "estimate_hours_per_day", intake.DEFAULT_ESTIMATE_HOURS_PER_DAY))
+    try:
+        return intake.parse_estimate(raw, hours_per_day=rate).hours
+    except intake.EstimateError as error:
+        raise TaskError(
+            f"{error.what_failed}; accepted: {intake.ACCEPTED_HOURS}",
+            code=CARRY_REPLY_INVALID,
+            details={"hours": raw, "accepted": intake.ACCEPTED_HOURS},
+        ) from error
 
 
 def _raw_sprint(vault: Path, name: str) -> Mapping[str, Any]:
@@ -729,7 +745,17 @@ def collect(
             },
         )
 
-    parsed = carry.parse_reply(reply, candidates)
+    parsed = carry.parse_reply(
+        reply,
+        candidates,
+        hours_per_day=float(
+            getattr(
+                context.get("config"),
+                "estimate_hours_per_day",
+                intake.DEFAULT_ESTIMATE_HOURS_PER_DAY,
+            )
+        ),
+    )
     if parsed.unknown_tasks:
         raise TaskError(
             "the reply names a task that is not a carry-over candidate; nothing was recorded",
@@ -896,20 +922,21 @@ def propose(
         )
 
     last_known = candidate.get("last_known_remaining")
-    proposed = carry._number(hours) if hours is not None else None
+    hours_value = _estimate_hours(context, hours)
+    proposed = carry._number(hours_value) if hours_value is not None else None
     if kind in ("valid",):
         proposed = last_known
     elif kind in ("reduced", "extend"):
         if proposed is None:
             raise UsageError(
                 f"--hours is required for a {kind} proposal",
-                details={"kind": kind, "accepted": "a positive multiple of 0.5"},
+                details={"kind": kind, "accepted": intake.ACCEPTED_HOURS},
             )
         if not carry._is_half_step(float(proposed)) or float(proposed) <= 0:
             raise TaskError(
                 "--hours must be a positive multiple of 0.5",
                 code=CARRY_REPLY_INVALID,
-                details={"hours": hours},
+                details={"hours": hours, "accepted": intake.ACCEPTED_HOURS},
             )
         if kind == "reduced" and float(proposed) >= float(last_known):
             raise TaskError(
@@ -1337,12 +1364,12 @@ def decide(
         effective = approved
         status = "approved"
     elif command == "modify":
-        if hours is None:
+        if hours is None or not str(hours).strip():
             raise UsageError(
                 "--hours is required with --decision modify",
-                details={"accepted": "a positive multiple of 0.5"},
+                details={"accepted": intake.ACCEPTED_HOURS},
             )
-        value = float(hours)
+        value = float(_estimate_hours(context, hours))
         if value <= 0 or not carry._is_half_step(value):
             raise TaskError(
                 "--hours must be a positive multiple of 0.5",
