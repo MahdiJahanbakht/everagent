@@ -46,7 +46,13 @@ PHASES = ("sprint-start", "mid-sprint", "carryover")
 DEDUP_STATUSES = ("clear", "needs_clarification", "escalated")
 DEDUP_RESOLUTIONS = (None, "new", "update_existing", "cancel")
 MANAGER_CONSENT_STATES = ("not_requested", "pending", "approved", "sent_back")
-CONSENT_SOURCES = ("review", "peer_override", "self_consent", "previous_sprint")
+CONSENT_SOURCES = (
+    "review",
+    "peer_override",
+    "peer_override_after_decline",
+    "self_consent",
+    "previous_sprint",
+)
 ASSIGNEE_CONFIRMATION_STATES = (
     "not_required",
     "pending",
@@ -126,6 +132,7 @@ FRONTMATTER_KEYS = (
     "pending",
     "deferred",
     "requests",
+    "peer_declines",
     "tasks",
     "audit",
     "created_at",
@@ -133,6 +140,10 @@ FRONTMATTER_KEYS = (
     "updated_by",
     "revision",
 )
+
+# Keys a later slice added. A Draft written before the deploy lacks them and
+# must keep validating; nothing is backfilled.
+FRONTMATTER_OPTIONAL_KEYS = ("peer_declines",)
 
 REVIEW_KEYS = (
     "round",
@@ -227,6 +238,7 @@ TASK_KEYS = (
     "override_by",
     "override_at",
     "override_reason",
+    "override_after_decline",
     "jira",
     "carry",
     "created_at",
@@ -326,6 +338,8 @@ REQUEST_KEYS = (
     "self_decided",
     "conflict_roles",
     "self_decided_at",
+    "contest",
+    "escalation_source",
     "cancellation_reason",
     "note",
     "dedup_status",
@@ -341,7 +355,47 @@ REQUEST_KEYS = (
 REQUEST_COUNTER_KEYS = ("at", "hours_needed", "scope_note", "accepted_at", "deadline_at")
 REQUEST_OVERRIDE_KEYS = ("by", "at", "reason")
 REQUEST_QUESTION_KEYS = ("at", "by", "text")
-REQUEST_DECLINE_KEYS = ("at", "reason_code", "note")
+# D4: the creator-side decline block carries the band and the deadline, never
+# the exact code or the note. The three reason keys stay optional so a decline
+# written before the deploy still validates.
+REQUEST_DECLINE_KEYS = (
+    "at",
+    "reason_code",
+    "note",
+    "reason_band",
+    "contest_deadline",
+    "appealable",
+)
+REQUEST_DECLINE_OPTIONAL_KEYS = (
+    "reason_code",
+    "note",
+    "reason_band",
+    "contest_deadline",
+    "appealable",
+)
+REQUEST_CONTEST_KEYS = ("by", "at", "reason", "outcome", "decided_by", "decided_at", "note")
+CONTEST_OUTCOMES = ("pending", "upheld", "overridden", "withdrawn", "expired")
+
+# The closed reason catalogue and the coarse band each code projects.
+DECLINE_REASONS = {
+    "capacity": "not_now",
+    "conflict": "not_now",
+    "skills": "wrong_ask",
+    "scope_unclear": "wrong_ask",
+    "other": "wrong_ask",
+}
+DECLINE_BANDS = ("not_now", "wrong_ask", "unspecified")
+
+# The target's own record of a decline; the exact code and note live only here.
+PEER_DECLINE_KEYS = (
+    "request_id",
+    "sprint",
+    "creator",
+    "title",
+    "at",
+    "reason_code",
+    "note",
+)
 
 AUDIT_KEYS = ("seq", "at", "by", "role", "action", "task_id", "detail")
 
@@ -750,7 +804,7 @@ def _check_task(
         task,
         TASK_KEYS,
         prefix,
-        optional=("consent_hash", "self_decided", "conflict_roles"),
+        optional=("consent_hash", "self_decided", "conflict_roles", "override_after_decline"),
     )
 
     state = task.get("state")
@@ -912,7 +966,13 @@ def _check_request(report: ValidationReport, request: Any, index: int, creator: 
         request,
         REQUEST_KEYS,
         prefix,
-        optional=("self_decided", "conflict_roles", "self_decided_at"),
+        optional=(
+            "self_decided",
+            "conflict_roles",
+            "self_decided_at",
+            "contest",
+            "escalation_source",
+        ),
     )
     request_id = request.get("id")
     if not isinstance(request_id, str) or not id_suffix_pattern(creator, "-R").match(request_id):
@@ -939,11 +999,37 @@ def _check_request(report: ValidationReport, request: Any, index: int, creator: 
         ("counter", REQUEST_COUNTER_KEYS),
         ("override", REQUEST_OVERRIDE_KEYS),
         ("question", REQUEST_QUESTION_KEYS),
-        ("decline", REQUEST_DECLINE_KEYS),
     ):
         nested = request.get(name)
         if isinstance(nested, Mapping):
             _check_keys(report, nested, keys, f"{prefix}.{name}")
+    decline = request.get("decline")
+    if isinstance(decline, Mapping):
+        _check_keys(
+            report,
+            decline,
+            REQUEST_DECLINE_KEYS,
+            f"{prefix}.decline",
+            optional=REQUEST_DECLINE_OPTIONAL_KEYS,
+        )
+        _check_enum(
+            report,
+            f"{prefix}.decline.reason_band",
+            decline.get("reason_band"),
+            (None,) + DECLINE_BANDS,
+        )
+    contest = request.get("contest")
+    if isinstance(contest, Mapping):
+        _check_keys(report, contest, REQUEST_CONTEST_KEYS, f"{prefix}.contest")
+        _check_enum(
+            report, f"{prefix}.contest.outcome", contest.get("outcome"), CONTEST_OUTCOMES
+        )
+    _check_enum(
+        report,
+        f"{prefix}.escalation_source",
+        request.get("escalation_source"),
+        (None, "declined"),
+    )
 
 
 def validate_draft(draft: Any) -> ValidationReport:
@@ -976,7 +1062,7 @@ def validate_draft(draft: Any) -> ValidationReport:
             )
 
     for key in FRONTMATTER_KEYS:
-        if key not in draft:
+        if key not in draft and key not in FRONTMATTER_OPTIONAL_KEYS:
             report.error("MISSING_FIELD", key, f"فیلد `{key}` لازم است")
     for key in draft:
         if key not in FRONTMATTER_KEYS:
@@ -1112,6 +1198,25 @@ def validate_draft(draft: Any) -> ValidationReport:
 
     for request_index, request in enumerate(requests):
         _check_request(report, request, request_index, str(draft.get("developer") or ""))
+
+    peer_declines = draft.get("peer_declines")
+    if peer_declines is None:
+        peer_declines = []
+    if not isinstance(peer_declines, list):
+        report.error("INVALID_TYPE", "peer_declines", "peer_declines must be a list")
+        peer_declines = []
+    for decline_index, entry in enumerate(peer_declines):
+        prefix = f"peer_declines[{decline_index}]"
+        if not isinstance(entry, Mapping):
+            report.error("INVALID_TYPE", prefix, "each peer decline must be a mapping")
+            continue
+        _check_keys(report, entry, PEER_DECLINE_KEYS, prefix)
+        _check_enum(
+            report,
+            f"{prefix}.reason_code",
+            entry.get("reason_code"),
+            tuple(DECLINE_REASONS),
+        )
 
     for batch_id in open_batch:
         if batch_id not in task_ids:

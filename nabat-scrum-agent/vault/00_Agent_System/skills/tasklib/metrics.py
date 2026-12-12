@@ -3820,6 +3820,7 @@ _PEER_VERBS = {
     "override": "جایگزینی",
     "extend": "تمدید",
     "cancel": "لغو",
+    "uphold": "تأیید رد",
 }
 _PEER_ROLES = {
     "creator": "سازنده",
@@ -3898,7 +3899,7 @@ def self_decision_rows(
                     f"{language.format_moment(at, today=now.date())}"
                 )
             else:
-                match = re.search(r"(override|extend|cancel)\s", detail)
+                match = re.search(r"(override|extend|cancel|uphold)\s", detail)
                 verb = match.group(1) if match else ""
                 role_match = re.search(r"role=([a-z_,]+)", detail)
                 role = (role_match.group(1).split(",")[0] if role_match else "") or None
@@ -3925,6 +3926,64 @@ def self_decision_rows(
                 )
             rows.append(row)
     rows.sort(key=lambda item: (str(item.get("at") or ""), str(item.get("subject") or "")))
+    return rows
+
+
+def decline_rows(
+    vault: Path,
+    *,
+    sprint: str,
+    now: datetime,
+    window_hours: int = DAILY_WINDOW_HOURS,
+) -> list[dict[str, Any]]:
+    """One row per banded decline inside the window: band and deadline only.
+
+    A decline written before the deploy has no band, reads as ``unspecified``
+    and is never re-rendered here; nothing is backfilled.
+    """
+    start = now - timedelta(hours=window_hours)
+    rows: list[dict[str, Any]] = []
+    for _path, metadata in _drafts(vault, sprint):
+        for request in metadata.get("requests") or []:
+            if not isinstance(request, Mapping):
+                continue
+            decline = request.get("decline")
+            if not isinstance(decline, Mapping):
+                continue
+            band = decline.get("reason_band")
+            if band not in ("not_now", "wrong_ask"):
+                continue
+            at = str(decline.get("at") or "")
+            try:
+                moment = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=now.tzinfo)
+            if not start <= moment <= now:
+                continue
+            request_id = str(request.get("id") or "")
+            creator = request_id.rsplit("-R", 1)[0] if "-R" in request_id else ""
+            target = str(request.get("target") or "")
+            deadline = decline.get("contest_deadline")
+            row = {
+                "request_id": request_id,
+                "title": request.get("title"),
+                "creator": creator,
+                "target": target,
+                "band": band,
+                "contest_deadline": deadline,
+                "at": at,
+            }
+            row["line"] = (
+                f"- {request_id} · {row['title']} · {creator} → {target} · "
+                f"باند {band} · مهلت اعتراض "
+                f"{language.format_moment(deadline, today=now.date())}"
+            )
+            rows.append(row)
+    rows.sort(
+        key=lambda item: (str(item.get("at") or ""), str(item.get("request_id") or ""))
+    )
     return rows
 
 
@@ -3958,6 +4017,7 @@ def daily_section(
     self_decisions = self_decision_rows(
         vault, sprint=name, now=now, window_hours=window_hours
     )
+    declines = decline_rows(vault, sprint=name, now=now, window_hours=window_hours)
     refusals = 0
     self_count = 0
     for row in view.get("developers") or []:
@@ -3991,6 +4051,9 @@ def daily_section(
     if self_decisions:
         lines.extend(["", "### تصمیم‌های شخصی", ""])
         lines.extend(str(item.get("line") or "") for item in self_decisions)
+    if declines:
+        lines.extend(["", "### ردهای درخواست همتا", ""])
+        lines.extend(str(item.get("line") or "") for item in declines)
     if self_count:
         lines.extend(["", f"تصمیم شخصی: {self_count} مورد در این اسپرینت."])
     if refusals:
@@ -4004,6 +4067,8 @@ def daily_section(
         "deltas": deltas,
         "exceptions": rows,
         "self_decisions": self_decisions,
+        "self_decisions": self_decisions,
+        "declines": declines,
         "self_decision_count": self_count,
         "refusals": refusals,
         "section": text,

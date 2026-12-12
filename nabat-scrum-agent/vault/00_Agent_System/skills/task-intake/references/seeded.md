@@ -19,8 +19,10 @@ assignee_confirmation_pending`): they ask for a change instead.
 - `task decline --reason "<why>"` is terminal. It sets
   `assignee_confirmation.state: declined`, cancels the task with the
   `assignee_declined` reason in the audit, notifies the manager privately, and
-  makes `task assign` refuse the same content for that assignee in that sprint
-  with `ASSIGNMENT_DECLINED`.
+  writes the refusal to the sprint's one refusal ledger (`planning/refusals.yaml`).
+  The same content then cannot come back through either door: `task assign`
+  returns `ASSIGNMENT_DECLINED` and a peer `request create` returns
+  `REQUEST_DECLINED_BEFORE`.
 
 **Two confirmation outcomes.** A task seeded from an admin template that already
 carries `manager_consent: approved` reaches `ready` on confirm and still goes

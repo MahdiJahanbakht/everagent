@@ -523,6 +523,7 @@ def build_draft(
         },
         "deferred": [],
         "requests": [],
+        "peer_declines": [],
         "tasks": [],
         "audit": [
             {

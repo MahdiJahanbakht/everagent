@@ -21,11 +21,13 @@ from .. import (
     envelope,
     feature,
     intake,
+    language,
     locking,
     model,
     peer as peer_engine,
     plan as plan_engine,
     rbac,
+    refusals,
     writer,
 )
 from .. import adhoc as adhoc_engine
@@ -834,21 +836,14 @@ def _resolve_assignee_name(
 
 
 def _content_key(task: Mapping[str, Any]) -> tuple[str, str, str, tuple[str, ...], float]:
-    """The material content that defines "the same work" for a declined task."""
-    criteria = task.get("acceptance_criteria")
-    hours = task.get("hours_needed")
-    return (
-        dedup.normalize_text(task.get("title")),
-        dedup.normalize_text(task.get("cause")),
-        dedup.normalize_text(task.get("proposed_solution")),
-        tuple(dedup.normalize_text(item) for item in criteria or []),
-        float(hours) if isinstance(hours, (int, float)) and not isinstance(hours, bool) else 0.0,
-    )
+    """The shared definition of "the same work" for a refusal."""
+    return refusals.content_key(task)
 
 
 def _declined_duplicate(
     metadata: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> Mapping[str, Any] | None:
+    """A pre-deploy refusal: the cancelled manager-assigned task in the Draft."""
     wanted = _content_key(candidate)
     for task in metadata.get("tasks") or []:
         if not isinstance(task, Mapping):
@@ -861,6 +856,18 @@ def _declined_duplicate(
         if _content_key(task) == wanted:
             return task
     return None
+
+
+def _refused_before(
+    vault: Path, sprint: str, assignee: str, candidate: Mapping[str, Any]
+) -> Mapping[str, Any] | None:
+    """The one refusal ledger, either decline path, either order."""
+    return refusals.find(
+        vault,
+        sprint=sprint,
+        developer=assignee,
+        key=refusals.content_key(candidate),
+    )
 
 
 def _moment(now_value: str | None, timezone_name: str) -> datetime:
@@ -1155,6 +1162,26 @@ def assign(
                     "accepted": "محتوای متفاوت یا مسئول دیگر",
                 },
             )
+        refused = _refused_before(vault, sprint_name, assignee_name, task)
+        if refused is not None:
+            ref = str(refused.get("ref") or "")
+            source = str(refused.get("source") or "")
+            raise TaskError(
+                language.failure(
+                    "این همکار همین محتوا را در این اسپرینت یک بار رد کرده است",
+                    "محتوای کار را واقعاً تغییر دهید یا آن را به کس دیگری بسپارید",
+                ),
+                code="ASSIGNMENT_DECLINED",
+                details={
+                    "assignee": assignee_name,
+                    "sprint": sprint_name,
+                    "declined_task_id": ref if source == "task_assign" else None,
+                    "declined_request_id": ref if source == "peer_request" else None,
+                    "refused_source": source,
+                    "reason": "assignee_declined",
+                    "accepted": "محتوای متفاوت یا مسئول دیگر",
+                },
+            )
         task["dedup_status"] = "clear"
         task["dedup_resolution"] = "new"
         task["dedup_resolved_by"] = admin_name
@@ -1439,6 +1466,20 @@ def decline(
     if outcome["already"]:
         warnings.append(f"task {task_id} was already declined; nothing changed")
     else:
+        try:
+            refusals.record(
+                vault,
+                sprint=sprint_name,
+                developer=developer_name,
+                source="task_assign",
+                ref=task_id,
+                content=outcome["task"],
+                at=now,
+            )
+        except TaskError as exc:
+            warnings.append(
+                f"the decline stands but the refusal ledger was not written ({exc.message})"
+            )
         creator = str(outcome["task"].get("creator") or "")
         if creator and creator != developer_name:
             _send_dm(
