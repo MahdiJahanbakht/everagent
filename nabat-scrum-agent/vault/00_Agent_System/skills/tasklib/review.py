@@ -15,6 +15,7 @@ writes a file or sends a message.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
@@ -1091,6 +1092,210 @@ def render_notice(
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+# ── Decision notices (D7) ───────────────────────────────────────────────────
+
+NOTICE_ACTIONS = ("accept", "edit", "send-back", "cancel-task", "expired")
+
+# The outcome word that follows ``Nabat · <sprint> ·`` in the header.
+NOTICE_HEADERS = {
+    "accept": "تأیید شد",
+    "edit": "ویرایش شد",
+    "send-back": "بازگردانده شد",
+    "cancel-task": "لغو شد",
+    "expired": "پایان اسپرینت",
+}
+
+# Persian labels for the editable content fields; the command layer renders the
+# value, never the YAML field name, into the developer's DM.
+NOTICE_FIELD_LABELS = {
+    "title": "عنوان",
+    "cause": "علت",
+    "proposed_solution": "راه‌حل پیشنهادی",
+    "acceptance_criteria": "معیار پذیرش",
+    "hours_needed": "ساعت",
+}
+
+# The truthful write line, one shape per writer outcome. A Jira key only ever
+# appears when the writer returned one.
+WRITE_LINES = {
+    "written": "در Jira ثبت شد",
+    "pending": "هنوز در Jira ثبت نشده؛ تلاش دوباره انجام می‌شود",
+    "failed": "ثبت در Jira ناموفق بود؛ تلاش دوباره انجام می‌شود",
+    "sprint_start": "ثبت در Jira به جریان آغاز اسپرینت واگذار شد",
+    "scheduled": "ثبت در Jira طبق زمان‌بندی انجام می‌شود",
+}
+
+
+def notice_number(value: Any) -> str:
+    """Hours and other numbers stay Latin in person-facing copy."""
+    number = _num(value)
+    if number is None:
+        return _text(value)
+    return f"{int(number)}" if float(number).is_integer() else f"{number:g}"
+
+
+def notice_hours(value: Any) -> str:
+    """Team copy spells hours ``«8 ساعت»`` with Latin digits."""
+    number = _num(value)
+    if number is None:
+        return "—"
+    return f"{notice_number(number)} ساعت"
+
+
+def decision_notice_key(
+    *,
+    review_id: Any,
+    action: str,
+    at: str,
+    body: str,
+    task_id: Any = None,
+) -> str:
+    """The content-addressed ledger key of one decision event.
+
+    ``<review_id>:<action>[:<task_id>]:<short hash of (at, body)>`` makes a
+    retry idempotent while a second edit the same day is a distinct event.
+    Expiry is once per review: ``<review_id>:expired``.
+    """
+    if action == "expired":
+        return f"{review_id}:expired"
+    digest = hashlib.sha256(f"{at}\n{body}".encode("utf-8")).hexdigest()[:12]
+    parts = [str(review_id), str(action)]
+    if task_id:
+        parts.append(str(task_id))
+    parts.append(digest)
+    return ":".join(parts)
+
+
+def _notice_write_line(write: Mapping[str, Any] | None) -> str:
+    state = str((write or {}).get("status") or "scheduled")
+    line = WRITE_LINES.get(state, WRITE_LINES["scheduled"])
+    key = (write or {}).get("key")
+    if state == "written" and key:
+        return f"{line} ({key})"
+    return line
+
+
+def _notice_value(field: str, value: Any) -> str:
+    if field == "hours_needed":
+        return notice_hours(value)
+    return _text(value)
+
+
+def _render_accept(payload: Mapping[str, Any]) -> list[str]:
+    lines = [
+        f"مدیر ({payload.get('admin')}) دسته شما را تأیید کرد.",
+    ]
+    for task in payload.get("tasks") or []:
+        if not isinstance(task, Mapping):
+            continue
+        lines.append(
+            f"- {task.get('id')} · {notice_hours(task.get('hours'))} · "
+            f"{_notice_write_line(task.get('write') if isinstance(task.get('write'), Mapping) else {})}"
+        )
+    return lines
+
+
+def _render_edit(payload: Mapping[str, Any]) -> list[str]:
+    field = str(payload.get("field") or "")
+    label = NOTICE_FIELD_LABELS.get(field, field)
+    task_id = payload.get("task_id")
+    lines = [f"مدیر ({payload.get('admin')}) تسک {task_id} را ویرایش کرد."]
+    old = payload.get("old")
+    new = payload.get("new")
+    if field in ("title", "hours_needed") and old is not None:
+        lines.append(
+            f"- {label}: {_notice_value(field, old)} → {_notice_value(field, new)}"
+        )
+    else:
+        # Long text: the new value only, so the DM stays readable.
+        lines.append(f"- {label}: {_notice_value(field, new)}")
+    lines.append("برنامه دوباره محاسبه شد؛ نیازی به تأیید دوباره نیست.")
+    if payload.get("paused"):
+        lines.append(
+            "برنامه از ظرفیت گذشت؛ برای ادامه `consent overload` را اجرا کنید."
+        )
+    return lines
+
+
+def _render_send_back(payload: Mapping[str, Any]) -> list[str]:
+    round_number = payload.get("round")
+    if payload.get("escalated"):
+        # At the cap the fraction is dropped: there is no next refinement.
+        opening = (
+            f"مدیر ({payload.get('admin')}) دسته شما را بازگرداند "
+            f"(دور {round_number})."
+        )
+    else:
+        opening = (
+            f"مدیر ({payload.get('admin')}) دسته شما را برای اصلاح بازگرداند "
+            f"(دور {round_number}، اصلاح {payload.get('refinement_rounds')} "
+            f"از {payload.get('cap')})."
+        )
+    lines = [opening, f"یادداشت مدیر: {payload.get('note')}"]
+    if payload.get("escalated"):
+        lines.append(
+            "دورهای اصلاح به سقف رسید؛ مدیر اکنون درباره این دسته تصمیم می‌گیرد "
+            "و `submit` دوباره لازم نیست."
+        )
+    else:
+        lines.append("تسک‌ها را به‌روز کنید و دوباره `submit` کنید.")
+    return lines
+
+
+def _render_cancel(payload: Mapping[str, Any]) -> list[str]:
+    lines = [
+        f"مدیر ({payload.get('admin')}) تسک {payload.get('task_id')} را لغو کرد.",
+        f"دلیل: {payload.get('reason')}",
+    ]
+    if payload.get("closed"):
+        lines.append("دسته بسته شد؛ تسک دیگری در آن نمانده است.")
+    else:
+        lines.append("دسته باز می‌ماند؛ تسک‌های دیگر منتظر تصمیم‌اند.")
+    return lines
+
+
+def _render_expired(payload: Mapping[str, Any]) -> list[str]:
+    lines: list[str] = []
+    task_ids = [str(item) for item in payload.get("task_ids") or []]
+    if task_ids:
+        lines.append("پیشنهادهای تصمیم‌نشده شما در پایان اسپرینت منقضی شد:")
+        lines.extend(f"- {task_id}" for task_id in task_ids)
+    assignee = [str(item) for item in payload.get("assignee_task_ids") or []]
+    if assignee:
+        lines.append("تأیید تخصیص مدیر برای این تسک‌ها هم منقضی شد:")
+        lines.extend(f"- {task_id}" for task_id in assignee)
+    hours = payload.get("hours")
+    if _num(hours):
+        lines.append(f"مجموع: {notice_hours(hours)}")
+    lines.append(
+        "هیچ چیزی در Jira نوشته نشد و هیچ چیزی به اسپرینت بعد منتقل نشد."
+    )
+    return lines
+
+
+def render_decision_notice(payload: Mapping[str, Any]) -> str:
+    """The one private Persian DM for a decision event (D7).
+
+    Human decisions name the admin; the automatic expiry speaks as
+    ``پایان اسپرینت``. No emoji, Latin identifiers and numbers, Persian labels,
+    and a truthful write line — a key appears only when the writer returned it.
+    """
+    action = str(payload.get("action") or "")
+    sprint = str(payload.get("sprint") or "")
+    outcome = NOTICE_HEADERS.get(action, "تصمیم")
+    lines = [f"Nabat · {sprint} · {outcome}"]
+    renderer = {
+        "accept": _render_accept,
+        "edit": _render_edit,
+        "send-back": _render_send_back,
+        "cancel-task": _render_cancel,
+        "expired": _render_expired,
+    }.get(action)
+    if renderer is not None:
+        lines.extend(renderer(payload))
+    return "\n".join(lines)
 
 
 # ── Record skeleton and body ────────────────────────────────────────────────
