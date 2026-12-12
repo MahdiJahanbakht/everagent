@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import adhoc as adhoc_engine
 from .. import capacity as capacity_engine
+from .. import configfile
 from .. import checkpoint, envelope, feature, intake, locking, model, rbac
 from ..errors import TaskError, Unauthorized, UsageError
 from . import capacity as capacity_commands
@@ -96,7 +97,7 @@ def request(
     sprint_ref = capacity_commands._resolve_sprint(vault, sprint)
     sprint_name = str(sprint_ref["name"])
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    timezone_name = capacity_commands._timezone(vault, None, config_file)
+    timezone_name = configfile.sprint_timezone_name(vault, None, config_file)
     from zoneinfo import ZoneInfo
 
     timezone = ZoneInfo(timezone_name)

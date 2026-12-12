@@ -2,7 +2,7 @@
 name: daily-management-report
 description: Generate a concise 48-hour management report combining Jira movement, GitLab deliveries, blockers/risks, and developer DM clarifications. Includes Mermaid diagrams. Archive in vault and publish to Mattermost.
 trigger: scheduled
-schedule: "0 12 * * *"
+schedule: config            # nabat.schedules.daily-report
 ---
 
 # Daily Management Report

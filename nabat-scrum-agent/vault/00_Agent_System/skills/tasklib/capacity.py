@@ -22,29 +22,24 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from . import config_schema
 from .errors import TaskError
 
 SCHEMA_VERSION = 1
 
-# ── Fixed v1 defaults (config.yaml → capacity) ───────────────────────────────
+# ── Fixed v1 defaults (config.yaml → nabat.capacity) ────────────────────────
+# The values live in the one schema; these names stay for callers that import
+# them. hours_per_day is a knob now (1–24), not a fixed 9.
 
-DEFAULT_WORKDAYS = ("sat", "sun", "mon", "tue", "wed")
-HOURS_PER_DAY = 9
-DEFAULT_CEREMONY_DAYS = 1
-TASK_HOURS_STEP = 0.5
-UTILIZATION_DECIMALS = 1
-DEFAULT_TIMEZONE = "Asia/Tehran"
+DEFAULT_WORKDAYS = config_schema.DEFAULT_WORKDAYS
+HOURS_PER_DAY = config_schema.DEFAULT_HOURS_PER_DAY
+DEFAULT_CEREMONY_DAYS = config_schema.DEFAULT_CEREMONY_DAYS
+TASK_HOURS_STEP = config_schema.DEFAULT_TASK_HOURS_STEP
+UTILIZATION_DECIMALS = config_schema.DEFAULT_UTILIZATION_DECIMALS
+DEFAULT_TIMEZONE = config_schema.DEFAULT_TIMEZONE
 
-WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-FULL_WEEKDAY_NAMES = {
-    "monday": "mon",
-    "tuesday": "tue",
-    "wednesday": "wed",
-    "thursday": "thu",
-    "friday": "fri",
-    "saturday": "sat",
-    "sunday": "sun",
-}
+WEEKDAYS = config_schema.WEEKDAYS
+FULL_WEEKDAY_NAMES = config_schema.FULL_WEEKDAY_NAMES
 
 CALENDAR_RELATIVE = "01_Sprints/{sprint}/planning/calendar.yaml"
 CONFIG_RELATIVE = "config.yaml"
@@ -242,16 +237,27 @@ def resolve_config_path(vault: Path, explicit: str | Path | None = None) -> Path
 
 
 def load_config(path: Path | None) -> CapacityConfig:
-    """Read the ``capacity`` block; an absent block or file means the defaults."""
+    """Read the ``nabat.capacity`` block; an absent block or file means defaults."""
     if path is None:
         return CapacityConfig()
     from . import configfile
 
-    raw = configfile.read_document(path)
-    return config_from_mapping(raw.get("capacity"))
+    return config_from_effective(configfile.read_effective(path))
+
+
+def config_from_effective(effective: Any) -> CapacityConfig:
+    """Build the typed capacity view from the one validated config reader."""
+    return CapacityConfig(
+        workdays=tuple(effective.get("capacity.workdays")),
+        hours_per_day=float(effective.get("capacity.hours_per_day")),
+        ceremony_days=int(effective.get("capacity.ceremony_days")),
+        task_hours_step=float(effective.get("capacity.task_hours_step")),
+        utilization_decimals=int(effective.get("capacity.utilization_decimals")),
+    )
 
 
 def config_from_mapping(block: Any) -> CapacityConfig:
+    """Read a bare ``capacity:`` mapping (tests and legacy callers)."""
     defaults = CapacityConfig()
     if block is None:
         return defaults
@@ -268,15 +274,15 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     hours = block.get("hours_per_day", defaults.hours_per_day)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)):
         raise CapacityError(
-            "capacity.hours_per_day must be the number 9 in v1",
+            "capacity.hours_per_day must be a number between 1 and 24",
             code="INVALID_HOURS_PER_DAY",
             details={"value": hours},
         )
-    if float(hours) != HOURS_PER_DAY:
+    if not 1 <= float(hours) <= 24:
         raise CapacityError(
-            "capacity.hours_per_day is fixed at 9 in v1; declare a short day as partial hours off",
+            "capacity.hours_per_day must be between 1 and 24",
             code="INVALID_HOURS_PER_DAY",
-            details={"value": hours, "fixed": HOURS_PER_DAY},
+            details={"value": hours},
         )
 
     ceremony = block.get("ceremony_days", defaults.ceremony_days)
@@ -392,6 +398,7 @@ def _team_holidays(
     start: date,
     end: date,
     warnings: _WarningLog,
+    day_hours: float = HOURS_PER_DAY,
 ) -> tuple[dict[date, float], list[dict[str, Any]]]:
     applied: dict[date, float] = {}
     audit: list[dict[str, Any]] = []
@@ -404,9 +411,10 @@ def _team_holidays(
             )
         holiday = parse_date(entry.get("date"), code="INVALID_CALENDAR", field_name="team_holidays.date")
         hours = _hours(
-            entry.get("hours", HOURS_PER_DAY),
+            entry.get("hours", day_hours),
             code="INVALID_CALENDAR",
             field_name="team_holidays.hours",
+            maximum=day_hours,
         )
         if not (start <= holiday < end) or _weekday_name(holiday) not in workday_names:
             warnings.add(
@@ -414,7 +422,7 @@ def _team_holidays(
                 f"team holiday {holiday.isoformat()} is outside the sprint window or not a working day; ignored",
             )
             continue
-        applied[holiday] = min(HOURS_PER_DAY, applied.get(holiday, 0.0) + hours)
+        applied[holiday] = min(day_hours, applied.get(holiday, 0.0) + hours)
         audit.append(
             {
                 "date": holiday.isoformat(),
@@ -433,6 +441,7 @@ def _declarations(
     start: date,
     end: date,
     warnings: _WarningLog,
+    day_hours: float = HOURS_PER_DAY,
 ) -> tuple[dict[date, float], list[dict[str, Any]]]:
     applied: dict[date, float] = {}
     seen: set[date] = set()
@@ -448,9 +457,10 @@ def _declarations(
             entry.get("date"), code="INVALID_DECLARATION", field_name="declared_days_off.date"
         )
         hours = _hours(
-            entry.get("hours", HOURS_PER_DAY),
+            entry.get("hours", day_hours),
             code="INVALID_DECLARATION",
             field_name="declared_days_off.hours",
+            maximum=day_hours,
         )
         if not (start <= declared < end):
             warnings.add(
@@ -519,11 +529,11 @@ def compute_capacity(
     config = config or CapacityConfig()
     calendar = calendar or CalendarInput()
 
-    if float(config.hours_per_day) != HOURS_PER_DAY:
+    if not 1 <= float(config.hours_per_day) <= 24:
         raise CapacityError(
-            "capacity.hours_per_day is fixed at 9 in v1",
+            "capacity.hours_per_day must be between 1 and 24",
             code="INVALID_HOURS_PER_DAY",
-            details={"value": config.hours_per_day, "fixed": HOURS_PER_DAY},
+            details={"value": config.hours_per_day},
         )
     if config.ceremony_days < 0:
         raise CapacityError(
@@ -546,6 +556,7 @@ def compute_capacity(
         start=start,
         end=end,
         warnings=warnings,
+        day_hours=float(config.hours_per_day),
     )
     personal_hours, personal_audit = _declarations(
         declarations,
@@ -553,6 +564,7 @@ def compute_capacity(
         start=start,
         end=end,
         warnings=warnings,
+        day_hours=float(config.hours_per_day),
     )
 
     ceremony_dates = [
@@ -568,7 +580,7 @@ def compute_capacity(
         )
 
     ceremony_set = set(ceremony_dates)
-    gross = len(workdays) * HOURS_PER_DAY
+    gross = len(workdays) * float(config.hours_per_day)
     capacity = 0.0
     full_off_days = 0
     partial_off_hours = 0.0
@@ -576,11 +588,12 @@ def compute_capacity(
     for day in workdays:
         holiday = holiday_hours.get(day, 0.0)
         personal = personal_hours.get(day, 0.0)
-        off = min(HOURS_PER_DAY, holiday + personal)
-        ceremony = HOURS_PER_DAY if day in ceremony_set else 0.0
-        available = max(0.0, HOURS_PER_DAY - off - ceremony)
+        day_hours = float(config.hours_per_day)
+        off = min(day_hours, holiday + personal)
+        ceremony = day_hours if day in ceremony_set else 0.0
+        available = max(0.0, day_hours - off - ceremony)
         capacity += available
-        if off >= HOURS_PER_DAY:
+        if off >= day_hours:
             full_off_days += 1
         elif off > 0:
             partial_off_hours += off

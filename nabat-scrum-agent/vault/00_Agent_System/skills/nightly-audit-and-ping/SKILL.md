@@ -2,7 +2,7 @@
 name: nightly-audit-and-ping
 description: Cross-check active Jira tasks against GitLab commits, MRs, and issue links. Send one consolidated, polite Mattermost DM per developer for anomalies. Log audit results and developer replies.
 trigger: scheduled
-schedule: "0 20 * * *"
+schedule: config            # nabat.schedules.nightly-audit
 ---
 
 # Nightly Audit & Ping

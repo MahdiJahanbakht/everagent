@@ -10,12 +10,12 @@
 |-------|--------|---------|----------|-------------|
 | `task-intake` | active | all-users command | manual | Draft intake and resume, dedup, capacity and declared days off, submit, peer/ad-hoc/carry requests, and the caller's private `my metrics` view |
 | `task-approval` | active | admin-only command | manual | Dedup decisions, the batched sprint/ad-hoc review, manager-assigned work, peer escalation, carry decisions, post-approval edits, and manager metrics/faults |
-| `task-scheduler` | active | cron | `0 9,12,17 * * *` | One global reminder sweep and the metrics replay; private DMs only, never a team channel |
+| `task-scheduler` | active | cron | `config: task-sweep` | One global reminder sweep and the metrics replay; private DMs only, never a team channel |
 | `sprint-kickoff` | active | admin-only command | manual | Register sprint metadata, scaffold the vault folder, and post one neutral "planning opened"; no Scrum task parsing, validation, or Jira task writes |
-| `sprint-lifecycle` | active | admin-only command + cron | `5 0 * * *` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover, plus the deterministic 00:05 tick |
+| `sprint-lifecycle` | active | admin-only command + cron | `config: sprint-lifecycle-tick` | Create/start/end/update Scrum/Kanban sprints; auto-transition and 14-day rollover, plus the deterministic 00:05 tick |
 | `check-sprint-status` | active | all-users command | manual | Read-only sprint list/status for any team member |
-| `nightly-audit-and-ping` | active | cron | `0 20 * * *` | Jira ↔ GitLab audit, consolidated developer DMs |
-| `daily-management-report` | active | cron | `0 12 * * *` | 48-hour management report with Mermaid diagrams |
+| `nightly-audit-and-ping` | active | cron | `config: nightly-audit` | Jira ↔ GitLab audit, consolidated developer DMs |
+| `daily-management-report` | active | cron | `config: daily-report` | 48-hour management report with Mermaid diagrams |
 | `agent-backlog-groomer` | active | admin-only command | manual | Capture & refine improvement requests via Grill Mode |
 
 ## Built-in Capabilities

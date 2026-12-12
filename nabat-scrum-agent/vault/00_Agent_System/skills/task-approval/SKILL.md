@@ -74,6 +74,7 @@ conversation.
 | Intent | Command |
 |---|---|
 | Confirm who is speaking | `admin whoami` |
+| Validate config and print effective knobs | `config check [--json] [--config <path>] [--vault <path>]` |
 | Read the feature switch | `feature show --vault /workspace/vault` |
 | Read which path owns one sprint | `feature guard --sprint "<Sprint name or number>" --vault /workspace/vault` |
 | Change the feature switch | `feature mode --mode <off\|dry_run\|live> --actor <admin> [--cutover-sprint-number <N>] [--reason "<why>"]` |

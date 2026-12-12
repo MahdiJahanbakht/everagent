@@ -18,6 +18,7 @@ import yaml
 from .. import (
     atomic,
     capacity as capacity_engine,
+    configfile,
     dedup,
     diagnostics,
     envelope,
@@ -159,7 +160,7 @@ def sprint_context(
     ref = capacity_commands._resolve_sprint(vault, sprint)
     raw = _raw_sprint(vault, str(ref["name"]))
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    timezone_name = capacity_commands._timezone(
+    timezone_name = configfile.sprint_timezone_name(
         vault, str(raw.get("timezone") or "").strip() or None, config_file
     )
     from zoneinfo import ZoneInfo

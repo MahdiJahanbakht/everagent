@@ -263,19 +263,12 @@ class SprintContext:
 
 
 def load_config(vault: Path, config_path: str | Path | None = None) -> WriterConfig:
-    """Read only the Jira block and the Jira logins; absent means unconfigured."""
+    """Read ``nabat.jira`` plus the Jira logins; absent means unconfigured."""
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault), config_path)
-
-    jira = raw.get("jira") if isinstance(raw.get("jira"), Mapping) else {}
-    keys_value = jira.get("project_keys")
-    if isinstance(keys_value, str):
-        keys = tuple(part.strip() for part in keys_value.split(",") if part.strip())
-    elif isinstance(keys_value, (list, tuple)):
-        keys = tuple(str(part).strip() for part in keys_value if str(part).strip())
-    else:
-        keys = ()
+    effective = configfile.load_effective(Path(vault), config_path)
+    keys = tuple(str(part).strip() for part in (effective.get("jira.project_keys") or ())
+                 if str(part).strip())
 
     def _text(value: Any) -> str | None:
         if not isinstance(value, str):
@@ -285,11 +278,11 @@ def load_config(vault: Path, config_path: str | Path | None = None) -> WriterCon
 
     return WriterConfig(
         project_keys=keys,
-        service_username=_text(jira.get("service_username")),
-        board_id=_text(jira.get("board_id") or jira.get("board")),
-        board_name=_text(jira.get("board_name")),
-        board_aliases=_text(jira.get("board_aliases")),
-        cancel_status=_text(jira.get("cancel_status")),
+        service_username=_text(effective.get("jira.service_username")),
+        board_id=_text(effective.get("jira.board_id")),
+        board_name=_text(effective.get("jira.board_name")),
+        board_aliases=_text(effective.get("jira.board_aliases")),
+        cancel_status=_text(effective.get("jira.cancel_status")),
         jira_logins=_team_logins(Path(vault)),
     )
 

@@ -94,7 +94,8 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertIn("admin-only", approval)
         self.assertIn("manual", approval)
         self.assertIn("cron", scheduler)
-        self.assertIn("0 9,12,17 * * *", scheduler)
+        self.assertIn("config: task-sweep", scheduler)
+        self.assertNotRegex(scheduler, r"\d+\s+\d+")
 
     def test_sprint_kickoff_is_rescoped(self):
         row = next(
@@ -115,24 +116,47 @@ class CapabilitiesTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def setUp(self):
-        self.document = yaml.safe_load(read(CONFIG))
+        self.text = read(CONFIG)
+        self.document = yaml.safe_load(self.text)
 
-    def test_rbac_lists_are_documentation_only(self):
-        rbac = self.document["gateway"]["mattermost"]["rbac"]
-        self.assertIs(rbac.get("documentation_only"), True)
-        self.assertEqual(rbac["admins"], "${MM_ADMIN_USERS}")
+    def test_the_inert_gateway_mattermost_block_is_deleted(self):
+        self.assertNotIn("gateway", self.document)
+        self.assertNotIn("gateway.mattermost", self.text)
 
-    def test_the_new_skills_are_listed_without_becoming_authority(self):
-        allowlists = self.document["gateway"]["mattermost"]["rbac"]["allowlists"]
-        self.assertIn("task-approval", allowlists["admin_only"])
-        self.assertIn("task-intake", allowlists["all_users"])
+    def test_the_documentation_only_keys_are_deleted(self):
+        nabat = self.document["nabat"]
+        self.assertNotIn("enabled", nabat["metrics"])
+        self.assertNotIn("snapshot_at_close", nabat["metrics"])
+        self.assertNotIn("sync_before_daily_report", nabat["metrics"])
+        self.assertNotIn("max_dms_per_cycle", nabat["thresholds"])
+        self.assertNotIn("proposal_hour", nabat["faults"])
 
-    def test_the_task_sweep_is_a_pointer_to_the_authoritative_entrypoint(self):
-        sweep = self.document["schedules"]["task-sweep"]
-        self.assertEqual(sweep["cron"], "0 9,12,17 * * *")
-        self.assertEqual(sweep["skill"], "task-scheduler")
-        self.assertIn("entrypoint.sh", read(CONFIG))
-        self.assertIs(sweep.get("documentation_only"), True)
+    def test_the_new_skills_are_listed_in_the_capabilities_registry(self):
+        capabilities = read(SYSTEM / "capabilities.md")
+        self.assertRegex(capabilities, r"\| `task-approval` \| active")
+        self.assertRegex(capabilities, r"\| `task-intake` \| active")
+
+    def test_nabat_schedules_is_the_sole_cron_definition(self):
+        schedules = self.document["nabat"]["schedules"]
+        self.assertEqual(
+            {key: (value["job"], value["cron"]) for key, value in schedules.items()},
+            {
+                "nightly-audit": ("nightly-audit-and-ping", "0 20 * * *"),
+                "daily-report": ("daily-management-report", "0 12 * * *"),
+                "sprint-lifecycle-tick": ("sprint-lifecycle-tick", "5 0 * * *"),
+                "task-sweep": ("planner-reminder-sweep", "0 9,12,17 * * *"),
+            },
+        )
+        # No v1 twin may remain: the zone is the one definition.
+        for block in ("schedules", "capacity", "dedup", "metrics", "faults",
+                      "thresholds", "sprint", "jira"):
+            self.assertNotIn(block, self.document, block)
+        self.assertEqual(self.document["config_version"], 2)
+
+        entrypoint = read(CLI.parents[4] / "entrypoint.sh")
+        self.assertNotIn("hermes cron create", entrypoint)
+        self.assertIn("cron reconcile", entrypoint)
+        self.assertIn("config check", entrypoint)
 
 
 class BacklogTest(unittest.TestCase):

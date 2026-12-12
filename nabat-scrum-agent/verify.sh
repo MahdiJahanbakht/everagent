@@ -8,7 +8,7 @@
 # Usage:
 #   ./verify.sh              # run all checks
 #   ./verify.sh --section X  # run one section: ssl, posture, git, glab, jira,
-#                            #   mattermost, rbac, llm, tasks
+#                            #   mattermost, rbac, llm, tasks, config
 #   ./verify.sh --self-test  # prove the static single-writer check catches a
 #                            #   planted violation and ignores the real transport
 # =============================================================================
@@ -679,6 +679,56 @@ print(f"blocked={blocked} unavailable={gated} other={other_gated}")
     else
         fail "verify.sh --self-test failed"
         printf '%s\n' "${self_output}" | tail -n 8
+    fi
+fi
+
+# ── Configuration and cron ──────────────────────────────────────────────────
+# `config.yaml` owns every knob; `nabat.schedules` is the only cron
+# definition. This section proves the deployed file validates, the container
+# clock equals the configured sprint timezone, and the live Hermes jobs match
+# the config with no drift. It is also `--section config`.
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "config" ]]; then
+    section "Configuration and Cron"
+
+    CONFIG_VAULT="${VAULT_PATH:-/workspace/vault}"
+    CONFIG_SKILLS="${SKILLS_DIR:-${CONFIG_VAULT}/00_Agent_System/skills}"
+    CONFIG_CLI="${CONFIG_SKILLS}/tasklib/cli.py"
+    CONFIG_PYTHON="${PYTHON_BIN:-python3}"
+    CONFIG_TZ="${TZ:-}"
+
+    if [ ! -f "${CONFIG_CLI}" ]; then
+        warn "Task helper CLI missing at ${CONFIG_CLI}; skipping config checks"
+    else
+        config_output=$("${CONFIG_PYTHON}" "${CONFIG_CLI}" config check \
+            --config "${CONFIG_FILE:-/app/config.yaml}" \
+            --vault "${CONFIG_VAULT}" 2>/dev/null || true)
+        config_code=$(printf '%s' "${config_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; print(json.load(sys.stdin).get("code") or "")' 2>/dev/null || true)
+        config_tz=$(printf '%s' "${config_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; print(json.load(sys.stdin).get("data", {}).get("timezone") or "")' 2>/dev/null || true)
+        if [ -z "${config_output}" ] || [ -n "${config_code}" ]; then
+            fail "config check failed (code='${config_code:-unparseable}')"
+            printf '%s\n' "${config_output}" | tail -n 3
+        else
+            pass "config.yaml validates against the one schema"
+            if [ -n "${CONFIG_TZ}" ] && [ "${CONFIG_TZ}" = "${config_tz}" ]; then
+                pass "TZ equals nabat.sprint.timezone (${config_tz})"
+            else
+                fail "TZ='${CONFIG_TZ:-unset}' does not equal nabat.sprint.timezone='${config_tz:-unset}'"
+            fi
+        fi
+
+        cron_output=$("${CONFIG_PYTHON}" "${CONFIG_CLI}" cron reconcile --dry-run \
+            --vault "${CONFIG_VAULT}" 2>/dev/null || true)
+        cron_counts=$(printf '%s' "${cron_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; d=json.load(sys.stdin).get("data", {}); print(len(d.get("created",[])), len(d.get("updated",[])), len(d.get("removed",[])))' 2>/dev/null || true)
+        if [ -z "${cron_counts}" ]; then
+            fail "cron reconcile --dry-run produced no plan"
+        elif [ "${cron_counts}" = "0 0 0" ]; then
+            pass "live Hermes cron jobs match nabat.schedules (no drift)"
+        else
+            fail "cron drift: created/updated/removed = ${cron_counts}"
+        fi
     fi
 fi
 
