@@ -70,10 +70,6 @@
   it before the sweep escalates it.
 - `REQUEST_ALREADY_EXTENDED` — a peer deadline is extended exactly once. Decide
   override or cancel instead; never edit `deadline_at` by hand.
-- `SELF_DECISION_EXCLUDED` — the admin is the creator or target of the peer
-  request. Another admin must decide it; do not retry as the same person.
-- `ADMIN_DEADLOCK` — the only admin is the creator or target. Leave the request
-  escalated and tell management; never auto-approve or edit `MM_ADMIN_USERS`.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
 - `CARRY_NOT_FOUND` — no carry-over review exists for the closing sprint yet.
   Run `carry open` on the scheduled working day; do not create the file by hand.
@@ -90,7 +86,3 @@
   `carry status` and decide the current `proposal_version`; nothing changed.
 - `CARRY_NOT_ESTIMATE` — a blocked or scope-changed proposal is report-only.
   Do not approve or modify it; cancel it if the work should not carry.
-- `CARRY_SELF_DECISION` — the admin is the assignee. Ask another admin from
-  `details.other_admins` to decide; do not route around the exclusion.
-- `CARRY_DEADLOCK` — the assignee is the only admin. Report the deadlock to the
-  management channel and add another admin; never auto-approve.

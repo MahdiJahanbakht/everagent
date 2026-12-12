@@ -967,42 +967,24 @@ def open_review(
 # ── ad-hoc review ───────────────────────────────────────────────────────────
 
 
-def _self_decision_roles(
+def _self_consent_roles(
     admin: str, *, developer: str, tasks: Sequence[Mapping[str, Any]]
 ) -> list[str]:
-    """The ways one admin is also the subject of a batch (D17)."""
+    """The ways one admin is also the subject of a batch (D2).
+
+    Own work is developer or assignee. Being the creator alone no longer
+    excludes or marks a decision: an admin who assigned a task to someone else
+    approves it like any other admin.
+    """
     roles: list[str] = []
     if admin and admin == rbac.normalize(developer):
         roles.append("developer")
     for task in tasks:
         if not isinstance(task, Mapping):
             continue
-        if admin and admin == rbac.normalize(task.get("creator")):
-            roles.append("creator")
-        if admin and admin == rbac.normalize(task.get("assignee")):
+        if admin and admin == rbac.normalize(task.get("assignee")) and "assignee" not in roles:
             roles.append("assignee")
     return roles
-
-
-def _require_no_self_decision(
-    admin: str,
-    *,
-    developer: str,
-    tasks: Sequence[Mapping[str, Any]],
-    env: Mapping[str, str] | None,
-    subject: str,
-) -> None:
-    """Refuse a decision when the admin owns the work; report a deadlock."""
-    rbac.refuse_self_decision(
-        admin,
-        _self_decision_roles(admin, developer=developer, tasks=tasks),
-        subject=subject,
-        env=env,
-        details={"developer": developer, "subject": subject},
-        deadlock_outcome=(
-            "nothing is approved automatically and the batch stays open"
-        ),
-    )
 
 
 def _batch_task_rows(
@@ -1740,6 +1722,8 @@ def _decision_data(
         "sprint_started_at": sprint_started_at,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
         "consent": review_engine.consent_from_bundle(review_engine.internal_bundle(batch)),
+        "self_consented": bool(batch.get("self_consented")),
+        "self_consent_roles": list(batch.get("self_consent_roles") or []),
     }
 
 
@@ -1936,12 +1920,10 @@ def accept(
         )
     _verify_batch(metadata, batch, path=draft_file)
     _require_no_overload_pause(metadata, batch, path=draft_file)
-    _require_no_self_decision(
+    self_consent_roles = _self_consent_roles(
         admin_name,
         developer=developer_name,
         tasks=_batch_task_rows(metadata, batch),
-        env=env,
-        subject=f"review batch {batch.get('review_id')}",
     )
     at = model.now_iso()
     moment = parse_now(now_value, context["timezone"])
@@ -1958,6 +1940,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         decided = _decide_record(
             report,
@@ -1966,6 +1949,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         return envelope.ok(
             f"اجرای آزمایشی: {developer_name} · {context['name']} تأیید می‌شد",
@@ -2027,12 +2011,10 @@ def accept(
             )
         _verify_batch(metadata, batch, path=draft_file)
         _require_no_overload_pause(metadata, batch, path=draft_file)
-        _require_no_self_decision(
+        self_consent_roles = _self_consent_roles(
             admin_name,
             developer=developer_name,
             tasks=_batch_task_rows(metadata, batch),
-            env=env,
-            subject=f"review batch {batch.get('review_id')}",
         )
         at = model.now_iso()
         moment = parse_now(now_value, context["timezone"])
@@ -2045,6 +2027,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         decided = _decide_record(
             record,
@@ -2053,6 +2036,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         report = model.validate_draft(metadata)
         if not report.valid:
@@ -2110,6 +2094,7 @@ def _decide_record(
     at: str,
     late: bool,
     sprint_started_at: str | None = None,
+    self_consent_roles: Sequence[str] = (),
 ) -> dict[str, Any]:
     review_id = str(batch.get("review_id"))
     target: dict[str, Any] | None = None
@@ -2127,6 +2112,11 @@ def _decide_record(
     target["consent_at"] = at
     target["sprint_started_at"] = sprint_started_at
     target["state"] = "closed"
+    if self_consent_roles:
+        # D2: the record shows the missing second pair of eyes beside the
+        # decision; the same mark rides on the accepted tasks in the Draft.
+        target["self_consented"] = True
+        target["self_consent_roles"] = list(dict.fromkeys(self_consent_roles))
     target["consent"] = review_engine.consent_from_bundle(
         review_engine.internal_bundle(target)
     )
@@ -2172,20 +2162,6 @@ def accept_all(
             details={"path": str(path)},
         )
 
-    # D17 is a whole-command gate: a partial accept-all could otherwise let an
-    # admin approve their own batch while the rest fails.
-    for batch in open_batches:
-        developer_name = rbac.normalize(batch.get("developer"))
-        draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
-        metadata, _body = draft_commands.load_draft(draft_file)
-        _require_no_self_decision(
-            admin_name,
-            developer=developer_name,
-            tasks=_batch_task_rows(metadata, batch),
-            env=env,
-            subject=f"review batch {batch.get('review_id')}",
-        )
-
     sprint_started_at = _sprint_started_at(context)
     if effective_dry_run:
         results = []
@@ -2207,6 +2183,11 @@ def accept_all(
                     }
                 )
                 continue
+            self_consent_roles = _self_consent_roles(
+                admin_name,
+                developer=developer_name,
+                tasks=_batch_task_rows(metadata, batch),
+            )
             decided = _decide_record(
                 planned_record,
                 batch,
@@ -2214,6 +2195,7 @@ def accept_all(
                 at=model.now_iso(),
                 late=False,
                 sprint_started_at=sprint_started_at,
+                self_consent_roles=self_consent_roles,
             )
             results.append(
                 {
@@ -2221,6 +2203,7 @@ def accept_all(
                     "review_id": batch.get("review_id"),
                     "ok": True,
                     "consent": decided.get("consent"),
+                    "self_consented": bool(self_consent_roles),
                 }
             )
         return envelope.ok(
@@ -2255,6 +2238,11 @@ def accept_all(
                 _require_no_overload_pause(metadata, batch, path=draft_file)
                 at = model.now_iso()
                 late = parse_now(None, context["timezone"]) >= _sprint_start_moment(context)
+                self_consent_roles = _self_consent_roles(
+                    admin_name,
+                    developer=developer_name,
+                    tasks=_batch_task_rows(metadata, batch),
+                )
                 review_engine.apply_accept(
                     metadata,
                     batch,
@@ -2262,6 +2250,7 @@ def accept_all(
                     at=at,
                     late=late,
                     sprint_started_at=sprint_started_at,
+                    self_consent_roles=self_consent_roles,
                 )
                 review_report = model.validate_draft(metadata)
                 if not review_report.valid:
@@ -2277,6 +2266,7 @@ def accept_all(
                     at=at,
                     late=late,
                     sprint_started_at=sprint_started_at,
+                    self_consent_roles=self_consent_roles,
                 )
                 draft_commands.save_draft(draft_file, metadata)
                 results.append(
@@ -2287,6 +2277,7 @@ def accept_all(
                         "ok": True,
                         "task_ids": [item.get("id") for item in decided.get("tasks") or []],
                         "consent": decided.get("consent"),
+                        "self_consented": bool(self_consent_roles),
                     }
                 )
                 if _writes_on_accept(vault, context, decided, late=late):
@@ -2510,14 +2501,6 @@ def edit(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    edited_task = intake.find_task(metadata, task_id)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer,
-        tasks=[edited_task] if edited_task is not None else [],
-        env=env,
-        subject=f"task {task_id}",
-    )
     parsed = _parse_content(field, value, task_id=task_id)
     at = model.now_iso()
 
@@ -2779,13 +2762,6 @@ def send_back(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer_name,
-        tasks=_batch_task_rows(metadata, batch),
-        env=env,
-        subject=f"review batch {batch.get('review_id')}",
-    )
     round_number = int(batch.get("round") or 1)
     refinement_rounds = _next_refinement(metadata)
     escalate = _escalates(batch, refinement_rounds)
@@ -3048,14 +3024,6 @@ def cancel_task(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    cancelled_task = intake.find_task(metadata, task_id)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer,
-        tasks=[cancelled_task] if cancelled_task is not None else [],
-        env=env,
-        subject=f"task {task_id}",
-    )
     at = model.now_iso()
 
     if effective_dry_run:

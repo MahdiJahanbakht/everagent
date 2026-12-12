@@ -315,7 +315,7 @@
     {
       "name": "request override",
       "skill": "task-approval",
-      "summary": "An admin decides a missed peer deadline: create the task in the target's Draft without acceptance, with origin peer-assigned, peer_override, the manager's reason, manager_consent approved, and consent_source peer_override; recompute capacity and gate on overload_consent_required when the target has not consented to the gap.",
+      "summary": "An admin decides a missed peer deadline: create the task in the target's Draft without acceptance, with origin peer-assigned, peer_override, the manager's reason, manager_consent approved, and consent_source peer_override; recompute capacity and gate on overload_consent_required when the target has not consented to the gap. An admin who is the creator or target decides it too, marked self_decided with conflict_roles and one digest line.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -323,7 +323,7 @@
     {
       "name": "request extend",
       "skill": "task-approval",
-      "summary": "An admin moves an escalated peer deadline one working day, once: the request returns to pending_target and the sweep schedules a fresh target reminder.",
+      "summary": "An admin moves an escalated peer deadline one working day, once: the request returns to pending_target and the sweep schedules a fresh target reminder. An admin who is the creator or target may do it, marked self_decided with conflict_roles and one digest line.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -331,7 +331,7 @@
     {
       "name": "request cancel",
       "skill": "task-approval",
-      "summary": "An admin closes an escalated peer request with a reason; no task is created.",
+      "summary": "An admin closes an escalated peer request with a reason; no task is created. An admin who is the creator or target may do it, marked self_decided with conflict_roles and one digest line.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -387,7 +387,7 @@
     {
       "name": "review accept",
       "skill": "task-approval",
-      "summary": "Admin-only consent for one developer: verify the plan version and capacity snapshot, approve every task in the batch, and store the consent bundle.",
+      "summary": "Admin-only consent for one developer: verify the plan version and capacity snapshot, approve every task in the batch, and store the consent bundle. On the admin's own batch the decision is explicit and the consent is marked self_consented with consent_source self_consent, a distinct audit entry and one digest line.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -395,7 +395,7 @@
     {
       "name": "review accept-all",
       "skill": "task-approval",
-      "summary": "Admin-only consent for every open batch in the sprint, reporting per-batch results and recording one consent bundle per developer.",
+      "summary": "Admin-only consent for every open batch in the sprint, including the admin's own batch, reporting per-batch results and recording one consent bundle per developer; a self-consented batch is marked and digested like a single accept.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -483,7 +483,7 @@
     {
       "name": "dedup decide",
       "skill": "task-approval",
-      "summary": "Admin-only first-wins dedup decision, including an explicit hard-collision override recorded as dedup_override.",
+      "summary": "Admin-only first-wins dedup decision, including an explicit hard-collision override recorded as dedup_override; an admin deciding their own task is marked self_consented with consent_source self_consent and a distinct audit entry.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -587,7 +587,7 @@
     {
       "name": "carry decide",
       "skill": "task-approval",
-      "summary": "Admin-only per-task carry-over decision: approve the proposal, modify its remaining hours, reject it, or cancel the work through the post-approval cancellation path. First valid decision wins; self-decisions and stale proposal versions are refused.",
+      "summary": "Admin-only per-task carry-over decision: approve the proposal, modify its remaining hours, reject it, or cancel the work through the post-approval cancellation path. First valid decision wins; an admin may decide their own estimate change, and a stale proposal version is refused.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -1114,18 +1114,6 @@
       "reader": "person",
       "description": "A peer deadline can be extended exactly once; the second extend is refused."
     },
-    "SELF_DECISION_EXCLUDED": {
-      "ok": false,
-      "exit_code": 2,
-      "reader": "person",
-      "description": "The admin is the creator or target of the peer request, so another admin must decide it."
-    },
-    "ADMIN_DEADLOCK": {
-      "ok": false,
-      "exit_code": 2,
-      "reader": "person",
-      "description": "The only admin is the creator or target of the peer request; the request stays escalated and is never approved automatically."
-    },
     "CARRY_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
@@ -1167,18 +1155,6 @@
       "exit_code": 2,
       "reader": "person",
       "description": "A blocked or scope-changed proposal is a report, not an estimate edit; approve and modify are refused."
-    },
-    "CARRY_SELF_DECISION": {
-      "ok": false,
-      "exit_code": 2,
-      "reader": "person",
-      "description": "The admin is the task's assignee and cannot decide their own estimate change; another admin must decide."
-    },
-    "CARRY_DEADLOCK": {
-      "ok": false,
-      "exit_code": 2,
-      "reader": "person",
-      "description": "The assignee is the only admin, so the self-decision exclusion cannot be satisfied; report the deadlock and never auto-approve."
     },
     "ADHOC_NOT_OPEN": {
       "ok": false,

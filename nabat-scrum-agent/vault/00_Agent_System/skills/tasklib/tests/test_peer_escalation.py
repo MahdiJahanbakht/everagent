@@ -629,14 +629,130 @@ class OverrideTest(PeerEscalationHarness):
         target_metadata, _body = self.read_draft(SPRINT, TARGET)
         self.assertEqual(len(target_metadata["tasks"]), 1)
 
-    def test_creator_or_target_admin_is_excluded_or_deadlocked(self):
+    def test_the_creator_admin_decides_their_own_escalated_request_and_it_is_marked(self):
         self.init_draft(DEVELOPER)
         self.seed_target(6)
         self.create_request()
         self.escalate()
 
-        excluded = self.fail(
-            "SELF_DECISION_EXCLUDED",
+        payload = self.ok(
+            "request",
+            "override",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            DEVELOPER,
+            "--request-id",
+            "jane.doe-R1",
+            "--reason",
+            "My own request, nobody else online",
+            env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"),
+        )
+        self.assertIs(payload["data"]["self_decided"], True)
+        self.assertEqual(payload["data"]["conflict_roles"], ["creator"])
+
+        request = self.request()
+        self.assertEqual(request["state"], "overridden")
+        self.assertIs(request["self_decided"], True)
+        self.assertEqual(request["conflict_roles"], ["creator"])
+        self.assertTrue(request["self_decided_at"])
+
+        task = self.target_task()
+        self.assertIs(task["self_decided"], True)
+        self.assertEqual(task["conflict_roles"], ["creator"])
+        self.assertEqual(task["consent_source"], "peer_override")
+
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        actions = [entry["action"] for entry in metadata["audit"]]
+        self.assertIn("request.overridden", actions)
+        self.assertIn("request.self_decided", actions)
+        self.assertEqual(actions.count("request.self_decided"), 1)
+
+        posts = self.dm_history(TARGET)
+        self.assertEqual(len(posts), 2, posts)
+        self.assertIn("طرف‌های همین درخواست", posts[-1]["message"])
+        self.assertEqual(self.team_posts(), [])
+
+    def test_a_single_admin_creator_decides_instead_of_deadlocking(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.escalate()
+
+        payload = self.ok(
+            "request",
+            "override",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            DEVELOPER,
+            "--request-id",
+            "jane.doe-R1",
+            "--reason",
+            "Sole admin creator",
+            env=self.env(MM_ADMIN_USERS=DEVELOPER),
+        )
+        self.assertIs(payload["data"]["self_decided"], True)
+        self.assertEqual(self.request()["state"], "overridden")
+
+    def test_the_target_admin_decides_their_own_escalated_request_without_a_dm(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.escalate()
+        before = len(self.dm_history(TARGET))
+
+        payload = self.ok(
+            "request",
+            "cancel",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            TARGET,
+            "--request-id",
+            "jane.doe-R1",
+            "--reason",
+            "I am the target and the only decider",
+            env=self.env(MM_ADMIN_USERS=TARGET),
+        )
+        self.assertIs(payload["data"]["self_decided"], True)
+        self.assertEqual(payload["data"]["conflict_roles"], ["target"])
+        request = self.request()
+        self.assertEqual(request["state"], "cancelled")
+        self.assertIs(request["self_decided"], True)
+        self.assertEqual(request["conflict_roles"], ["target"])
+        self.assertEqual(len(self.dm_history(TARGET)), before)
+        self.assertEqual(self.team_posts(), [])
+
+    def test_a_party_may_extend_their_own_escalated_request(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.escalate()
+
+        payload = self.ok(
+            "request",
+            "extend",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            DEVELOPER,
+            "--request-id",
+            "jane.doe-R1",
+            env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"),
+        )
+        self.assertIs(payload["data"]["self_decided"], True)
+        request = self.request()
+        self.assertEqual(request["state"], "pending_target")
+        self.assertIs(request["self_decided"], True)
+        self.assertEqual(request["conflict_roles"], ["creator"])
+
+    def test_the_daily_digest_carries_one_line_per_self_decided_request(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.escalate()
+        self.ok(
             "request",
             "override",
             "--sprint",
@@ -649,27 +765,31 @@ class OverrideTest(PeerEscalationHarness):
             "My own request",
             env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"),
         )
-        self.assertEqual(excluded["details"]["role"], "creator")
-        self.assertEqual(excluded["details"]["available_admins"], [ADMIN])
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        entry = next(
+            item for item in metadata["audit"] if item["action"] == "request.self_decided"
+        )
 
-        deadlock = self.fail(
-            "ADMIN_DEADLOCK",
-            "request",
-            "override",
+        payload = self.ok(
+            "metrics",
+            "daily",
             "--sprint",
             SPRINT,
-            "--admin",
-            DEVELOPER,
-            "--request-id",
-            "jane.doe-R1",
-            "--reason",
-            "My own request",
-            env=self.env(MM_ADMIN_USERS=DEVELOPER),
+            "--actor",
+            ADMIN,
+            "--now",
+            entry["at"],
+            env=self.env(),
         )
-        self.assertEqual(deadlock["details"]["admins"], [DEVELOPER])
-        self.assertEqual(self.request()["state"], "escalated")
-        target_metadata, _body = self.read_draft(SPRINT, TARGET)
-        self.assertEqual(len(target_metadata["tasks"]), 1)
+        rows = payload["data"]["self_decisions"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["kind"], "peer")
+        self.assertEqual(rows[0]["subject"], "jane.doe-R1")
+        self.assertEqual(rows[0]["creator"], DEVELOPER)
+        self.assertEqual(rows[0]["target"], TARGET)
+        self.assertEqual(rows[0]["role"], "creator")
+        self.assertIn("جایگزینی", rows[0]["line"])
+        self.assertIn("سازنده", rows[0]["line"])
 
     def test_override_is_refused_before_the_deadline(self):
         self.init_draft(DEVELOPER)

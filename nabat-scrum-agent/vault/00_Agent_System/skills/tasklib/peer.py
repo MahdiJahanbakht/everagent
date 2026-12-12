@@ -562,6 +562,16 @@ def mark_manager_cancelled(request: dict[str, Any], *, reason: str, at: str) -> 
     request["updated_at"] = at
 
 
+def mark_self_decided(
+    request: dict[str, Any], *, roles: Sequence[str], at: str
+) -> None:
+    """D3: the deciding admin is the creator or the target; the conflict is marked."""
+    request["self_decided"] = True
+    request["conflict_roles"] = list(dict.fromkeys(roles))
+    request["self_decided_at"] = at
+    request["updated_at"] = at
+
+
 def mark_question(
     request: dict[str, Any], *, target: str, question: str, at: str
 ) -> None:
@@ -851,6 +861,7 @@ def render_override_dm(
     capacity: Mapping[str, Any] | None,
     reason: str,
     gate_reason: str | None = None,
+    self_decided: bool = False,
 ) -> str:
     """The manager override notice: content, capacity impact, and the reason."""
     criteria = [
@@ -862,15 +873,23 @@ def render_override_dm(
         f"از تو خواسته شده مالک این کار باشی: {request.get('title')}",
         "",
         f"ساعت: {_hours(request.get('hours_needed'))}",
-        "",
-        "علت",
-        str(request.get("cause") or "—"),
-        "",
-        "راه‌حل پیشنهادی",
-        str(request.get("proposed_solution") or "—"),
-        "",
-        "معیارهای پذیرش",
     ]
+    if self_decided:
+        lines.append(
+            "توجه: تصمیم‌گیرنده یکی از طرف‌های همین درخواست است؛ این تصمیم شخصی است."
+        )
+    lines.extend(
+        [
+            "",
+            "علت",
+            str(request.get("cause") or "—"),
+            "",
+            "راه‌حل پیشنهادی",
+            str(request.get("proposed_solution") or "—"),
+            "",
+            "معیارهای پذیرش",
+        ]
+    )
     lines.extend(f"- {criterion}" for criterion in criteria)
     lines.extend(
         [

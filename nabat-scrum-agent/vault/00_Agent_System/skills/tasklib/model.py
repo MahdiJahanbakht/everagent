@@ -217,6 +217,8 @@ TASK_KEYS = (
     "consent_source",
     "consent_hash",
     "self_consented",
+    "self_decided",
+    "conflict_roles",
     "assignee_confirmation",
     "peer_request_id",
     "peer_accepted_by",
@@ -321,6 +323,9 @@ REQUEST_KEYS = (
     "manager_consent",
     "manager_consent_by",
     "manager_consent_at",
+    "self_decided",
+    "conflict_roles",
+    "self_decided_at",
     "cancellation_reason",
     "note",
     "dedup_status",
@@ -739,7 +744,13 @@ def _check_task(
     if not isinstance(task, Mapping):
         report.error("INVALID_TYPE", prefix, "each task must be a mapping")
         return
-    _check_keys(report, task, TASK_KEYS, prefix, optional=("consent_hash",))
+    _check_keys(
+        report,
+        task,
+        TASK_KEYS,
+        prefix,
+        optional=("consent_hash", "self_decided", "conflict_roles"),
+    )
 
     state = task.get("state")
     requires_content = state in _CONTENT_REQUIRED_STATES
@@ -895,7 +906,13 @@ def _check_request(report: ValidationReport, request: Any, index: int, creator: 
     if not isinstance(request, Mapping):
         report.error("INVALID_TYPE", prefix, "each request must be a mapping")
         return
-    _check_keys(report, request, REQUEST_KEYS, prefix)
+    _check_keys(
+        report,
+        request,
+        REQUEST_KEYS,
+        prefix,
+        optional=("self_decided", "conflict_roles", "self_decided_at"),
+    )
     request_id = request.get("id")
     if not isinstance(request_id, str) or not id_suffix_pattern(creator, "-R").match(request_id):
         report.error(

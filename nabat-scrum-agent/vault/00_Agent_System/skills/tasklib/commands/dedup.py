@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
+from .. import checkpoint, dedup, envelope, feature, intake, locking, model, plan as plan_engine, rbac
 from ..errors import TaskError, UsageError
 from . import capture
 from . import draft as draft_commands
@@ -35,31 +35,6 @@ def _task_or_error(metadata: Mapping[str, Any], task_id: str, path: Path) -> Map
             details={"task_id": task_id, "path": str(path)},
         )
     return task
-
-
-def _require_no_self_decision(
-    admin: str,
-    task: Mapping[str, Any],
-    *,
-    task_id: str,
-    env: dict[str, str] | None,
-) -> None:
-    """D17: an admin never decides their own dedup matter; report a deadlock."""
-    roles: list[str] = []
-    if admin and admin == rbac.normalize(task.get("creator")):
-        roles.append("creator")
-    if admin and admin == rbac.normalize(task.get("assignee")):
-        roles.append("assignee")
-    rbac.refuse_self_decision(
-        admin,
-        roles,
-        subject=str(task_id),
-        env=env,
-        details={"task_id": task_id},
-        deadlock_outcome=(
-            "the dedup question stays open and nothing is approved automatically"
-        ),
-    )
 
 
 def _require_open(task: Mapping[str, Any], *, task_id: str, path: Path) -> None:
@@ -1041,7 +1016,14 @@ def decide(
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": "cancelled"},
             )
-        _require_no_self_decision(admin_name, task, task_id=task_id, env=env)
+        self_consent_roles = [
+            role
+            for role, party in (
+                ("creator", rbac.normalize(task.get("creator"))),
+                ("assignee", rbac.normalize(task.get("assignee"))),
+            )
+            if admin_name and admin_name == party
+        ]
         existing = task.get("dedup_resolution")
         existing_key = task.get("dedup_resolution_key")
         desired = "update_existing" if choice == "update" else choice
@@ -1141,6 +1123,24 @@ def decide(
             task_id=task_id,
             detail=f"choice={desired} key={resolution_key} override={task['dedup_override']}",
         )
+        if self_consent_roles:
+            # D2: an admin deciding their own dedup question is marked and
+            # audited separately, like a self-consent.
+            task["self_consented"] = True
+            task["consent_source"] = "self_consent"
+            if task.get("manager_consent") == "approved":
+                task["consent_hash"] = plan_engine.task_hash(task)
+            capture.audit(
+                metadata,
+                actor=admin_name,
+                role="manager",
+                action="dedup.self_consented",
+                task_id=task_id,
+                detail=(
+                    f"task {task_id} self-consented by {admin_name} "
+                    f"as {', '.join(dict.fromkeys(self_consent_roles))}"
+                ),
+            )
         capture.finish(metadata, actor=admin_name, material_change=True)
         return {"already": False, "task": task, "log_ref": log_ref}
 
