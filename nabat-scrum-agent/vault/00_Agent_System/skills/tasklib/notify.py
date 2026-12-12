@@ -27,7 +27,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
-from . import atomic, locking
+from . import atomic, language, locking
 from .errors import TaskError
 from .model import iso_moment as _iso
 
@@ -45,80 +45,80 @@ STATES = ("pending", "sending", "sent", "failed", "skipped")
 CATALOGUE: dict[str, dict[str, Any]] = {
     "intake_reminder": {
         "flow": "intake",
-        "due": "09:00 on T-2, T-1, and day 1",
+        "due": "09:00 در T-2، T-1 و روز 1",
         "audience": "developer",
     },
     "pending_expiry": {
         "flow": "intake",
-        "due": "when the Draft's open question expires",
+        "due": "وقتی مهلت پرسش باز پیش‌نویس می‌گذرد",
         "audience": "developer",
     },
     "awaiting_consent": {
         "flow": "review",
-        "due": "00:05 and 09:00 while a review batch is open",
+        "due": "00:05 و 09:00 تا وقتی دسته بازبینی باز است",
         "audience": "admin",
     },
     "escalation": {
         "flow": "escalation",
-        "due": "09:00 on the second sprint day",
+        "due": "09:00 در روز دوم اسپرینت",
         "audience": "admin",
     },
     "peer_deadline": {
         "flow": "peer",
-        "due": "09:00 on the peer request's deadline day",
+        "due": "09:00 در روز مهلت درخواست همتا",
         "audience": "target",
     },
     "peer_counter_deadline": {
         "flow": "peer",
-        "due": "09:00 on the creator's counter reply deadline day",
+        "due": "09:00 در روز مهلت پاسخ سازنده به پیشنهاد متقابل",
         "audience": "developer",
     },
     "peer_escalation": {
         "flow": "peer",
-        "due": "the first sweep at/after a missed peer deadline",
+        "due": "نخستین پویش پس از گذشتن مهلت درخواست همتا",
         "audience": "admin",
     },
     "provisional_sprint": {
         "flow": "provisional",
-        "due": "09:00 while Drafts target an unregistered sprint",
+        "due": "09:00 تا وقتی پیش‌نویس‌ها اسپرینت ثبت‌نشده را هدف می‌گیرند",
         "audience": "admin",
     },
     "carry_open": {
         "flow": "carry",
-        "due": "09:00 on the second-to-last working day",
+        "due": "09:00 در دومین روز کاری مانده به پایان",
         "audience": "developer",
     },
     "carry_reply": {
         "flow": "carry",
-        "due": "09:00 on the last working day",
+        "due": "09:00 در آخرین روز کاری",
         "audience": "developer",
     },
     "carry_decision_open": {
         "flow": "carry",
-        "due": "09:00 on the last working day",
+        "due": "09:00 در آخرین روز کاری",
         "audience": "admin",
     },
     "report_nudge": {
         "flow": "review",
-        "due": "when the primary report is posted",
+        "due": "وقتی گزارش اصلی ارسال می‌شود",
         "audience": "admin",
     },
     "adhoc_consent": {
         "flow": "adhoc",
         "due": (
-            "at commit inside the recipient's window on a working day, else the "
-            "next delivery slot; and 09:00/17:00 on working days while undecided"
+            "در لحظه ثبت، داخل پنجره گیرنده در یک روز کاری، وگرنه در نخستین نوبت ارسال؛ "
+            "و 09:00/17:00 در روزهای کاری تا تصمیم"
         ),
         "audience": "admin",
     },
     "review_expiry_warning": {
         "flow": "review",
-        "due": "09:00 on the last working day of the sprint",
+        "due": "09:00 در آخرین روز کاری اسپرینت",
         "audience": "developer",
     },
     "review_expired": {
         "flow": "review",
-        "due": "sprint close, once per developer",
+        "due": "بسته شدن اسپرینت، یک بار برای هر توسعه‌دهنده",
         "audience": "developer",
     },
     # D7: one ledgered private DM per review decision event. The ledger keeps no
@@ -126,17 +126,17 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     # and the Draft by the sweep.
     "review_decision": {
         "flow": "review",
-        "due": "at the decision inside the recipient's window, else the next slot",
+        "due": "در لحظه تصمیم، داخل پنجره گیرنده، وگرنه در نخستین نوبت ارسال",
         "audience": "developer",
     },
     "task_notice": {
         "flow": "task",
-        "due": "the moment a task change needs a person's attention",
+        "due": "لحظه‌ای که یک تغییر تسک به توجه یک نفر نیاز دارد",
         "audience": "person",
     },
     "peer_notice": {
         "flow": "peer",
-        "due": "the moment a peer request needs a person's attention",
+        "due": "لحظه‌ای که یک درخواست همتا به توجه یک نفر نیاز دارد",
         "audience": "person",
     },
 }
@@ -154,6 +154,15 @@ class NotificationError(TaskError):
 
     code = "NOTIFICATION_LEDGER_INVALID"
     reader = "operator"
+
+
+def _operator(problem: str) -> str:
+    """Frame an exact English operator diagnostic for the person who saw it."""
+    return language.failure(
+        problem,
+        "این خطا را به مدیر سیستم بگویید تا دفتر اعلان را بررسی کند",
+        reader="operator",
+    )
 
 
 @dataclass(frozen=True)
@@ -244,17 +253,17 @@ class NotificationLedger:
             raw = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
         except OSError as exc:
             raise NotificationError(
-                f"cannot read the notification ledger {self.path}: {exc}",
+                _operator(f"cannot read the notification ledger {self.path}: {exc}"),
                 details={"path": str(self.path)},
             ) from exc
         except yaml.YAMLError as exc:
             raise NotificationError(
-                f"the notification ledger {self.path} is not valid YAML: {exc}",
+                _operator(f"the notification ledger {self.path} is not valid YAML: {exc}"),
                 details={"path": str(self.path)},
             ) from exc
         if not isinstance(raw, Mapping):
             raise NotificationError(
-                f"the notification ledger {self.path} must be a mapping",
+                _operator(f"the notification ledger {self.path} must be a mapping"),
                 details={"path": str(self.path)},
             )
         entries = raw.get("entries") or []
@@ -262,7 +271,9 @@ class NotificationLedger:
             not isinstance(entry, Mapping) for entry in entries
         ):
             raise NotificationError(
-                f"the notification ledger {self.path} has a malformed entries list",
+                _operator(
+                    f"the notification ledger {self.path} has a malformed entries list"
+                ),
                 details={"path": str(self.path)},
             )
         result: list[dict[str, Any]] = []
@@ -270,13 +281,17 @@ class NotificationLedger:
             record = dict(entry)
             if not isinstance(record.get("key"), str) or not record["key"]:
                 raise NotificationError(
-                    f"the notification ledger {self.path} has an entry without a key",
+                    _operator(
+                        f"the notification ledger {self.path} has an entry without a key"
+                    ),
                     details={"path": str(self.path), "entry": record},
                 )
             if record.get("state") not in STATES:
                 raise NotificationError(
-                    f"the notification ledger {self.path} has an entry with state "
-                    f"{record.get('state')!r}",
+                    _operator(
+                        f"the notification ledger {self.path} has an entry with state "
+                        f"{record.get('state')!r}"
+                    ),
                     details={"path": str(self.path), "entry": record},
                 )
             result.append(record)
@@ -303,7 +318,7 @@ class NotificationLedger:
             atomic.atomic_write_text(self.path, text)
         except OSError as exc:
             raise NotificationError(
-                f"cannot write the notification ledger {self.path}: {exc}",
+                _operator(f"cannot write the notification ledger {self.path}: {exc}"),
                 details={"path": str(self.path)},
             ) from exc
 
@@ -314,7 +329,9 @@ class NotificationLedger:
             target = next((entry for entry in entries if entry.get("key") == key), None)
             if target is None:
                 raise NotificationError(
-                    f"the notification ledger has no entry {key!r}; nothing was changed",
+                    _operator(
+                        f"the notification ledger has no entry {key!r}; nothing was changed"
+                    ),
                     details={"path": str(self.path), "key": key},
                 )
             change(target)
@@ -542,12 +559,12 @@ def deliver_dm(
     entry = CATALOGUE.get(kind)
     if entry is None:
         raise NotificationError(
-            f"{kind!r} is not a catalogued reminder kind",
+            _operator(f"{kind!r} is not a catalogued reminder kind"),
             details={"kind": kind, "catalogue": sorted(CATALOGUE)},
         )
     if not str(body or "").strip():
         raise NotificationError(
-            f"the {kind} reminder for {recipient} is empty; nothing was sent",
+            _operator(f"the {kind} reminder for {recipient} is empty; nothing was sent"),
             details={"kind": kind, "recipient": recipient},
         )
     working_days = tuple(workdays or calendar.WEEKDAYS)
@@ -940,7 +957,9 @@ def flush_due(
         reminder = reminder_from_entry(entry, sprint=sprint)
         if reminder is None:
             warnings.append(
-                f"the notification row {entry.get('key')!r} cannot be rebuilt; it was not sent"
+                _operator(
+                    f"the notification row {entry.get('key')!r} cannot be rebuilt; it was not sent"
+                )
             )
             continue
         if reminder.due_at > now:
@@ -995,7 +1014,9 @@ def flush_due(
         except mattermost.MattermostUnavailable as exc:
             failed = ledger.mark_failed(reminder.key, error=str(exc), at=now)
             warnings.append(
-                f"the deferred {reminder.kind} DM to {reminder.recipient} failed: {exc}"
+                _operator(
+                    f"the deferred {reminder.kind} DM to {reminder.recipient} failed: {exc}"
+                )
             )
             results.append(
                 {
@@ -1046,7 +1067,7 @@ def skip_notice(
     entry = CATALOGUE.get(kind)
     if entry is None:
         raise NotificationError(
-            f"{kind!r} is not a catalogued reminder kind",
+            _operator(f"{kind!r} is not a catalogued reminder kind"),
             details={"kind": kind, "catalogue": sorted(CATALOGUE)},
         )
     reminder = Reminder(

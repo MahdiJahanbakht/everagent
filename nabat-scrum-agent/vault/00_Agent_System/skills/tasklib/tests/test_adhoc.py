@@ -279,6 +279,8 @@ class ClassificationTest(AdhocHarness):
 
         self.assertEqual(payload["code"], "ADHOC_NOT_OPEN")
         self.assertEqual(payload["details"]["reason"], "before_deadline")
+        self.assertIn("؛", payload["message"])
+        self.assertIn("task add", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_a_completed_sprint_refuses_adhoc(self):
@@ -288,6 +290,7 @@ class ClassificationTest(AdhocHarness):
 
         self.assertEqual(payload["code"], "ADHOC_NOT_OPEN")
         self.assertEqual(payload["details"]["reason"], "sprint_completed")
+        self.assertIn("بسته شده است", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_creation_after_day_one_is_adhoc(self):
@@ -321,6 +324,8 @@ class ClassificationTest(AdhocHarness):
         )
 
         self.assertEqual(payload["code"], "UNAUTHORIZED")
+        self.assertIn("فقط توسعه‌دهنده", payload["message"])
+        self.assertIn("task assign", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_adhoc_requires_complete_valid_content(self):
@@ -329,6 +334,7 @@ class ClassificationTest(AdhocHarness):
         )
 
         self.assertIn(payload["code"], ("INVALID_TITLE", "INVALID_HOURS"))
+        self.assertIn("؛", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_adhoc_dry_run_writes_and_sends_nothing(self):
@@ -339,7 +345,6 @@ class ClassificationTest(AdhocHarness):
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
         self.assertFalse(self.review_path().exists())
         self.assertFalse(self.mattermost_fixture.with_suffix(".sent.json").exists())
-
 
 class AdhocBatchTest(AdhocHarness):
     def test_adhoc_batch_has_its_own_bundle_and_keeps_the_earlier_consent(self):

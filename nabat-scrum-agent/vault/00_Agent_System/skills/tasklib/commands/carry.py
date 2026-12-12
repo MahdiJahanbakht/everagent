@@ -22,7 +22,7 @@ from typing import Any, Mapping
 import frontmatter
 import yaml
 
-from .. import atomic, carry, envelope, feature, intake, locking, model, notify, rbac, writer
+from .. import atomic, carry, envelope, feature, intake, language, locking, model, notify, rbac, writer
 from .. import plan as plan_engine
 from .. import scheduler as calendar
 from ..errors import TaskError, UsageError
@@ -64,14 +64,20 @@ def load_record(path: Path) -> dict[str, Any] | None:
         document = frontmatter.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise TaskError(
-            "the carry-over record is unreadable; ask an operator to repair it",
+            language.failure(
+                "پرونده بازبینی انتقال خوانده نشد",
+                "این خطا را به مدیر سیستم بگویید تا پرونده را بررسی کند",
+            ),
             code=CARRY_NOT_FOUND,
             details={"path": str(path), "error": str(exc)},
         ) from exc
     metadata = document.metadata if isinstance(document.metadata, dict) else {}
     if not metadata:
         raise TaskError(
-            "the carry-over record has no frontmatter; ask an operator to repair it",
+            language.failure(
+                "پرونده بازبینی انتقال سرصفحه ندارد",
+                "این خطا را به مدیر سیستم بگویید تا پرونده را بررسی کند",
+            ),
             code=CARRY_NOT_FOUND,
             details={"path": str(path)},
         )
@@ -116,7 +122,11 @@ def _estimate_hours(context: Mapping[str, Any], raw: Any) -> float | None:
         return intake.parse_estimate(raw, hours_per_day=rate).hours
     except intake.EstimateError as error:
         raise TaskError(
-            f"{error.what_failed}; accepted: {intake.ACCEPTED_HOURS}",
+            language.failure(
+                f"ساعت «{raw}» برای بازبینی انتقال خوانده نشد: {error.what_failed}",
+                "یک عدد مثبت با گام 0.5 یا عبارت روز بفرستید؛ مقادیر مجاز: "
+                f"{intake.ACCEPTED_HOURS}",
+            ),
             code=CARRY_REPLY_INVALID,
             details={"hours": raw, "accepted": intake.ACCEPTED_HOURS},
         ) from error
@@ -153,7 +163,10 @@ def _candidate(record: Mapping[str, Any], task_id: str) -> Mapping[str, Any]:
         if isinstance(item, Mapping) and str(item.get("task_id")) == str(task_id):
             return item
     raise TaskError(
-        f"{task_id} is not a carry-over candidate for this sprint",
+        language.failure(
+            f"`{task_id}` در فهرست کاندیدهای بازبینی انتقال این اسپرینت نیست",
+            "شناسه تسک را با `carry status` بررسی کنید",
+        ),
         code=CARRY_AMBIGUOUS,
         details={"task_id": task_id, "candidates": _candidate_ids(record)},
     )
@@ -413,7 +426,12 @@ def open_review(
         issues = carry.search_issues(jira_transport_for(env), jql)
     except (JiraUnavailable, ValueError) as exc:
         raise TaskError(
-            "Jira could not be read, so no carry-over candidates were recorded",
+            language.failure(
+                "Jira could not be read, so no carry-over candidates were recorded",
+                "دسترسی Jira و مقدار `jira` در `config.yaml` را بررسی کنید؛ "
+                "این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code=CARRY_JIRA_UNAVAILABLE,
             details={"sprint": sprint_name, "query": jql, "error": str(exc)},
         ) from exc
@@ -509,8 +527,13 @@ def open_review(
             save_record(vault, sprint_name, record)
         except mattermost.MattermostUnavailable as exc:
             warnings.append(
-                "the carry-over record is stored but the management report failed; "
-                f"it can be retried: {exc}"
+                language.failure(
+                    "the management report was not posted; the carry-over record is stored "
+                    f"({exc})",
+                    "عضویت ربات در کانال مدیریت را بررسی کنید و گزارش را دوباره بفرستید؛ "
+                    "این خطا را به مدیر سیستم بگویید",
+                    reader="operator",
+                )
             )
 
     deliveries: list[dict[str, Any]] = []
@@ -527,8 +550,13 @@ def open_review(
         for result in deliveries:
             if result.get("status") == "failed":
                 warnings.append(
-                    f"the carry-open DM to {result.get('recipient')} failed: "
-                    f"{result.get('error')}"
+                    language.failure(
+                        f"the carry-open DM to {result.get('recipient')} failed: "
+                        f"{result.get('error')}",
+                        "پنجره پیام خصوصی و اتصال Mattermost را بررسی کنید؛ "
+                        "پویش بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
                 )
         if _audit_deliveries(record, deliveries, at=at, actor=actor_name, role=role):
             record["updated_at"] = _iso(now)
@@ -624,7 +652,13 @@ def _resume(
                 record["report"]["channel_id"] = posted.get("channel_id")
                 changed = True
             except mattermost.MattermostUnavailable as exc:
-                warnings.append(f"the stored carry-over report could not be posted: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"the stored carry-over report could not be posted: {exc}",
+                        "عضویت ربات در کانال مدیریت را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                        reader="operator",
+                    )
+                )
 
     if send and not effective_dry_run:
         deliveries = _deliver_open_messages(
@@ -641,8 +675,13 @@ def _resume(
         for result in deliveries:
             if result.get("status") == "failed":
                 warnings.append(
-                    f"the carry-open DM to {result.get('recipient')} failed: "
-                    f"{result.get('error')}"
+                    language.failure(
+                        f"the carry-open DM to {result.get('recipient')} failed: "
+                        f"{result.get('error')}",
+                        "پنجره پیام خصوصی و اتصال Mattermost را بررسی کنید؛ "
+                        "پویش بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
                 )
 
     if changed:
@@ -711,8 +750,10 @@ def collect(
         from ..errors import Unauthorized
 
         raise Unauthorized(
-            "you can only answer your own carry-over review; an admin supplies a "
-            "proposal for an absent developer with `carry propose`",
+            language.failure(
+                "فقط می‌توانید به بازبینی انتقال خودتان پاسخ دهید",
+                "برای همکار غایب، مدیر با `carry propose` پیشنهاد می‌دهد",
+            ),
             details={"actor": actor_name, "developer": writer, "command": "carry propose"},
         )
 
@@ -720,13 +761,19 @@ def collect(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint_name} yet",
+            language.failure(
+                f"برای `{sprint_name}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "path": str(path)},
         )
     if record.get("closed_at"):
         raise TaskError(
-            f"the carry-over review for {sprint_name} is closed",
+            language.failure(
+                f"بازبینی انتقال `{sprint_name}` بسته شده است",
+                "برای ثبت تصمیم تازه با مدیر هماهنگ کنید",
+            ),
             code=CARRY_CLOSED,
             details={"sprint": sprint_name, "closed_at": record.get("closed_at")},
         )
@@ -734,12 +781,15 @@ def collect(
     candidates = carry.candidates_for(record.get("candidates") or [], writer)
     if not candidates:
         raise TaskError(
-            f"{writer} has no carry-over candidate in {sprint_name}",
+            language.failure(
+                f"برای `{writer}` در {sprint_name} کاندید انتقالی نیست",
+                "بازبینی انتقال را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_REPLY_INVALID,
             details={
                 "developer": writer,
                 "sprint": sprint_name,
-                "errors": [f"no candidate tasks for {writer}"],
+                "errors": [f"هیچ تسک کاندیدی برای {writer} نیست"],
             },
         )
 
@@ -756,7 +806,10 @@ def collect(
     )
     if parsed.unknown_tasks:
         raise TaskError(
-            "the reply names a task that is not a carry-over candidate; nothing was recorded",
+            language.failure(
+                "در پاسخ، تسکی نام برده شده که کاندید انتقال نیست",
+                "شناسه‌ها را بررسی کنید و پاسخ را دوباره بفرستید؛ چیزی ثبت نشد",
+            ),
             code=CARRY_AMBIGUOUS,
             details={
                 "developer": writer,
@@ -766,7 +819,10 @@ def collect(
         )
     if not parsed.ok:
         raise TaskError(
-            "the carry-over reply is not valid; nothing was recorded",
+            language.failure(
+                "پاسخ بازبینی انتقال معتبر نیست",
+                "خطاهای فهرست‌شده را اصلاح کنید و پاسخ را دوباره بفرستید؛ چیزی ثبت نشد",
+            ),
             code=CARRY_REPLY_INVALID,
             details={
                 "developer": writer,
@@ -901,20 +957,29 @@ def propose(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint_name} yet",
+            language.failure(
+                f"برای `{sprint_name}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "path": str(path)},
         )
     if record.get("closed_at"):
         raise TaskError(
-            f"the carry-over review for {sprint_name} is closed",
+            language.failure(
+                f"بازبینی انتقال `{sprint_name}` بسته شده است",
+                "برای ثبت تصمیم تازه با مدیر هماهنگ کنید",
+            ),
             code=CARRY_CLOSED,
             details={"sprint": sprint_name, "closed_at": record.get("closed_at")},
         )
     candidate = _candidate(record, task_id)
     if str(candidate.get("assignee")) != writer:
         raise TaskError(
-            f"{task_id} is not assigned to {writer}",
+            language.failure(
+                f"تسک `{task_id}` به `{writer}` سپرده نشده است",
+                "شناسه تسک را با `carry status` بررسی کنید",
+            ),
             code=CARRY_REPLY_INVALID,
             details={"task_id": task_id, "assignee": candidate.get("assignee")},
         )
@@ -932,19 +997,31 @@ def propose(
             )
         if not carry._is_half_step(float(proposed)) or float(proposed) <= 0:
             raise TaskError(
-                "--hours must be a positive multiple of 0.5",
+                language.failure(
+                    "ساعت پیشنهادی برای بازبینی انتقال عدد معتبری نیست",
+                    "یک عدد مثبت با گام 0.5 بفرستید؛ مقادیر مجاز: "
+                    f"{intake.ACCEPTED_HOURS}",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"hours": hours, "accepted": intake.ACCEPTED_HOURS},
             )
         if kind == "reduced" and float(proposed) >= float(last_known):
             raise TaskError(
-                f"reduced must be below the last known remaining ({carry.hours(last_known)})",
+                language.failure(
+                    f"`reduced` باید کمتر از آخرین مقدار `{task_id}` باشد "
+                    f"({carry.hours(last_known)})",
+                    "`valid` یا `extend` را با ساعت درست بفرستید",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"task_id": task_id, "hours": proposed, "last_known": last_known},
             )
         if kind == "extend" and float(proposed) <= float(last_known):
             raise TaskError(
-                f"extend must be above the last known remaining ({carry.hours(last_known)})",
+                language.failure(
+                    f"`extend` باید بیشتر از آخرین مقدار `{task_id}` باشد "
+                    f"({carry.hours(last_known)})",
+                    "`valid` یا `reduced` را با ساعت درست بفرستید",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"task_id": task_id, "hours": proposed, "last_known": last_known},
             )
@@ -952,7 +1029,10 @@ def propose(
         proposed = last_known
         if not str(note or "").strip():
             raise TaskError(
-                "a blocked proposal needs --note with the reason",
+                language.failure(
+                    f"پیشنهاد مسدود برای `{task_id}` دلیل ندارد",
+                    "دلیل مسدودی را با `--note` بفرستید",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"task_id": task_id},
             )
@@ -960,7 +1040,10 @@ def propose(
         proposed = last_known
         if not str(note or "").strip():
             raise TaskError(
-                "a scope_changed proposal needs --note describing the scope",
+                language.failure(
+                    f"پیشنهاد تغییر دامنه برای `{task_id}` یادداشت ندارد",
+                    "دامنه تازه را با `--note` بفرستید",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"task_id": task_id},
             )
@@ -975,7 +1058,7 @@ def propose(
         blocked_reason=str(note).strip() if kind == "blocked" else None,
         scope_note=str(note).strip() if kind == "scope_changed" else None,
         verbatim_reply=(
-            f"admin supplied: {kind}"
+            f"ثبت مدیر: {kind}"
             + (f" {carry.hours(proposed)}" if proposed is not None else "")
             + (f"; {str(note).strip()}" if note else "")
         ),
@@ -1252,7 +1335,10 @@ def decide(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint_name} yet",
+            language.failure(
+                f"برای `{sprint_name}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "path": str(path)},
         )
@@ -1260,7 +1346,10 @@ def decide(
     candidate = carry.candidate_for(record, task_id) or {}
     if proposal is None:
         raise TaskError(
-            f"{task_id} has no carry-over proposal to decide",
+            language.failure(
+                f"برای `{task_id}` پیشنهاد انتقالی برای تصمیم‌گیری نیست",
+                "پیشنهادها را با `carry status` ببینید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "task_id": task_id, "reason": "no_proposal"},
         )
@@ -1276,7 +1365,10 @@ def decide(
     )
     if record.get("review_missed_at"):
         raise TaskError(
-            "the carry-over review missed its two-working-day grace; no estimate change is allowed",
+            language.failure(
+                "مهلت دو روز کاری بازبینی انتقال گذشته است و تغییر برآورد پذیرفته نمی‌شود",
+                "برای تغییر دیرهنگام با مدیر هماهنگ کنید",
+            ),
             code=CARRY_CLOSED,
             details={
                 "sprint": sprint_name,
@@ -1286,7 +1378,10 @@ def decide(
         )
     if missed and str(proposal.get("decision") or "none") in ("none", "not_approved"):
         raise TaskError(
-            "the carry-over review missed its two-working-day grace; no estimate change is allowed",
+            language.failure(
+                "مهلت دو روز کاری بازبینی انتقال گذشته است و تغییر برآورد پذیرفته نمی‌شود",
+                "برای تغییر دیرهنگام با مدیر هماهنگ کنید",
+            ),
             code=CARRY_CLOSED,
             details={"sprint": sprint_name, "task_id": task_id, "missed": missed},
         )
@@ -1303,7 +1398,10 @@ def decide(
         winner = "none"
     if winner != "none":
         raise TaskError(
-            f"{task_id} already has a carry-over decision: {winner}",
+            language.failure(
+                f"برای `{task_id}` پیش‌تر تصمیم انتقال ثبت شده است (`{winner}`)",
+                "برای تصمیم تازه با مدیر هماهنگ کنید",
+            ),
             code="ALREADY_DECIDED",
             details={
                 "task_id": task_id,
@@ -1315,7 +1413,10 @@ def decide(
     version = str(proposal.get("proposal_version") or "")
     if base_revision is not None and str(base_revision) != version:
         raise TaskError(
-            "the carry-over proposal changed since you read it; re-read it and decide again",
+            language.failure(
+                "پیشنهاد انتقال پس از مطالعه شما تغییر کرده است",
+                "آن را دوباره بخوانید و تصمیم را تکرار کنید",
+            ),
             code=STALE_PROPOSAL,
             details={
                 "task_id": task_id,
@@ -1325,8 +1426,10 @@ def decide(
         )
     if str(proposal.get("kind")) in carry.REPORT_ONLY_KINDS and command in ("approve", "modify"):
         raise TaskError(
-            f"{task_id} is {proposal.get('kind')}, not an estimate edit; "
-            "cancel it if the work should not carry",
+            language.failure(
+                f"پیشنهاد `{task_id}` از نوع `{proposal.get('kind')}` است نه ویرایش برآورد",
+                "اگر کار نباید منتقل شود آن را لغو کنید",
+            ),
             code=CARRY_NOT_ESTIMATE,
             details={"task_id": task_id, "kind": proposal.get("kind")},
         )
@@ -1345,7 +1448,10 @@ def decide(
         value = float(_estimate_hours(context, hours))
         if value <= 0 or not carry._is_half_step(value):
             raise TaskError(
-                "--hours must be a positive multiple of 0.5",
+                language.failure(
+                    "ساعت تصمیم اصلاحی عدد معتبری نیست",
+                    "یک عدد مثبت با گام 0.5 بفرستید",
+                ),
                 code=CARRY_REPLY_INVALID,
                 details={"hours": hours},
             )
@@ -1360,7 +1466,10 @@ def decide(
 
     if effective is None:
         raise TaskError(
-            f"{task_id} has no known remaining hours; no decision can be recorded",
+            language.failure(
+                f"برای `{task_id}` ساعت باقی‌مانده‌ای ثبت نشده است",
+                "با مدیر هماهنگ کنید تا مقدار تسک در Jira اصلاح شود",
+            ),
             code=CARRY_REPLY_INVALID,
             details={"task_id": task_id},
         )
@@ -1452,7 +1561,7 @@ def decide(
                 task["updated_by"] = admin_name
                 jira = task.get("jira") if isinstance(task.get("jira"), dict) else {}
                 jira["pending_action"] = "cancel"
-                jira["cancel_reason"] = note or "scope changed; cancelled from the carry-over review"
+                jira["cancel_reason"] = note or "تغییر دامنه؛ از بازبینی انتقال لغو شد"
                 jira["gate_reason"] = None
                 task["jira"] = jira
             if not effective_dry_run:
@@ -1542,7 +1651,7 @@ def _apply_cancel_decision(
     """Post-approval cancellation through the one writer."""
     task_id = str(proposal.get("task_id"))
     developer = str(candidate.get("assignee") or "")
-    note = reason or "cancelled from the carry-over review"
+    note = reason or "از بازبینی انتقال لغو شد"
     if not developer:
         return {"status": "failed", "task_id": task_id, "reason": "needs_assignee"}
     found = _draft_task(vault, sprint, developer, task_id)
@@ -1749,7 +1858,10 @@ def apply(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint_name} yet",
+            language.failure(
+                f"برای `{sprint_name}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "path": str(path)},
         )
@@ -1790,7 +1902,10 @@ def apply(
     targets.sort(key=lambda item: str(item.get("task_id")))
     if task_id is not None and not targets:
         raise TaskError(
-            f"{task_id} has no approved or cancelled carry-over decision to apply",
+            language.failure(
+                f"برای `{task_id}` تصمیم تأییدشده یا لغوشده‌ای برای اعمال نیست",
+                "تصمیم‌ها را با `carry status` ببینید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "task_id": task_id},
         )
@@ -1801,7 +1916,10 @@ def apply(
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     warnings: list[str] = [] if not missed else [
-        "the two-working-day grace passed; unresolved proposals were recorded carry_review_missed"
+        language.failure(
+            "مهلت دو روز کاری بازبینی انتقال گذشت",
+            "تصمیم‌های ثبت‌نشده با `carry.review_missed` ثبت شدند؛ برای تغییر دیرهنگام با مدیر هماهنگ کنید",
+        )
     ]
     split: list[dict[str, Any]] = []
     draft_changes: dict[Path, dict[str, Any]] = {}
@@ -1839,7 +1957,7 @@ def apply(
                         "task_id": proposal.get("task_id"),
                         "deliverable": "jira_cancel",
                         "status": "failed",
-                        "fix": "retry `carry apply`; the decision is kept",
+                        "fix": "`carry apply` را دوباره اجرا کنید؛ تصمیم حفظ می‌شود",
                     }
                 )
             continue
@@ -1859,7 +1977,10 @@ def apply(
         remaining = carry.effective_remaining(proposal)
         if not isinstance(remaining, (int, float)) or isinstance(remaining, bool):
             proposal["apply_status"] = "failed"
-            proposal["last_error"] = "the proposal has no numeric remaining hours"
+            proposal["last_error"] = language.failure(
+                "این پیشنهاد ساعت باقی‌مانده عددی ندارد",
+                "مقدار تسک را در Jira بررسی کنید و پیشنهاد را دوباره ثبت کنید",
+            )
             failed.append(
                 {
                     "task_id": proposal.get("task_id"),
@@ -1926,7 +2047,7 @@ def apply(
                     "task_id": proposal.get("task_id"),
                     "deliverable": "jira",
                     "status": "failed",
-                    "fix": "retry `carry apply`; the decision is kept",
+                    "fix": "`carry apply` را دوباره اجرا کنید؛ تصمیم حفظ می‌شود",
                 }
             )
         if developer:
@@ -1977,7 +2098,11 @@ def apply(
                     )
                 )
                 warnings.append(
-                    f"Jira was updated but the successor Draft could not be saved: {exc}"
+                    language.failure(
+                        f"Jira was updated but the successor Draft could not be saved: {exc}",
+                        "پرونده‌های vault را بررسی کنید؛ همگام‌سازی بعدی این تغییر را کامل می‌کند",
+                        reader="operator",
+                    )
                 )
             if updated is not None:
                 applied[-1]["late"] = updated
@@ -1988,14 +2113,26 @@ def apply(
                 _save_draft(draft_path, metadata, actor=admin_name)
             except OSError as exc:
                 vault_sync_pending.append(str(draft_path))
-                warnings.append(f"Jira was updated but the Draft could not be saved: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"Jira was updated but the Draft could not be saved: {exc}",
+                        "پرونده‌های vault را بررسی کنید؛ همگام‌سازی بعدی این تغییر را کامل می‌کند",
+                        reader="operator",
+                    )
+                )
         record["vault_sync"] = "pending" if vault_sync_pending else None
         record["updated_at"] = at
         try:
             save_record(vault, sprint_name, record)
         except OSError as exc:
             vault_sync_pending.append(str(path))
-            warnings.append(f"Jira was updated but the carry record could not be saved: {exc}")
+            warnings.append(
+                language.failure(
+                    f"Jira was updated but the carry record could not be saved: {exc}",
+                    "پرونده‌های vault را بررسی کنید؛ همگام‌سازی بعدی این تغییر را کامل می‌کند",
+                    reader="operator",
+                )
+            )
 
     notifications = [
         {
@@ -2050,7 +2187,12 @@ def apply(
             warnings=warnings,
         )
     if failed:
-        warnings.append("some Jira carry-over updates failed; retry `carry apply`")
+        warnings.append(
+            language.failure(
+                "بخشی از به‌روزرسانی‌های انتقال در Jira ناموفق ماند",
+                "`carry apply` را دوباره اجرا کنید؛ تصمیم‌ها حفظ شده‌اند",
+            )
+        )
     return envelope.ok(
         f"{sprint_name}: {len(applied)} به‌روزرسانی انتقال اعمال شد، "
         f"{len(skipped)} رد شد، {len(failed)} ناموفق",
@@ -2181,7 +2323,10 @@ def import_carry(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint_name} yet",
+            language.failure(
+                f"برای `{sprint_name}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint_name, "path": str(path)},
         )
@@ -2483,7 +2628,10 @@ def status(
     record = load_record(path)
     if record is None:
         raise TaskError(
-            f"no carry-over review exists for {sprint!r} yet",
+            language.failure(
+                f"برای `{sprint}` هنوز بازبینی انتقالی باز نشده است",
+                "زمان باز شدن بازبینی را با `carry status` ببینید و اگر لازم است با مدیر هماهنگ کنید",
+            ),
             code=CARRY_NOT_FOUND,
             details={"sprint": sprint, "path": str(path)},
         )

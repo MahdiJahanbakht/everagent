@@ -438,7 +438,12 @@ def build_candidates(
     for issue in issues:
         key = issue_key(issue)
         if not key:
-            warnings.append("a Jira search result had no key and was ignored")
+            warnings.append(
+                language.failure(
+                    "یکی از نتیجه‌های جست‌وجوی Jira کلید نداشت و نادیده گرفته شد",
+                    "جست‌وجوی Jira را بررسی کنید یا با مدیر سیستم هماهنگ کنید",
+                )
+            )
             continue
         if is_done(issue):
             unmatched.append(
@@ -479,7 +484,12 @@ def build_candidates(
                 )
             continue
         if key.upper() in seen:
-            warnings.append(f"{key} appeared more than once in the Jira page set")
+            warnings.append(
+                language.failure(
+                    f"کلید `{key}` بیش از یک بار در صفحه‌های Jira آمد",
+                    "جست‌وجوی Jira را بررسی کنید یا با مدیر سیستم هماهنگ کنید",
+                )
+            )
             continue
         seen.add(key.upper())
         candidates.append(
@@ -577,12 +587,16 @@ def _parse_body(
 ) -> tuple[ParsedReply | None, str | None]:
     last_known = _number(candidate.get("last_known_remaining"))
     if last_known is None:
-        return None, f"{candidate.get('task_id')}: the task has no known remaining hours"
+        return None, language.failure(
+            f"برای `{candidate.get('task_id')}` ساعت باقی‌مانده‌ای ثبت نشده است",
+            "با مدیر هماهنگ کنید تا مقدار تسک در Jira اصلاح شود",
+        )
 
     clauses = [clause.strip() for clause in body.split(";") if clause.strip()]
     if not clauses:
-        return None, (
-            f"{candidate.get('task_id')}: the reply is empty; use `{REPLY_FORM}`"
+        return None, language.failure(
+            f"پاسخ برای `{candidate.get('task_id')}` خالی است",
+            f"دست‌کم یک بند به شکل `{REPLY_FORM}` بفرستید",
         )
 
     requested: float | None = None
@@ -594,30 +608,41 @@ def _parse_body(
         match = _HOURS_CLAUSE.match(clause)
         if match:
             if kind is not None or requested is not None:
-                return None, f"{candidate.get('task_id')}: more than one remain clause"
+                return None, language.failure(
+                    f"برای `{candidate.get('task_id')}` بیش از یک بند ساعت آمده است",
+                    f"فقط یک بند ساعت با شکل `{REPLY_FORM}` بفرستید",
+                )
             requested = _hours_value(match.group("hours"), hours_per_day=hours_per_day)
             kind = match.group("kind").lower()
             if requested is None:
-                return None, (
-                    f"{candidate.get('task_id')}: hours must be a positive multiple of "
-                    f"0.5; accepted: {intake.ACCEPTED_HOURS}"
+                return None, language.failure(
+                    f"ساعت در پاسخ `{candidate.get('task_id')}` عدد معتبری نیست",
+                    "یک عدد مثبت با گام 0.5 بفرستید؛ مقادیر مجاز: "
+                    f"{intake.ACCEPTED_HOURS}",
                 )
             continue
         match = _KIND_HOURS_CLAUSE.match(clause)
         if match:
             if kind is not None or requested is not None:
-                return None, f"{candidate.get('task_id')}: more than one remain clause"
+                return None, language.failure(
+                    f"برای `{candidate.get('task_id')}` بیش از یک بند ساعت آمده است",
+                    f"فقط یک بند ساعت با شکل `{REPLY_FORM}` بفرستید",
+                )
             requested = _hours_value(match.group("hours"), hours_per_day=hours_per_day)
             kind = match.group("kind").lower()
             if requested is None:
-                return None, (
-                    f"{candidate.get('task_id')}: hours must be a positive multiple of "
-                    f"0.5; accepted: {intake.ACCEPTED_HOURS}"
+                return None, language.failure(
+                    f"ساعت در پاسخ `{candidate.get('task_id')}` عدد معتبری نیست",
+                    "یک عدد مثبت با گام 0.5 بفرستید؛ مقادیر مجاز: "
+                    f"{intake.ACCEPTED_HOURS}",
                 )
             continue
         if _VALID_CLAUSE.match(clause):
             if kind is not None:
-                return None, f"{candidate.get('task_id')}: more than one remain clause"
+                return None, language.failure(
+                    f"برای `{candidate.get('task_id')}` بیش از یک بند ساعت آمده است",
+                    f"فقط یک بند ساعت با شکل `{REPLY_FORM}` بفرستید",
+                )
             kind = "valid"
             continue
         match = _DONE_CLAUSE.match(clause)
@@ -632,58 +657,72 @@ def _parse_body(
         if match:
             scope = match.group("note").strip()
             continue
-        return None, (
-            f"{candidate.get('task_id')}: unrecognised clause {clause!r}; "
-            f"use `{REPLY_FORM}`"
+        return None, language.failure(
+            f"بند «{clause}» در پاسخ `{candidate.get('task_id')}` شناخته نشد",
+            f"از شکل `{REPLY_FORM}` استفاده کنید",
         )
 
     if kind is None:
         if blocked and scope:
-            return None, (
-                f"{candidate.get('task_id')}: a reply is blocked or scope changed, not both"
+            return None, language.failure(
+                f"در پاسخ `{candidate.get('task_id')}` هم مسدودی و هم تغییر دامنه آمده است",
+                "فقط یکی از `blocked` یا `scope` را بفرستید",
             )
         if blocked:
             kind = "blocked"
         elif scope:
             kind = "scope_changed"
         else:
-            return None, (
-                f"{candidate.get('task_id')}: start with `{REPLY_FORM}`"
+            return None, language.failure(
+                f"نوع پاسخ `{candidate.get('task_id')}` روشن نیست",
+                f"هر بند را با یکی از شکل‌های `{REPLY_FORM}` شروع کنید",
             )
 
     if kind == "valid":
         if requested is not None and abs(float(requested) - float(last_known)) > _EPSILON:
-            return None, (
-                f"{candidate.get('task_id')}: valid keeps the last known remaining "
-                f"({hours(last_known)}); use reduced or extend for a change"
+            return None, language.failure(
+                f"`valid` برای `{candidate.get('task_id')}` ساعت را تغییر نمی‌دهد",
+                "برای تغییر، `reduced` یا `extend` را با ساعت تازه بفرستید؛ "
+                f"آخرین مقدار {hours(last_known)} است",
             )
         proposed = last_known
     elif kind == "reduced":
         assert requested is not None
         if requested >= float(last_known):
-            return None, (
-                f"{candidate.get('task_id')}: reduced must be below the last known "
-                f"remaining ({hours(last_known)}); use valid or extend"
+            return None, language.failure(
+                f"`reduced` باید کمتر از آخرین مقدار `{candidate.get('task_id')}` باشد "
+                f"({hours(last_known)})",
+                "`valid` یا `extend` را بفرستید",
             )
         proposed = _number(requested)
     elif kind == "extend":
         assert requested is not None
         if requested <= float(last_known):
-            return None, (
-                f"{candidate.get('task_id')}: extend must be above the last known "
-                f"remaining ({hours(last_known)}); use valid or reduced"
+            return None, language.failure(
+                f"`extend` باید بیشتر از آخرین مقدار `{candidate.get('task_id')}` باشد "
+                f"({hours(last_known)})",
+                "`valid` یا `reduced` را بفرستید",
             )
         proposed = _number(requested)
     elif kind == "blocked":
         proposed = last_known
         if not blocked:
-            return None, f"{candidate.get('task_id')}: blocked needs a reason"
+            return None, language.failure(
+                f"پیشنهاد مسدود برای `{candidate.get('task_id')}` دلیل ندارد",
+                "دلیل مسدودی را به شکل `blocked <reason>` بفرستید",
+            )
     elif kind == "scope_changed":
         proposed = last_known
         if not scope:
-            return None, f"{candidate.get('task_id')}: scope needs a note"
+            return None, language.failure(
+                f"تغییر دامنه برای `{candidate.get('task_id')}` یادداشت ندارد",
+                "دامنه تازه را به شکل `scope <note>` بفرستید",
+            )
     else:  # pragma: no cover - the parser only produces known kinds
-        return None, f"{candidate.get('task_id')}: unknown kind {kind!r}"
+        return None, language.failure(
+            f"نوع پاسخ `{kind}` برای `{candidate.get('task_id')}` شناخته نشد",
+            f"پاسخ را با شکل `{REPLY_FORM}` دوباره بفرستید",
+        )
 
     return (
         ParsedReply(
@@ -715,7 +754,12 @@ def parse_reply(
     result = ParseResult()
     text = str(reply or "").strip()
     if not text:
-        result.errors.append(f"the reply is empty; use `{REPLY_FORM}`")
+        result.errors.append(
+            language.failure(
+                "پاسخ خالی است",
+                f"با شکل `{REPLY_FORM}` پاسخ بدهید",
+            )
+        )
         return result
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     seen: set[str] = set()
@@ -733,8 +777,10 @@ def parse_reply(
                 body = line
             else:
                 result.errors.append(
-                    "could not tell which task the reply belongs to; start each line "
-                    "with the task id or Jira key"
+                    language.failure(
+                        "نمی‌توانم تشخیص دهم این پاسخ به کدام تسک مربوط است",
+                        "هر خط را با شناسه تسک یا کلید Jira شروع کنید",
+                    )
                 )
                 continue
         parsed, error = _parse_body(
@@ -746,7 +792,10 @@ def parse_reply(
         assert parsed is not None
         if parsed.task_id in seen:
             result.errors.append(
-                f"{parsed.task_id}: the reply mentions the same task twice"
+                language.failure(
+                    f"در پاسخ، تسک `{parsed.task_id}` دو بار آمده است",
+                    "برای هر تسک فقط یک بند بفرستید",
+                )
             )
             continue
         seen.add(parsed.task_id)
@@ -833,7 +882,10 @@ def upsert_proposal(
             continue
         if str(existing.get("decision") or "none") != "none":
             raise ValueError(
-                f"{proposal.get('task_id')} already has a decision and cannot be corrected"
+                language.failure(
+                    f"`{proposal.get('task_id')}` پیش‌تر تصمیم گرفته شده و اصلاح نمی‌شود",
+                    "تصمیم تازه‌ای ثبت کنید یا با مدیر هماهنگ کنید",
+                )
             )
         proposals[index] = dict(proposal)
         return dict(proposal)

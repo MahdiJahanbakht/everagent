@@ -167,7 +167,13 @@ def _registry_cli(args: Sequence[str], registry: Path, *, timezone_name_value: s
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise TaskError(
-            f"the sprint registry tick failed: {result.stderr.strip() or result.stdout.strip()}",
+            language.failure(
+                "the sprint registry tick failed: "
+                f"{result.stderr.strip() or result.stdout.strip()}",
+                "رجیستری اسپرینت و اسکریپت `sprint_state.py` را بررسی کنید؛ "
+                "این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="REGISTRY_TICK_FAILED",
             details={"registry": str(registry), "returncode": result.returncode},
         )
@@ -175,7 +181,11 @@ def _registry_cli(args: Sequence[str], registry: Path, *, timezone_name_value: s
         payload = json.loads(result.stdout)
     except ValueError as exc:
         raise TaskError(
-            "the sprint registry tick returned no JSON",
+            language.failure(
+                "the sprint registry tick returned no JSON",
+                "خروجی `sprint_state.py` را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="REGISTRY_TICK_FAILED",
             details={"registry": str(registry)},
         ) from exc
@@ -299,7 +309,11 @@ def _jira_board_module() -> Any:
     spec = importlib.util.spec_from_file_location("nabat_sprint_jira_board", path)
     if spec is None or spec.loader is None:
         raise TaskError(
-            "the Jira board helper is missing",
+            language.failure(
+                "the Jira board helper is missing",
+                "نصب ایمیج را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="JIRA_MIGRATION_FAILED",
             details={"path": str(path)},
         )
@@ -325,7 +339,11 @@ def _jira_date(day: Any, zone: Any) -> str:
     value = _sprint_date(day)
     if value is None:
         raise TaskError(
-            "the sprint has an invalid date for the Jira sprint",
+            language.failure(
+                "the sprint has an invalid date for the Jira sprint",
+                "تاریخ‌های رجیستری اسپرینت را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="JIRA_MIGRATION_FAILED",
             details={"date": day},
         )
@@ -501,7 +519,11 @@ def migrate_sprint(
             sprint_id = _document_id(created)
             if not sprint_id:
                 raise TaskError(
-                    "Jira created no sprint id",
+                    language.failure(
+                        "Jira created no sprint id",
+                        "اتصال و دسترسی Jira را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                        reader="operator",
+                    ),
                     code="JIRA_MIGRATION_FAILED",
                     details={"sprint": name},
                 )
@@ -755,7 +777,13 @@ def retry_writes(
                 }
             )
         except TaskError as exc:
-            warnings.append(f"{name}: writer retry failed ({exc.message})")
+            warnings.append(
+                language.failure(
+                    f"{name}: writer retry failed ({exc.message})",
+                    "نوشتن Jira را در تیک بعدی دوباره بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                    reader="operator",
+                )
+            )
     return results, warnings
 
 
@@ -984,7 +1012,7 @@ def _join_failure_anomalies(env: Mapping[str, str] | None) -> list[dict[str, Any
             {
                 "type": "team_channel_unavailable",
                 "sprint": None,
-                "message": f"کانال تیم «{channel}» در دسترس نیست ({failure.get('error') or 'join failed'})",
+                "message": f"کانال تیم «{channel}» در دسترس نیست ({failure.get('error') or 'پیوستن ناموفق بود'})",
                 "next": "ادمین باید عضویت ربات و `MM_TEAM_CHANNEL` را بررسی کند؛ هیچ پستی جایگزین نمی‌شود",
             }
         )
@@ -1042,7 +1070,14 @@ def announce(
                 handled.add((str(new_live.get("name")), "start"))
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
-                warnings.append(f"rollover announcement failed: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"the rollover announcement failed: {exc}",
+                        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+                        "تیک بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
+                )
                 item["admins_notified"] = _dm_admins_about_team(
                     transport,
                     rbac.admins(dict(env) if env is not None else None),
@@ -1062,7 +1097,14 @@ def announce(
                     dm["message_id"] = post.get("id")
                 except mattermost.MattermostUnavailable as exc:
                     dm.update(status="failed", error=str(exc))
-                    warnings.append(f"rollover DM to {admin} failed: {exc}")
+                    warnings.append(
+                        language.failure(
+                            f"rollover DM to {admin} failed: {exc}",
+                            "پنجره پیام خصوصی و اتصال Mattermost را بررسی کنید؛ "
+                            "این خطا را به مدیر سیستم بگویید",
+                            reader="operator",
+                        )
+                    )
             dms.append(dm)
         item["admins"] = dms
         plan.append(item)
@@ -1098,7 +1140,14 @@ def announce(
                 _mark_announced(registry, live.get("number"), event, tz_name)
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
-                warnings.append(f"{event} announcement for {name} failed: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"{event} announcement for {name} failed: {exc}",
+                        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+                        "تیک بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
+                )
                 item["admins_notified"] = _dm_admins_about_team(
                     transport,
                     rbac.admins(dict(env) if env is not None else None),
@@ -1436,7 +1485,7 @@ def _run_locked(
             if closed is not None:
                 carry_closed.append(closed)
         except TaskError as exc:
-            warnings.append(f"{name}: carry close failed ({exc.message})")
+            warnings.append(f"{name}: بستن بازبینی انتقال ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "carry_close_failed",
@@ -1456,7 +1505,7 @@ def _run_locked(
             if expired is not None:
                 reviews_expired.append(expired)
         except TaskError as exc:
-            warnings.append(f"{name}: review expiry failed ({exc.message})")
+            warnings.append(f"{name}: بستن بازبینی منقضی ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "review_expire_failed",
@@ -1480,7 +1529,7 @@ def _run_locked(
                 )
             )
         except TaskError as exc:
-            warnings.append(f"{name}: contest expiry failed ({exc.message})")
+            warnings.append(f"{name}: انقضای اعتراض ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "contest_expire_failed",
@@ -1565,7 +1614,7 @@ def _run_locked(
                     }
                 )
             except TaskError as exc:
-                warnings.append(f"{name}: writer failed ({exc.message})")
+                warnings.append(f"{name}: نوشتن تسک ناموفق ماند؛ {exc.message}")
                 extra_anomalies.append(
                     {
                         "type": "writer_failed",
@@ -1592,7 +1641,7 @@ def _run_locked(
         )
         warnings.extend(nudge_warnings)
     except TaskError as exc:
-        warnings.append(f"awaiting-consent nudge failed ({exc.message})")
+        warnings.append(f"یادآوری تأیید مسئول ناموفق ماند؛ {exc.message}")
         extra_anomalies.append(
             {
                 "type": "awaiting_consent_failed",
@@ -1619,7 +1668,7 @@ def _run_locked(
             if imported is not None:
                 carry_imports.append(imported)
         except TaskError as exc:
-            warnings.append(f"{name}: carry import failed ({exc.message})")
+            warnings.append(f"{name}: ورود تسک‌های منتقل‌شده ناموفق ماند؛ {exc.message}")
             _mark_import_failure(vault, name, exc.message)
             extra_anomalies.append(
                 {
@@ -1646,7 +1695,7 @@ def _run_locked(
             )
             warnings.extend(announce_warnings)
         except TaskError as exc:
-            warnings.append(f"announcements failed: {exc.message}")
+            warnings.append(f"ارسال اعلان‌ها ناموفق ماند: {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "announcement_failed",
@@ -1675,7 +1724,7 @@ def _run_locked(
         except TaskError as exc:
             if exc.code == "SNAPSHOT_ALREADY_WRITTEN":
                 continue
-            warnings.append(f"{name}: metrics snapshot failed ({exc.message})")
+            warnings.append(f"{name}: ثبت تصویر متریک ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "metrics_snapshot_failed",
@@ -1721,9 +1770,9 @@ def _run_locked(
                 env=env,
             )
             if any(dm.get("status") == "failed" for dm in join_dms):
-                warnings.append("a team-channel failure DM could not be delivered")
+                warnings.append("پیام خصوصی خطای کانال تیم ارسال نشد")
         if anomaly_post.get("status") == "failed":
-            warnings.append(f"anomaly post failed: {anomaly_post.get('error')}")
+            warnings.append(f"ارسال اعلان ایرادها ناموفق ماند: {anomaly_post.get('error')}")
             extra_anomalies.append(
                 {
                     "type": "anomaly_post_failed",
@@ -1806,12 +1855,12 @@ def _run_locked(
     try:
         write_state(vault, state)
     except OSError as exc:
-        warnings.append(f"the scheduler state file was not written ({exc})")
+        warnings.append(f"پرونده وضعیت زمان‌بند نوشته نشد ({exc})")
     data["state"] = state
     data["commit"] = commit_tick(vault, now=now)
     if data["commit"].get("status") == "failed" or data["commit"].get("push") == "failed":
         warnings.append(
-            "the tick commit/push failed; the vault change is local and the next tick retries"
+            "کامیت یا پوش تیک ناموفق ماند؛ تغییر vault محلی است و تیک بعدی دوباره تلاش می‌کند"
         )
     return data
 
