@@ -278,6 +278,21 @@ The private per-developer append-only event log at `02_Daily_Reports/team-metric
 _Persian_: دفتر متریک
 _Avoid_: analytics, dashboard
 
+**Series point**:
+One append-only row per person per closed sprint, holding planned and done counts, committed and delivered hours, merged MRs and two process counts; it survives event pruning so the growth ladder can be derived later.
+_Persian_: نقطه سری
+_Avoid_: score, history
+
+**Team digest**:
+The town-square message carrying sprint identity and aggregate team totals only, above a floor of three active developers, with no name, ranking, sub-group count or vault reference.
+_Persian_: خلاصه تیمی
+_Avoid_: scoreboard, report card
+
+**Leadership digest**:
+The admin-only metrics section: team totals and the full per-developer table ordered by username, with no delta, ranking or "who improved" line.
+_Persian_: خلاصه مدیریتی
+_Avoid_: leaderboard, performance review
+
 **Fault**:
 A repeated process pattern proposed privately to managers and recorded only with their decision; never a public call-out.
 _Persian_: ایراد
