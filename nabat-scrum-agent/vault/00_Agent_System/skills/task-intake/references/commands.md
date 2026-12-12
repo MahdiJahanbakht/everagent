@@ -50,7 +50,8 @@ refused with one clarifying question.
 | Accept a peer request | `request accept --sprint "<Sprint name>" --request-id <creator-Rn> --actor <sender>` |
 | Counter a peer request once | `request counter --sprint "<Sprint name>" --request-id <id> [--hours <n>] [--scope-note "<note>"] --actor <sender>` |
 | Accept the counter | `request accept-counter --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
-| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
+| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --reason-code capacity\|conflict\|skills\|scope_unclear\|other [--note "<private note>"] --actor <sender>` |
+| Contest a decline (creator or admin) | `request contest --sprint "<Sprint name>" --request-id <id> --reason "<why>" --actor <sender>` |
 | Ask the creator a question | `request question --sprint "<Sprint name>" --request-id <id> --question "<text>" --actor <sender>` |
 | Withdraw my request | `request withdraw --sprint "<Sprint name>" --request-id <id> [--reason "<why>"] --actor <sender>` |
 | Read one request | `request status --sprint "<Sprint name>" --request-id <id> --actor <sender>` |

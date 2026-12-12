@@ -89,6 +89,8 @@ conversation or copied from configuration.
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Propose work to a peer | `request create --sprint "<Sprint name>" --developer <sender> --target <username> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n> --actor <sender>` |
+| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --reason-code <capacity\|conflict\|skills\|scope_unclear\|other> [--note "<note>"] --actor <sender>` |
+| Contest a decline | `request contest --sprint "<Sprint name>" --request-id <id> --reason "<why>" --actor <sender>` |
 | Confirm a seeded task | `task confirm --sprint "<Sprint name>" --developer <sender> --task-id <id> --actor <sender>` |
 | Read my metrics | `my metrics --actor <sender> [--last 3] [--json]` |
 

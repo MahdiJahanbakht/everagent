@@ -29,6 +29,7 @@ conversation.
 | Exempt a developer with a reason | `review exempt --sprint "<Sprint name>" --admin <admin> --developer <dev> --reason "<why>"` |
 | Expire undecided batches at close (scheduler) | `review expire --sprint "<Sprint name>" [--now <ISO>] [--dry-run]` |
 | Override a missed peer deadline | `request override --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>" [--base-revision <n>] [--dry-run]` |
+| Uphold a contested decline | `request uphold --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>" [--dry-run]` |
 | Assign work directly to a developer | `task assign --sprint "<Sprint name>" --admin <admin> --assignee <dev> --title "<title>" --cause "<why>" --proposed-solution "<how>" --criterion "<one criterion>" [--criterion "..."] --hours <n> [--now <ISO>] [--dry-run]` |
 | Extend a missed peer deadline once | `request extend --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> [--dry-run]` |
 | Cancel an escalated peer request | `request cancel --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>" [--dry-run]` |

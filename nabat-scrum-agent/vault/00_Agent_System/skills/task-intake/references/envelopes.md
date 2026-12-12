@@ -68,8 +68,9 @@
 - `TASK_INCOMPLETE` — a manager-seeded task still needs fields. Relay
   `details.missing_fields` and ask the first one; the task stays `drafting` and
   is not confirmed until it is complete.
-- `ASSIGNMENT_DECLINED` — this assignee declined this exact content in this
-  sprint. Do not re-create it; offer different content or another assignee.
+- `ASSIGNMENT_DECLINED` — this person declined this exact content in this
+  sprint, as an assigned task or as a peer request (`details.refused_source`).
+  Do not re-create it; offer different content or another assignee.
 - `TEMPLATE_NOT_COLLECTING` — only a collecting template buffer can be reset.
 - `REQUEST_NOT_FOUND` — the request id is malformed or is not in the creator's
   Draft for that sprint. Run `request status` with the id from the DM; never
@@ -91,8 +92,24 @@
   be withdrawn or changed as a proposal.
 - `REQUEST_ALREADY_COUNTERED` — one counter per request; the creator must
   accept it or withdraw.
-- `REQUEST_DECLINED_BEFORE` — this target already declined the same work this
-  sprint. Do not send it again; offer different content or another target.
+- `REQUEST_DECLINED_BEFORE` — this person already declined the same work this
+  sprint, as a peer request or as an assigned task (`details.refused_source`
+  says which). Do not send it again; offer different content or another target.
+- `REQUEST_DECLINE_REASON_REQUIRED` — a peer decline needs `--reason-code` from
+  the closed catalogue. Ask the target which one fits and send it with
+  `details.field`; do not guess.
+- `REQUEST_DECLINE_REASON_UNKNOWN` — the code is not in the catalogue.
+  `details.accepted` lists the six accepted values; ask once more.
+- `REQUEST_NOT_CONTESTABLE` — the request is not a fresh, banded decline with an
+  open window, or its one contest already has an outcome. Do not retry the
+  contest; read `request status`.
+- `REQUEST_CONTEST_WINDOW_CLOSED` — the one-working-day contest window passed.
+  The decline is final; a materially revised ask is a new request.
+- `REQUEST_NOT_EXTENDABLE_AFTER_DECLINE` — a declined request, or an escalation
+  sourced from a decline, is never extended. Offer a new, revised request.
+- `REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON` — the decline's band is `wrong_ask`
+  and the target must not be forced; `details.reason_band` names it. Use
+  `request uphold` or tell the creator to revise the ask.
 - `REQUEST_EXPIRED` — the creator's counter reply window passed and the request
   is cancelled with `creator_no_response`. Do not reopen it.
   An ingested plan is the record; do not offer reset as an undo.

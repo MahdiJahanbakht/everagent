@@ -70,6 +70,16 @@
   it before the sweep escalates it.
 - `REQUEST_ALREADY_EXTENDED` — a peer deadline is extended exactly once. Decide
   override or cancel instead; never edit `deadline_at` by hand.
+- `REQUEST_NOT_EXTENDABLE_AFTER_DECLINE` — the request was declined, or the
+  escalation was sourced from a decline. Extending a "no" is meaningless; a
+  materially revised ask is a new request.
+- `REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON` — the target's decline band is
+  `wrong_ask` (`details.reason_band`), so override is refused. Use
+  `request uphold` or tell the creator to revise the ask.
+- `REQUEST_NOT_CONTESTABLE` — no fresh, banded decline with an open window is
+  waiting, or its one contest already has an outcome. Read `request status`.
+- `REQUEST_CONTEST_WINDOW_CLOSED` — the one-working-day contest window passed;
+  the decline is final and unappealable.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
 - `CARRY_NOT_FOUND` — no carry-over review exists for the closing sprint yet.
   Run `carry open` on the scheduled working day; do not create the file by hand.

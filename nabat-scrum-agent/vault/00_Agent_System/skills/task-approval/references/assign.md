@@ -50,7 +50,9 @@ assignee confirms again. Do not reopen a review batch or re-run `task assign`.
 **Decline.** `task decline --reason "<why>"` is terminal: the task becomes
 `cancelled` with `assignee_confirmation.state: declined`, and the audit records
 `assignee_declined: <reason>`. The manager is notified privately. The same
-content cannot be created again for that assignee in that sprint;
-`task assign` returns `ASSIGNMENT_DECLINED` with the declined task id. Offer
-different content or a different assignee. A decline is not overridable and is
-never shown in a team channel.
+content cannot be created again for that assignee in that sprint, through
+either door: the refusal is written to the sprint's one refusal ledger
+(`planning/refusals.yaml`) by normalised content, so `task assign` returns
+`ASSIGNMENT_DECLINED` and a peer `request create` returns
+`REQUEST_DECLINED_BEFORE`. Offer different content or a different assignee. A
+task decline is not overridable and is never shown in a team channel.

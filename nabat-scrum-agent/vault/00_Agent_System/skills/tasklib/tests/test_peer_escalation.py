@@ -542,6 +542,8 @@ class OverrideTest(PeerEscalationHarness):
             SPRINT,
             "--request-id",
             "jane.doe-R1",
+            "--reason-code",
+            "capacity",
             "--actor",
             TARGET,
             "--now",
@@ -956,3 +958,339 @@ class ExtendAndCancelTest(PeerEscalationHarness):
         self.assertEqual(self.request()["state"], "escalated")
         target_metadata, _body = self.read_draft(SPRINT, TARGET)
         self.assertEqual(len(target_metadata["tasks"]), 1)
+
+
+# ── Decline catalogue and the one-day contest path ──────────────────────────
+
+CONTEST_DEADLINE = "2026-12-06T17:00:00+03:30"  # Sunday, Jane's window close
+
+
+class DeclineContestHarness(PeerEscalationHarness):
+    def decline(self, request_id="jane.doe-R1", *, code="capacity", note=None, now=NOW):
+        extra = ["--reason-code", code]
+        if note:
+            extra.extend(["--note", note])
+        return self.ok(
+            "request",
+            "decline",
+            "--sprint",
+            SPRINT,
+            "--request-id",
+            request_id,
+            *extra,
+            "--actor",
+            TARGET,
+            "--now",
+            now,
+            env=self.env(),
+        )
+
+    def contest(self, request_id="jane.doe-R1", *, reason="This is the right ask", actor=DEVELOPER, now=NOW, env=None):
+        return self.ok(
+            "request",
+            "contest",
+            "--sprint",
+            SPRINT,
+            "--request-id",
+            request_id,
+            "--reason",
+            reason,
+            "--actor",
+            actor,
+            "--now",
+            now,
+            env=env or self.env(),
+        )
+
+    def uphold(self, request_id="jane.doe-R1", *, reason="The decline was right", admin=ADMIN):
+        return self.ok(
+            "request",
+            "uphold",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            admin,
+            "--request-id",
+            request_id,
+            "--reason",
+            reason,
+            env=self.env(),
+        )
+
+    def target_declines(self, request_id="jane.doe-R1"):
+        metadata, _body = self.read_draft(SPRINT, TARGET)
+        return [
+            item
+            for item in metadata.get("peer_declines") or []
+            if item.get("request_id") == request_id
+        ]
+
+
+class ContestWindowTest(DeclineContestHarness):
+    def test_a_contest_inside_the_window_reopens_the_escalation_with_the_case(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline(note="Two rewrites landed this sprint")
+
+        payload = self.contest(now="2026-12-05T12:05:00+03:30")
+        request = self.request()
+        self.assertEqual(request["state"], "escalated")
+        self.assertEqual(request["escalation_source"], "declined")
+        self.assertEqual(request["contest"]["outcome"], "pending")
+        self.assertEqual(request["contest"]["by"], DEVELOPER)
+        self.assertEqual(payload["data"]["delivery"]["admins"], [ADMIN])
+
+        self.sweep_ok("2026-12-05T12:06:00+03:30")
+        posts = [
+            post
+            for post in self.dm_history(ADMIN)
+            if "اعتراض" in post["message"]
+        ]
+        self.assertEqual(len(posts), 1, posts)
+        message = posts[0]["message"]
+        self.assertIn("jane.doe-R1", message)
+        self.assertIn("capacity", message)          # the exact code
+        self.assertIn("Two rewrites", message)      # the note
+        self.assertIn("not_now", message)           # the band
+        self.assertIn("مهلت اعتراض", message)
+        self.assertIn("request override", message)
+        self.assertIn("request uphold", message)
+        self.assertIn("تمدید", message)
+
+        # The target is never told they were contested.
+        target_messages = [post["message"] for post in self.dm_history(TARGET)]
+        self.assertTrue(all("اعتراض" not in item for item in target_messages), target_messages)
+        self.assertEqual(self.team_posts(), [])
+        target_view = self.ok(
+            "request", "status", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--actor", TARGET, "--now", "2026-12-05T12:07:00+03:30", env=self.env(),
+        )
+        self.assertIsNone(target_view["data"]["request"]["contest"])
+
+    def test_a_bare_decline_does_not_escalate_or_dm_admins(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+
+        self.sweep_ok("2026-12-06T12:00:00+03:30")
+
+        self.assertEqual(self.request()["state"], "target_declined")
+        self.assertIsNone(self.request().get("escalation_source"))
+        escalations = [
+            post
+            for post in self.dm_history(ADMIN)
+            if ":peer_escalation:" in post["message"]
+        ]
+        self.assertEqual(escalations, [])
+
+    def test_the_unique_contest_refuses_after_the_window_with_a_named_code(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+
+        # The window is the close of the next working day's window: Sunday 17:00.
+        self.decline(now="2026-12-05T12:00:00+03:30")
+        self.contest(now="2026-12-06T11:00:00+03:30")
+        self.assertEqual(self.request()["state"], "escalated")
+
+        self.create_request(title="A second piece of work")
+        self.decline("jane.doe-R2", now="2026-12-05T12:30:00+03:30")
+        payload = self.fail(
+            "REQUEST_CONTEST_WINDOW_CLOSED",
+            "request", "contest", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R2", "--reason", "Too late",
+            "--actor", DEVELOPER, "--now", "2026-12-06T17:00:01+03:30",
+            env=self.env(),
+        )
+        self.assertEqual(
+            payload["details"]["contest_deadline"], CONTEST_DEADLINE
+        )
+
+        self.create_request(title="A third piece of work")
+        self.decline("jane.doe-R3", now="2026-12-05T12:40:00+03:30")
+        inside = self.contest(
+            "jane.doe-R3", now="2026-12-06T16:59:59+03:30"
+        )
+        self.assertEqual(inside["data"]["request"]["state"], "escalated")
+
+    def test_an_admin_may_contest_on_the_creators_behalf_and_the_target_may_not(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+
+        self.fail(
+            "UNAUTHORIZED",
+            "request", "contest", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R1", "--reason", "My own call",
+            "--actor", TARGET, "--now", "2026-12-05T12:05:00+03:30",
+            env=self.env(),
+        )
+        self.assertEqual(self.request()["state"], "target_declined")
+
+        payload = self.contest(
+            actor=ADMIN, reason="The band looks wrong", now="2026-12-05T12:06:00+03:30"
+        )
+        self.assertEqual(payload["data"]["request"]["contest"]["by"], ADMIN)
+        self.assertEqual(self.request()["state"], "escalated")
+
+    def test_a_second_contest_is_refused(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+        self.contest()
+
+        self.fail(
+            "REQUEST_NOT_CONTESTABLE",
+            "request", "contest", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R1", "--reason", "Again",
+            "--actor", DEVELOPER, "--now", "2026-12-05T12:06:00+03:30",
+            env=self.env(),
+        )
+
+
+class ContestDecisionTest(DeclineContestHarness):
+    def test_uphold_makes_the_decline_final_and_tells_the_creator(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+        self.contest()
+
+        before = len(self.dm_history(DEVELOPER))
+        payload = self.uphold()
+        request = self.request()
+        self.assertEqual(request["state"], "target_declined")
+        self.assertEqual(request["contest"]["outcome"], "upheld")
+        self.assertEqual(request["contest"]["decided_by"], ADMIN)
+        self.assertIs(request["decline"]["appealable"], False)
+        self.assertEqual(len(self.dm_history(DEVELOPER)), before + 1)
+        self.assertIn("به قوت خود می‌ماند", self.dm_history(DEVELOPER)[-1]["message"])
+        self.assertEqual(payload["data"]["request"]["decline"]["reason_band"], "not_now")
+
+        self.fail(
+            "ALREADY_DECIDED",
+            "request", "override", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R1", "--reason", "Too late now",
+            env=self.env(),
+        )
+        self.fail(
+            "ALREADY_DECIDED",
+            "request", "decline", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--reason-code", "capacity", "--actor", TARGET, env=self.env(),
+        )
+
+    def test_wrong_ask_blocks_override_but_not_now_allows_it(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+
+        self.create_request(title="Write the billing retry policy")
+        self.decline(code="scope_unclear")
+        self.contest()
+        payload = self.fail(
+            "REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON",
+            "request", "override", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R1", "--reason", "We need it anyway",
+            env=self.env(),
+        )
+        self.assertEqual(payload["details"]["reason_band"], "wrong_ask")
+        self.assertEqual(self.request()["state"], "escalated")
+
+        self.create_request(title="Document the invoicing webhook")
+        self.decline("jane.doe-R2", code="capacity")
+        self.contest("jane.doe-R2")
+        overridden = self.ok(
+            "request", "override", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R2", "--reason", "Sprint goal needs it",
+            env=self.env(),
+        )
+        self.assertIs(overridden["data"]["after_decline"], True)
+        self.assertEqual(self.request("jane.doe-R2")["state"], "overridden")
+        self.assertEqual(self.request("jane.doe-R2")["contest"]["outcome"], "overridden")
+        task = overridden["data"]["task"]
+        self.assertEqual(task["state"], "approved")
+        created = self.target_task(task["id"])
+        self.assertIs(created["override_after_decline"], True)
+        self.assertEqual(created["consent_source"], "peer_override_after_decline")
+
+    def test_extend_is_refused_after_a_decline(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+
+        self.fail(
+            "REQUEST_NOT_EXTENDABLE_AFTER_DECLINE",
+            "request", "extend", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R1",
+            env=self.env(),
+        )
+        self.contest()
+        self.fail(
+            "REQUEST_NOT_EXTENDABLE_AFTER_DECLINE",
+            "request", "extend", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R1",
+            env=self.env(),
+        )
+
+    def test_withdraw_ends_the_contest_and_the_decline_stands(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline()
+        self.contest()
+
+        payload = self.ok(
+            "request", "withdraw", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--reason", "I will rephrase the ask", "--actor", DEVELOPER,
+            env=self.env(),
+        )
+        request = self.request()
+        self.assertEqual(request["state"], "target_declined")
+        self.assertEqual(request["contest"]["outcome"], "withdrawn")
+        self.assertIs(request["decline"]["appealable"], False)
+        self.assertIs(payload["data"]["contest"], True)
+
+        self.fail(
+            "REQUEST_NOT_ESCALATED",
+            "request", "uphold", "--sprint", SPRINT, "--admin", ADMIN,
+            "--request-id", "jane.doe-R1", "--reason", "Nothing to uphold",
+            env=self.env(),
+        )
+
+    def test_a_contest_open_at_close_expires_without_inventing_a_reason(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.decline(code="conflict", note="I am on leave")
+        self.contest()
+
+        self.write_registry(
+            [
+                {
+                    "number": 12,
+                    "name": SPRINT,
+                    "goal": "Closed",
+                    "start_date": "2026-12-05",
+                    "end_date": "2026-12-16",
+                    "status": "completed",
+                    "method": "scrum",
+                }
+            ]
+        )
+        payload = self.ok(
+            "request", "status", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--actor", DEVELOPER, "--now", "2026-12-17T09:00:00+03:30",
+            env=self.env(),
+        )
+        self.assertIs(payload["data"]["contest_expired"], True)
+        request = self.request()
+        self.assertEqual(request["state"], "target_declined")
+        self.assertEqual(request["contest"]["outcome"], "expired")
+        self.assertIs(request["decline"]["appealable"], False)
+        self.assertEqual(request["decline"]["reason_band"], "not_now")
+        self.assertNotIn("reason_code", request["decline"])
+        self.assertEqual(self.target_declines()[0]["reason_code"], "conflict")
