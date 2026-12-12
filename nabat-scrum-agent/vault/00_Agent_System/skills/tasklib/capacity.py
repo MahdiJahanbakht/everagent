@@ -33,6 +33,7 @@ SCHEMA_VERSION = 1
 
 DEFAULT_WORKDAYS = config_schema.DEFAULT_WORKDAYS
 HOURS_PER_DAY = config_schema.DEFAULT_HOURS_PER_DAY
+ESTIMATE_HOURS_PER_DAY = config_schema.DEFAULT_ESTIMATE_HOURS_PER_DAY
 DEFAULT_CEREMONY_DAYS = config_schema.DEFAULT_CEREMONY_DAYS
 TASK_HOURS_STEP = config_schema.DEFAULT_TASK_HOURS_STEP
 UTILIZATION_DECIMALS = config_schema.DEFAULT_UTILIZATION_DECIMALS
@@ -77,6 +78,7 @@ class CapacityConfig:
 
     workdays: tuple[str, ...] = DEFAULT_WORKDAYS
     hours_per_day: float = HOURS_PER_DAY
+    estimate_hours_per_day: float = ESTIMATE_HOURS_PER_DAY
     ceremony_days: int = DEFAULT_CEREMONY_DAYS
     task_hours_step: float = TASK_HOURS_STEP
     utilization_decimals: int = UTILIZATION_DECIMALS
@@ -250,10 +252,16 @@ def config_from_effective(effective: Any) -> CapacityConfig:
     return CapacityConfig(
         workdays=tuple(effective.get("capacity.workdays")),
         hours_per_day=float(effective.get("capacity.hours_per_day")),
+        estimate_hours_per_day=float(effective.get("capacity.estimate_hours_per_day")),
         ceremony_days=int(effective.get("capacity.ceremony_days")),
         task_hours_step=float(effective.get("capacity.task_hours_step")),
         utilization_decimals=int(effective.get("capacity.utilization_decimals")),
     )
+
+
+def estimate_hours_per_day(vault: Path, config_path: str | Path | None = None) -> float:
+    """The configured estimate day, read only when a phrase names a day unit."""
+    return load_config(resolve_config_path(Path(vault), config_path)).estimate_hours_per_day
 
 
 def config_from_mapping(block: Any) -> CapacityConfig:
@@ -285,6 +293,26 @@ def config_from_mapping(block: Any) -> CapacityConfig:
             details={"value": hours},
         )
 
+    estimate = block.get("estimate_hours_per_day", defaults.estimate_hours_per_day)
+    if isinstance(estimate, bool) or not isinstance(estimate, (int, float)):
+        raise CapacityError(
+            "capacity.estimate_hours_per_day must be a positive multiple of 0.5",
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={"value": estimate},
+        )
+    if float(estimate) <= 0 or abs(round(float(estimate) * 2) - float(estimate) * 2) > 1e-9:
+        raise CapacityError(
+            "capacity.estimate_hours_per_day must be a positive multiple of 0.5",
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={"value": estimate},
+        )
+    if float(estimate) > float(hours):
+        raise CapacityError(
+            "capacity.estimate_hours_per_day must be at most capacity.hours_per_day",
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={"value": estimate, "hours_per_day": hours},
+        )
+
     ceremony = block.get("ceremony_days", defaults.ceremony_days)
     if isinstance(ceremony, bool) or not isinstance(ceremony, int) or ceremony < 0:
         raise CapacityError(
@@ -312,6 +340,7 @@ def config_from_mapping(block: Any) -> CapacityConfig:
     return CapacityConfig(
         workdays=workdays,
         hours_per_day=float(hours),
+        estimate_hours_per_day=float(estimate),
         ceremony_days=ceremony,
         task_hours_step=float(step),
         utilization_decimals=decimals,
@@ -535,6 +564,21 @@ def compute_capacity(
             code="INVALID_HOURS_PER_DAY",
             details={"value": config.hours_per_day},
         )
+    estimate_day = float(config.estimate_hours_per_day)
+    if (
+        estimate_day <= 0
+        or abs(round(estimate_day * 2) - estimate_day * 2) > 1e-9
+        or estimate_day > float(config.hours_per_day)
+    ):
+        raise CapacityError(
+            "capacity.estimate_hours_per_day must be a positive 0.5 multiple no "
+            "greater than hours_per_day",
+            code="INVALID_ESTIMATE_HOURS_PER_DAY",
+            details={
+                "value": config.estimate_hours_per_day,
+                "hours_per_day": config.hours_per_day,
+            },
+        )
     if config.ceremony_days < 0:
         raise CapacityError(
             "capacity.ceremony_days must be a non-negative integer",
@@ -655,6 +699,7 @@ def compute_capacity(
         "source": calendar.source,
         "workdays": list(workday_names),
         "hours_per_day": _num(config.hours_per_day),
+        "estimate_hours_per_day": _num(config.estimate_hours_per_day),
         "ceremony_days": ceremony_days,
         "ceremony_dates": [day.isoformat() for day in ceremony_dates],
         "team_holidays": holiday_audit,

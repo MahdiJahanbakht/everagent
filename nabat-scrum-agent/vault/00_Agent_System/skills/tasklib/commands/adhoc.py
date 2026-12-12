@@ -38,6 +38,7 @@ def _supplied(
     proposed_solution: str | None,
     criteria: list[str] | None,
     hours: str | None,
+    hours_per_day: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, intake.FieldValueError]]:
     return task_commands._parse_supplied(
         {
@@ -46,7 +47,8 @@ def _supplied(
             "proposed_solution": proposed_solution,
             "acceptance_criteria": criteria,
             "hours_needed": hours,
-        }
+        },
+        hours_per_day=hours_per_day,
     )
 
 
@@ -156,6 +158,11 @@ def request(
         proposed_solution=proposed_solution,
         criteria=criteria,
         hours=hours,
+        hours_per_day=(
+            capacity_engine.estimate_hours_per_day(vault, config_path)
+            if intake.is_day_estimate(hours)
+            else None
+        ),
     )
     if invalid:
         field, error = _first_invalid(invalid)
@@ -385,9 +392,15 @@ def request(
                 vault, developer=developer_name, sprint=sprint_name, event="task ready"
             )
         )
-        return envelope.ok(
+        echo = intake.estimate_confirmation(hours, values.get("hours_needed"))
+        message = (
             f"{task_id} به‌عنوان کار میان‌اسپرینت به {sprint_name} اضافه شد؛ "
-            "بازبینی موردی‌اش باز شد",
+            "بازبینی موردی‌اش باز شد"
+        )
+        if echo:
+            message = f"{echo}؛ {message}"
+        return envelope.ok(
+            message,
             data=data,
             warnings=warnings,
         )

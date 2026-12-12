@@ -166,6 +166,7 @@ nabat:
   capacity:
     workdays: ["sat", "sun", "mon", "tue", "wed"]
     hours_per_day: 9                  # 1–24; the capacity day stays 9h in v2
+    estimate_hours_per_day: 8         # day/half-day input unit; ≤ hours_per_day
     ceremony_days: 1
     task_hours_step: 0.5
     utilization_decimals: 1

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .. import checkpoint, dedup, envelope, feature, intake, locking, model, rbac
+from .. import capacity as capacity_engine
 from ..errors import TaskError
 from . import capture
 from . import draft as draft_commands
@@ -175,8 +176,16 @@ def answer(
                 )
             raw = intake.proposal_text(field, proposal.get(field))
 
+        hours_per_day = (
+            capacity_engine.estimate_hours_per_day(vault)
+            if intake.is_day_estimate(raw)
+            else None
+        )
+
         if not confirm:
-            pending["proposal"][field] = intake.proposal_value(field, raw)
+            pending["proposal"][field] = intake.proposal_value(
+                field, raw, hours_per_day=hours_per_day
+            )
             capture.audit(
                 metadata,
                 actor=actor_name,
@@ -195,7 +204,7 @@ def answer(
             }
 
         try:
-            parsed = intake.parse_field(field, raw)
+            parsed = intake.parse_field(field, raw, hours_per_day=hours_per_day)
         except intake.FieldValueError as error:
             pending["attempts"] = int(pending.get("attempts") or 0) + 1
             pending["proposal"][field] = intake.proposal_value(field, error.value)
@@ -274,6 +283,7 @@ def answer(
             "task": task,
             "field": field,
             "value": parsed,
+            "raw": raw,
             "became_ready": became_ready,
             "reasked": reasked,
         }
@@ -378,6 +388,9 @@ def answer(
         message = f"{result['field']} ذخیره شد؛ {target} آماده است"
     else:
         message = f"{result['field']} روی {target} ذخیره شد"
+    echo = intake.estimate_confirmation(result.get("raw"), result.get("value"))
+    if echo:
+        message = f"{echo}؛ {message}"
         if question:
             message += f"؛ بعدی: {question['question']}"
     return envelope.ok(

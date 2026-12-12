@@ -101,6 +101,7 @@ capacity_basis:
   workdays: null
   ceremony_days: null
   hours_per_day: null
+  estimate_hours_per_day: null
   declared_off_hours: null
   holiday_hours: null
   formula: "hours_per_day * (workdays - ceremony_days) - declared_off_hours - holiday_hours"

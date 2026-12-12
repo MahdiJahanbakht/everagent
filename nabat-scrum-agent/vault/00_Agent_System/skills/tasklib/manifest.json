@@ -864,6 +864,12 @@
       "reader": "operator",
       "description": "capacity.hours_per_day is not a number between 1 and 24."
     },
+    "INVALID_ESTIMATE_HOURS_PER_DAY": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "operator",
+      "description": "capacity.estimate_hours_per_day is not a positive 0.5 multiple no greater than hours_per_day."
+    },
     "INVALID_CONFIG": {
       "ok": false,
       "exit_code": 2,
