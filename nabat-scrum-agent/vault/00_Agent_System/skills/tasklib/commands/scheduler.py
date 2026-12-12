@@ -74,7 +74,7 @@ def _load_contexts(
         try:
             context = review_commands.sprint_context(vault, name, config_path=config_path)
         except TaskError as exc:
-            warnings.append(f"{name}: skipped ({exc.message})")
+            warnings.append(f"{name}: در پویش بررسی نشد ({exc.message})")
             continue
         local_today = now.astimezone(context["timezone"]).date()
         closed = context["end_date"] < local_today
@@ -565,7 +565,7 @@ def _carry_open_if_due(
             defer_outside_window=True,
         )
     except TaskError as exc:
-        warnings.append(f"{sprint}: carry open failed ({exc.message})")
+        warnings.append(f"{sprint}: باز کردن بازبینی انتقال ناموفق بود ({exc.message})")
         return {"sprint": sprint, "status": "error", "error": exc.message}
     data = result.data or {}
     return {
@@ -734,7 +734,7 @@ def _escalate_overdue(
                     record["revision"] = stored_metadata.get("revision")
             except TaskError as exc:
                 warnings.append(
-                    f"{request.get('id')}: could not record escalation ({exc.message})"
+                    f"{request.get('id')}: ثبت ارجاع ممکن نشد ({exc.message})"
                 )
                 continue
             escalated.append(record)
@@ -900,12 +900,12 @@ def _hours_text(value: Any) -> str:
 
 
 def _persian_hours(value: Any) -> str:
-    """Team copy spells hours in Persian: «8 ساعت»."""
+    """Team copy spells hours in Persian: «8 ساعت» with Latin digits (D7)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return "—"
     number = float(value)
     label = f"{int(number)}" if number.is_integer() else f"{number:g}"
-    return f"{language.fa_digits(label)} ساعت"
+    return f"{label} ساعت"
 
 
 def _capacity_line(capacity: Any) -> str:
@@ -1293,7 +1293,7 @@ def _process(
             try:
                 found = _recover(transport, item)
             except mattermost.MattermostUnavailable as exc:
-                warnings.append(f"{item.key}: recovery search failed ({exc})")
+                warnings.append(f"{item.key}: جست‌وجوی بازیابی ناموفق بود ({exc})")
                 found = None
             if found is not None:
                 message_id = str(found.get("id") or "")
@@ -1315,7 +1315,10 @@ def _process(
             for item in items:
                 ledger.begin(item, at=now)
         except notify.NotificationError as exc:
-            warnings.append(f"{flow} → {recipient}: ledger not writable ({exc.message}); not sent")
+            warnings.append(
+                f"{flow} → {recipient}: دفتر اعلان قابل نوشتن نیست ({exc.message})؛ "
+                "چیزی ارسال نشد"
+            )
             for item in items:
                 record("ledger_error", item, flow=flow, error=exc.message)
             continue
@@ -1325,7 +1328,7 @@ def _process(
             for item in items:
                 ledger.mark_failed(item.key, error=str(exc), at=now)
                 record("failed", item, flow=flow, error=str(exc))
-            warnings.append(f"{flow} → {recipient}: send failed ({exc})")
+            warnings.append(f"{flow} → {recipient}: ارسال ناموفق بود ({exc})")
             continue
         message_id = str(post.get("id") or "")
         channel_id = str(post.get("channel_id") or "")
@@ -1545,7 +1548,9 @@ def sweep(
                 )
                 warnings.extend(reload_warnings)
             except TaskError as exc:
-                warnings.append(f"catch-up tick failed ({exc.message}); the sweep continued")
+                warnings.append(
+                    f"تیک جبرانی ناموفق بود ({exc.message})؛ پویش ادامه یافت"
+                )
                 catch_up = {
                     "ran": False,
                     "error": exc.message,
@@ -1660,8 +1665,8 @@ def sweep(
                         if not (item.flow == "carry" and item.recipient in opened)
                     ]
                     warnings.append(
-                        f"{context['name']}: one carry message per developer per sweep; "
-                        f"suppressed {len(suppressed)} reply reminder(s)"
+                        f"{context['name']}: در هر پویش یک پیام انتقال برای هر توسعه‌دهنده؛ "
+                        f"{len(suppressed)} یادآور پاسخ کنار گذاشته شد"
                     )
             processed, sprint_warnings = _process(
                 vault,
@@ -1742,7 +1747,7 @@ def sweep(
         try:
             tick_engine.record_sweep(vault, now=now, result="ok")
         except (TaskError, OSError) as exc:
-            warnings.append(f"the scheduler state file was not updated ({exc})")
+            warnings.append(f"فایل وضعیت زمان‌بند به‌روز نشد ({exc})")
     data = {
         "now": _iso(now),
         "mode": state.mode,

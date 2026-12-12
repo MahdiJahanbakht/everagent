@@ -11,7 +11,7 @@ import ast
 import re
 import sys
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import jdatetime
@@ -23,6 +23,7 @@ if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
 from tasklib import capacity, intake, language, model  # noqa: E402
+from tasklib import review as review_engine  # noqa: E402
 from tasklib.errors import TaskError, UsageError  # noqa: E402
 
 TODAY = date(2026, 12, 8)  # 17 Azar 1405
@@ -626,6 +627,113 @@ class IntakeFlowLanguageTest(unittest.TestCase):
             intake.parse_estimate("4", hours_per_day=0)
         self.assertTrue(str(caught.exception).isascii(), str(caught.exception))
         self.assertNotIn("؛", str(caught.exception))
+
+
+class ReviewLanguageTest(unittest.TestCase):
+    """The review surface speaks one language (S15).
+
+    The manager report posted to the channel and the private decision DM are
+    both Persian, both spell hours with Latin digits and the Persian word, and
+    neither carries an English sentence. Structure only: the header contract,
+    the admin attribution and the shared hour wording.
+    """
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    ENGLISH_SENTENCE = re.compile(
+        r"[A-Za-z][A-Za-z'’_-]*(?:\s+[A-Za-z][A-Za-z'’_-]*){3,}"
+    )
+
+    def report(self) -> str:
+        task = {
+            "id": "jane.doe-T1",
+            "title": "Login flow",
+            "hours_needed": 8,
+            "state": "ready",
+            "origin": "new",
+            "dedup_status": "clear",
+        }
+        metadata = {
+            "display_name": "Jane",
+            "capacity_hours": 40,
+            "planned_hours": 8,
+            "utilization_pct": 20,
+            "capacity_status": "computed",
+            "tasks": [task],
+        }
+        readiness = review_engine.Readiness(
+            developer="jane.doe",
+            status="ready",
+            detail="1 تسک آماده",
+            tasks=[task],
+            metadata=metadata,
+        )
+        batch = {
+            "review_id": "Sprint-12:jane.doe:R1",
+            "developer": "jane.doe",
+            "round": 1,
+            "kind": "supplemental",
+            "plan_version": "sha256:abc",
+            "tasks": [{"id": "jane.doe-T1", "hours": 8, "task_hash": "sha256:t"}],
+        }
+        return review_engine.render_report(
+            sprint="Sprint-12",
+            sprint_number=12,
+            start_date=date(2026, 12, 5),
+            end_date=date(2026, 12, 16),
+            method="scrum",
+            sent_at=datetime(2026, 12, 4, 12, 0),
+            blocks=[(readiness, batch)],
+            exceptions=[{"developer": "john.smith", "detail": "ظرفیت صفر است"}],
+            kind="supplemental",
+            developer="jane.doe",
+        )
+
+    def notice(self) -> str:
+        return review_engine.render_decision_notice(
+            {
+                "action": "accept",
+                "sprint": "Sprint-12",
+                "admin": "alice.admin",
+                "tasks": [
+                    {"id": "jane.doe-T1", "hours": 8, "write": {"status": "written", "key": "PROJ-1"}}
+                ],
+            }
+        )
+
+    def assert_no_english_sentence(self, text: str) -> None:
+        stripped = re.sub(r"`[^`]*`", " ", text)
+        self.assertIsNone(self.ENGLISH_SENTENCE.search(stripped), text)
+
+    def test_the_review_dm_and_the_report_agree_in_language(self):
+        report = self.report()
+        notice = self.notice()
+        for text in (report, notice):
+            self.assertTrue(self.PERSIAN.search(text), text)
+            self.assert_no_english_sentence(text)
+            self.assertNotIn("!", text)
+            self.assertIn("ساعت", text)
+        self.assertIn("8 ساعت", notice)
+        self.assertNotIn("۸", report + notice)
+
+    def test_the_decision_notice_keeps_the_header_and_names_the_admin(self):
+        notice = self.notice()
+        self.assertTrue(notice.startswith("Nabat · Sprint-12 · تأیید شد"), notice)
+        self.assertIn("مدیر (alice.admin)", notice)
+
+    def test_the_expiry_notice_speaks_as_the_sprint_end(self):
+        notice = review_engine.render_decision_notice(
+            {
+                "action": "expired",
+                "sprint": "Sprint-12",
+                "developer": "jane.doe",
+                "task_ids": ["jane.doe-T1"],
+                "assignee_task_ids": [],
+                "hours": 8,
+            }
+        )
+        self.assertTrue(notice.startswith("Nabat · Sprint-12 · پایان اسپرینت"), notice)
+        self.assertIn("8 ساعت", notice)
+        self.assert_no_english_sentence(notice)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ asserts the JSON envelope, the Draft, and ``manager-review.md`` on disk.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -648,6 +649,8 @@ class ExpireTest(DecisionHarness):
 
 
 class StaleAndDecidedTest(DecisionHarness):
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
     def make_stale(self):
         metadata, body = self.read_draft(SPRINT, DEVELOPER)
         metadata["tasks"][0]["title"] = "A different plan"
@@ -680,6 +683,9 @@ class StaleAndDecidedTest(DecisionHarness):
             payload = self.payload(result, 2)
             self.assertEqual(payload["code"], "ALREADY_DECIDED")
             self.assertEqual(payload["details"]["winner"], "accepted")
+            self.assertEqual(payload["reader"], "person")
+            self.assertTrue(self.PERSIAN.search(payload["message"]), payload["message"])
+            self.assertNotIn("first valid decision wins", payload["message"])
 
 
 class DryRunTest(DecisionHarness):

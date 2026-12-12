@@ -220,6 +220,17 @@ class AcceptNoticeTest(NoticeHarness):
         self.assertIs(payload["ok"], True, payload)
         self.assertEqual(payload["data"]["notice"]["status"], "failed")
         self.assertTrue(payload["warnings"])
+        self.assertTrue(
+            any("اطلاع تصمیم" in warning for warning in payload["warnings"]),
+            payload["warnings"],
+        )
+        self.assertTrue(
+            any(
+                "fixture: the DM to 'jane.doe' failed" in warning
+                for warning in payload["warnings"]
+            ),
+            payload["warnings"],
+        )
         self.assertIn("ناموفق", payload["message"])
         metadata, _body = self.read_draft(SPRINT, DEVELOPER)
         self.assertEqual(metadata["tasks"][0]["state"], "approved")

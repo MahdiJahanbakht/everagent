@@ -693,7 +693,14 @@ class NoticeTest(AdhocHarness):
         payload = self.adhoc_ok()
 
         self.assertTrue(
-            any("management-channel proposal post failed" in warning for warning in payload["warnings"]),
+            any("کانال مدیریت" in warning for warning in payload["warnings"]),
+            payload["warnings"],
+        )
+        self.assertTrue(
+            any(
+                "the management report failed" in warning
+                for warning in payload["warnings"]
+            ),
             payload["warnings"],
         )
         self.assertIsNone(payload["data"]["notice"]["message_id"])

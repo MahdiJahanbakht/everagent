@@ -59,6 +59,54 @@ ROUND_CAP_REACHED = "ROUND_CAP_REACHED"
 OVERLOAD_CONSENT_REQUIRED = "OVERLOAD_CONSENT_REQUIRED"
 
 
+# ── Person-facing copy (S4 voice) ───────────────────────────────────────────
+
+# Every person-reader failure in this module speaks «problem؛ action» through
+# ``language.failure``; operator diagnostics keep their exact English text and
+# the ``--flag`` usage errors stay English for the agent (ADR 0004). These
+# helpers exist only because the same sentence is raised from several commands.
+
+
+def _no_review(sprint_name: str) -> str:
+    """No manager-review record exists yet for this sprint."""
+    return language.failure(
+        f"برای `{sprint_name}` هنوز بازبینی مدیری ثبت نشده است",
+        "اول `review open` را برای این اسپرینت اجرا کنید",
+    )
+
+
+def _record_unreadable() -> str:
+    """The stored review record cannot be parsed; an admin repairs it."""
+    return language.failure(
+        "سند بازبینی خواندنی نیست یا سربرگ ندارد",
+        "این خطا را به مدیر سیستم بگویید تا سند را بررسی کند",
+    )
+
+
+def _already_decided(subject: str, reason: Any) -> str:
+    """A batch holding ``subject`` already carries a decision."""
+    return language.failure(
+        f"{subject} قبلاً `{reason}` شده است",
+        "اولین تصمیم معتبر همین است؛ با `review show` وضعیت دسته‌ها را ببینید",
+    )
+
+
+def _invalid_draft(action: str) -> str:
+    """The write would leave the Draft invalid, so nothing is written."""
+    return language.failure(
+        f"این {action} پیش‌نویس را نامعتبر می‌ساخت و چیزی نوشته نشد",
+        "این خطا را به مدیر سیستم بگویید تا پیش‌نویس را بررسی کند",
+    )
+
+
+def _stale_revision() -> str:
+    """The Draft moved under the caller's ``--base-revision``."""
+    return language.failure(
+        "پیش‌نویس پس از خواندن شما تغییر کرده است",
+        "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+    )
+
+
 # ── Paths ───────────────────────────────────────────────────────────────────
 
 
@@ -91,14 +139,14 @@ def load_review(path: Path) -> dict[str, Any] | None:
         document = frontmatter.loads(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise TaskError(
-            "the manager-review record is unreadable; ask an operator to repair it",
+            _record_unreadable(),
             code="REVIEW_NOT_FOUND",
             details={"path": str(path), "error": str(exc)},
         ) from exc
     metadata = document.metadata if isinstance(document.metadata, dict) else {}
     if not metadata:
         raise TaskError(
-            "the manager-review record has no frontmatter; ask an operator to repair it",
+            _record_unreadable(),
             code="REVIEW_NOT_FOUND",
             details={"path": str(path)},
         )
@@ -453,7 +501,7 @@ def _nudge_primary_admins(
     for result in results:
         if result.get("status") == "failed":
             warnings.append(
-                f"the primary-report nudge to {result.get('recipient')} failed: "
+                f"یادآور گزارش اصلی برای {result.get('recipient')} فرستاده نشد: "
                 f"{result.get('error')}"
             )
     return warnings
@@ -509,8 +557,8 @@ def _post_proposal_notice(
         except mattermost.MattermostUnavailable as exc:
             notice["post_error"] = str(exc)
             warnings.append(
-                "the management-channel proposal post failed "
-                f"({exc}); the admin DMs are still attempted"
+                "ارسال پیشنهاد به کانال مدیریت ناموفق بود "
+                f"({exc})؛ پیام‌های خصوصی ادمین‌ها هنوز تلاش می‌شوند"
             )
             _record_notice(path, review_id, notice)
             return notice
@@ -776,8 +824,12 @@ def _open_core(
     requested = rbac.normalize(developer) if developer else None
     if requested and requested in escalated:
         raise TaskError(
-            f"{requested} reached the {review_engine.MAX_REFINEMENT_ROUNDS}-refinement cap; "
-            "an admin must accept, edit, or cancel the batch",
+            language.failure(
+                f"دور اصلاح `{requested}` به سقف "
+                f"{review_engine.MAX_REFINEMENT_ROUNDS} دور رسیده است",
+                "دسته را با `review accept`، `review edit` یا `review cancel-task` "
+                "تعیین تکلیف کنید",
+            ),
             code=ROUND_CAP_REACHED,
             details={
                 "sprint": sprint_name,
@@ -790,7 +842,10 @@ def _open_core(
         )
     if requested and requested in already and requested not in reopenable:
         raise TaskError(
-            f"{requested} already has a review batch for this sprint",
+            language.failure(
+                f"برای `{requested}` در این اسپرینت دسته بازبینی باز شده است",
+                "دسته موجود را با `review status` ببینید یا پس از تصمیم دوباره تلاش کنید",
+            ),
             code=ALREADY_REPORTED,
             details={
                 "sprint": sprint_name,
@@ -829,7 +884,10 @@ def _open_core(
     if developer and readiness and readiness[0].status == "exception":
         first = readiness[0]
         raise TaskError(
-            f"{first.developer} is not ready for a supplemental batch: {first.detail}",
+            language.failure(
+                f"`{first.developer}` برای دسته تکمیلی آماده نیست: {first.detail}",
+                "علت را برطرف کنید و دوباره `review open` را اجرا کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={
                 "developer": first.developer,
@@ -881,8 +939,10 @@ def _open_core(
 
     if send_at is None:
         raise TaskError(
-            "the review gate is waiting: not every developer is ready and the T-1 fallback "
-            "has not arrived",
+            language.failure(
+                "دروازه بازبینی هنوز منتظر است و مهلت جایگزین `T-1` نرسیده",
+                "آماده‌شدن توسعه‌دهنده‌ها را بررسی کنید و دوباره تلاش کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={
                 **base_data,
@@ -920,7 +980,7 @@ def _open_core(
                     text,
                     env=env,
                     primary=True,
-                    failure_note="the report was stored but not sent",
+                    failure_note="گزارش ذخیره شد اما ارسال نشد",
                 )
                 if transport_status == "partial":
                     return envelope.ok(
@@ -946,8 +1006,11 @@ def _open_core(
                     warnings=warnings,
                 )
         raise TaskError(
-            "a primary report already exists for this sprint; open a supplemental batch with "
-            "--developer after a developer becomes ready",
+            language.failure(
+                "گزارش اصلی این اسپرینت قبلاً ثبت شده است",
+                "برای توسعه‌دهنده‌ای که تازه آماده شده دسته تکمیلی را با "
+                "`review open --developer <name>` باز کنید",
+            ),
             code=ALREADY_REPORTED,
             details={**base_data, "existing": _record_data(path, record)},
         )
@@ -1113,8 +1176,7 @@ def _open_core(
             env=env,
             primary=(kind == "primary"),
             failure_note=(
-                "the review record and batch were stored, but the management post failed; "
-                "retry the report"
+                "سند بازبینی و دسته ذخیره شدند اما ارسال به کانال مدیریت ناموفق بود"
             ),
             batches=batches,
         )
@@ -1356,8 +1418,11 @@ def _adhoc_guard(
     review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
     if review.get("escalated"):
         raise TaskError(
-            f"{developer} is escalated at the refinement cap; an admin must accept, "
-            "edit, or cancel the batch",
+            language.failure(
+                f"دسته `{developer}` در سقف دور اصلاح ارجاع شده است",
+                "با `review accept`، `review edit` یا `review cancel-task` "
+                "تصمیم نهایی را بگیرید",
+            ),
             code=ROUND_CAP_REACHED,
             details={"developer": developer, "reason": "round_cap"},
         )
@@ -1373,15 +1438,21 @@ def _adhoc_gate(
     """Validate the gate and return the overload reasons to pause on."""
     if not selected:
         raise TaskError(
-            f"{developer} has no ready ad-hoc task to review",
+            language.failure(
+                f"`{developer}` تسک آماده‌ای برای بازبینی موردی ندارد",
+                "تسک را با `task edit` آماده کنید و دوباره تلاش کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={"developer": developer, "reason": "no_tasks"},
         )
     for task in selected:
         if task.get("state") != "ready":
             raise TaskError(
-                f"task {task.get('id')} is {task.get('state')}; only a ready task can enter "
-                "an ad-hoc review",
+                language.failure(
+                    f"تسک `{task.get('id')}` در وضعیت `{task.get('state')}` است و فقط "
+                    "تسک آماده وارد بازبینی موردی می‌شود",
+                    "تسک را آماده کنید و دوباره تلاش کنید",
+                ),
                 code=REVIEW_NOT_READY,
                 details={
                     "developer": developer,
@@ -1392,14 +1463,23 @@ def _adhoc_gate(
         missing = intake.missing_fields(task, developer)
         if missing:
             raise TaskError(
-                f"task {task.get('id')} still needs {', '.join(missing)}",
+                language.failure(
+                    f"تسک `{task.get('id')}` هنوز این فیلدها را ندارد: "
+                    + ", ".join(f"`{name}`" for name in missing),
+                    "فیلدها را با `task edit` کامل کنید",
+                ),
                 code="TASK_INCOMPLETE",
                 details={"task_id": task.get("id"), "missing_fields": missing},
             )
         reasons = dedup.blocking_reasons(task)
         if reasons:
             raise TaskError(
-                f"task {task.get('id')} has unsettled dedup ({', '.join(reasons)})",
+                language.failure(
+                    f"تسک `{task.get('id')}` تکراری‌زدایی حل‌نشده دارد ("
+                    + ", ".join(f"`{reason}`" for reason in reasons)
+                    + ")",
+                    "تصمیم تکراری‌زدایی را با `dedup decide` بگیرید",
+                ),
                 code="DEDUP_REQUIRED",
                 details={"task_id": task.get("id"), "reasons": reasons},
             )
@@ -1408,7 +1488,10 @@ def _adhoc_gate(
     gate = plan_engine.review_gate(metadata)
     if plan_engine.GATE_ZERO_CAPACITY in gate.reasons:
         raise TaskError(
-            "the sprint leaves zero capacity and the ad-hoc work cannot be reviewed",
+            language.failure(
+                "ظرفیت اسپرینت صفر است و کار موردی قابل بازبینی نیست",
+                "ظرفیت را اصلاح کنید یا تسک را لغو کنید",
+            ),
             code="REVIEW_BLOCKED",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1423,7 +1506,10 @@ def _adhoc_gate(
     ]
     if overload and not allow_paused:
         raise TaskError(
-            "the ad-hoc work is over capacity; consent to the gap or cut the hours first",
+            language.failure(
+                "کار موردی از ظرفیت اسپرینت بیشتر است",
+                "با `consent overload` اضافه‌بار را تأیید کنید یا ساعت‌ها را کم کنید",
+            ),
             code=OVERLOAD_CONSENT_REQUIRED,
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1439,7 +1525,10 @@ def _adhoc_gate(
     ]
     if capacity_reasons:
         raise TaskError(
-            "capacity is not computed for the ad-hoc plan; compute it before review",
+            language.failure(
+                "ظرفیت برنامه موردی محاسبه نشده است",
+                "با `capacity compute` آن را محاسبه کنید و دوباره تلاش کنید",
+            ),
             code="STALE_CAPACITY",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1448,7 +1537,10 @@ def _adhoc_gate(
     ]
     if other:
         raise TaskError(
-            "the ad-hoc review gate is blocked: " + ", ".join(other),
+            language.failure(
+                "دروازه بازبینی موردی مسدود است: " + ", ".join(other),
+                "علت‌های فهرست‌شده را برطرف کنید و دوباره تلاش کنید",
+            ),
             code="REVIEW_BLOCKED",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1502,12 +1594,12 @@ def _build_adhoc(
 
 
 def _persian_hours(value: Any) -> str:
-    """Team copy spells hours in Persian: «8 ساعت»."""
+    """Team copy spells hours in Persian: «8 ساعت» with Latin digits (D7)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return "—"
     number = float(value)
     label = f"{int(number)}" if number.is_integer() else f"{number:g}"
-    return f"{language.fa_digits(label)} ساعت"
+    return f"{label} ساعت"
 
 
 def _adhoc_dm_text(
@@ -1604,8 +1696,11 @@ def open_adhoc(
     sprint_name = str(context["name"])
     if str(context.get("status") or "").lower() in ("completed", "closed"):
         raise TaskError(
-            f"{sprint_name} is {context.get('status')}; an ad-hoc review cannot open for a "
-            "completed sprint",
+            language.failure(
+                f"اسپرینت `{sprint_name}` در وضعیت `{context.get('status')}` است و "
+                "بازبینی موردی برای آن باز نمی‌شود",
+                "برای اسپرینت جاری یا برنامه‌ریزی‌شده درخواست بدهید",
+            ),
             code="ADHOC_NOT_OPEN",
             details={
                 "sprint": sprint_name,
@@ -1720,9 +1815,8 @@ def open_adhoc(
         metadata["review"] = plan_review
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the ad-hoc review would write an invalid Draft: {first.message}",
+                _invalid_draft("بازبینی موردی"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -1835,7 +1929,8 @@ def open_adhoc(
                 counts["failed"] += 1
                 delivery[admin] = {"status": "failed", "error": result.get("error")}
                 warnings.append(
-                    f"the ad-hoc proposal DM to {admin} failed: {result.get('error')}"
+                    f"پیام خصوصی پیشنهاد موردی برای {admin} فرستاده نشد: "
+                    f"{result.get('error')}"
                 )
         if counts["sent"] and not counts["failed"] and not counts["queued"]:
             transport_status = "sent"
@@ -1989,7 +2084,7 @@ def open_consented(
                     review_id=str(item["review_id"]),
                     at=at,
                     kind="adhoc_ready",
-                    text=f"overload consent landed for {developer_name}",
+                    text=f"تأیید اضافه‌بار {developer_name} ثبت شد",
                 )
             )
         record["updated_at"] = model.now_iso()
@@ -2070,7 +2165,8 @@ def open_consented(
                 )
                 if result.get("status") == "failed":
                     warnings.append(
-                        f"the ready-to-decide DM to {admin} failed: {result.get('error')}"
+                        f"پیام «آماده تصمیم» برای {admin} فرستاده نشد: "
+                        f"{result.get('error')}"
                     )
     diagnostics.log(
         "review.adhoc_ready",
@@ -2113,8 +2209,8 @@ def _post_ready_notice(
         )
     except mattermost.MattermostUnavailable as exc:
         warnings.append(
-            f"the ready-to-decide management post failed ({exc}); "
-            "the admin DMs are still attempted"
+            f"ارسال پیام «آماده تصمیم» به کانال مدیریت ناموفق بود ({exc})؛ "
+            "پیام‌های خصوصی ادمین‌ها هنوز تلاش می‌شوند"
         )
         notice["post_error"] = str(exc)
         return notice
@@ -2502,8 +2598,9 @@ def _notice_warnings(notice: Mapping[str, Any], developer: str) -> list[str]:
     if notice.get("status") != "failed":
         return []
     return [
-        f"the decision notice to {developer} did not go out: "
-        f"{notice.get('error') or 'unknown transport failure'}"
+        f"اطلاع تصمیم به {developer} فرستاده نشد: "
+        f"{notice.get('error') or 'خطای ناشناخته در ارسال'}؛ این خطا را به مدیر سیستم "
+        "بگویید تا ارسال را بررسی کند"
     ]
 
 
@@ -2621,7 +2718,10 @@ def _verify_batch(
     tasks = review_engine.batch_tasks_by_id(metadata, batch)
     if not tasks:
         raise TaskError(
-            "the batch has no tasks in the Draft; the plan changed after the report",
+            language.failure(
+                "دسته هیچ تسکی در پیش‌نویس ندارد و برنامه بعد از گزارش تغییر کرده است",
+                "گزارش را با `review open` دوباره باز کنید",
+            ),
             code=STALE_PLAN,
             details={"path": str(path), "review_id": batch.get("review_id")},
         )
@@ -2629,8 +2729,10 @@ def _verify_batch(
         plan_engine.verify_bundle(metadata, review_engine.internal_bundle(batch), tasks)
     except plan_engine.PlanError as exc:
         raise TaskError(
-            "the plan changed after the manager report; the batch cannot be accepted until "
-            "it is reviewed again",
+            language.failure(
+                "برنامه بعد از گزارش مدیر تغییر کرده و دسته تا بازبینی دوباره قابل تأیید نیست",
+                "دسته را دوباره باز کنید و از نو تصمیم بگیرید",
+            ),
             code=STALE_PLAN,
             details={
                 "path": str(path),
@@ -2655,8 +2757,10 @@ def _require_no_overload_pause(
         metadata, None if str(batch.get("kind")) == "adhoc" else live
     )
     raise TaskError(
-        "the batch is paused until the developer consents to the new plan version or the "
-        "hours drop within capacity",
+        language.failure(
+            "دسته تا تأیید اضافه‌بار توسعه‌دهنده یا کاهش ساعت‌ها متوقف است",
+            "از توسعه‌دهنده بخواهید با `consent overload` تأیید کند یا ساعت‌ها را کم کنید",
+        ),
         code=OVERLOAD_CONSENT_REQUIRED,
         details={"path": str(path), "review_id": batch.get("review_id"), "gate": gate.to_dict()},
     )
@@ -2895,20 +2999,23 @@ def accept(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _open_batch(record, developer_name)
     if reason == "missing":
         raise TaskError(
-            f"{developer_name} has no batch in the {context['name']} review",
+            language.failure(
+                f"`{developer_name}` در بازبینی `{context['name']}` دسته‌ای ندارد",
+                "با `review status` دسته‌های باز را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "developer": developer_name},
         )
     if reason is not None:
         raise TaskError(
-            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            _already_decided(f"دسته `{developer_name}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": reason},
         )
@@ -2918,7 +3025,7 @@ def accept(
     current = metadata.get("revision")
     if base_revision is not None and base_revision != current:
         raise TaskError(
-            "the Draft changed since you read it; re-read it and retry",
+            _stale_revision(),
             code="STALE_REVISION",
             details={
                 "path": str(draft_file),
@@ -2999,21 +3106,24 @@ def accept(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {context['name']} yet",
+                _no_review(str(context["name"])),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _open_batch(record, developer_name)
         if reason is not None:
             raise TaskError(
-                f"{developer_name} has no open batch to accept",
+                language.failure(
+                    f"`{developer_name}` دسته بازی برای تأیید ندارد",
+                    "با `review show` وضعیت دسته‌ها را ببینید",
+                ),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "developer": developer_name, "winner": reason},
             )
         metadata, _body = draft_commands.load_draft(draft_file)
         if base_revision is not None and base_revision != metadata.get("revision"):
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                _stale_revision(),
                 code="STALE_REVISION",
                 details={"path": str(draft_file), "base_revision": base_revision},
             )
@@ -3048,9 +3158,8 @@ def accept(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the accept would write an invalid Draft: {first.message}",
+                _invalid_draft("تأیید"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -3202,7 +3311,7 @@ def accept_all(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
@@ -3213,7 +3322,10 @@ def accept_all(
     ]
     if not open_batches:
         raise TaskError(
-            f"the {sprint_name} review has no open batch to accept",
+            language.failure(
+                f"بازبینی `{sprint_name}` دسته بازی برای تأیید ندارد",
+                "با `review show` وضعیت دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path)},
         )
@@ -3278,7 +3390,7 @@ def accept_all(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
@@ -3312,7 +3424,7 @@ def accept_all(
                 review_report = model.validate_draft(metadata)
                 if not review_report.valid:
                     raise TaskError(
-                        f"the accept would write an invalid Draft: {review_report.errors[0].message}",
+                        _invalid_draft("تأیید"),
                         code="DRAFT_INVALID",
                         details={"path": str(draft_file), **review_report.to_data()},
                     )
@@ -3439,8 +3551,11 @@ def accept_all(
     if first_failure is not None:
         return envelope.failure(
             first_failure.code,
-            f"{sum(1 for item in results if item['ok'])} of {len(results)} batch(es) accepted; "
-            "the rest need review",
+            language.failure(
+                f"{sum(1 for item in results if item['ok'])} از {len(results)} دسته تأیید شد "
+                "و بقیه نیاز به بازبینی دارند",
+                "دسته‌های ناموفق را برطرف کنید و دوباره `review accept-all` را اجرا کنید",
+            ),
             details={**first_failure.details, "results": results},
             data=data,
             warnings=notice_warnings,
@@ -3495,7 +3610,10 @@ def _apply_edit(
     task = intake.find_task(metadata, task_id)
     if task is None:
         raise TaskError(
-            f"task {task_id!r} is not in this Draft",
+            language.failure(
+                f"تسک `{task_id}` در این پیش‌نویس نیست",
+                "شناسه تسک را بررسی کنید و دوباره بفرستید",
+            ),
             code="TASK_NOT_FOUND",
             details={"task_id": task_id},
         )
@@ -3592,8 +3710,10 @@ def edit(
     field = str(field or "").strip()
     if field not in review_engine.EDITABLE_CONTENT_FIELDS:
         raise TaskError(
-            f"{field!r} is not a manager-editable content field; reassignment is a "
-            "cancel plus a new manager-assigned task",
+            language.failure(
+                f"فیلد `{field}` قابل ویرایش توسط مدیر نیست",
+                "برای جابه‌جایی مسئولیت، تسک را لغو و تسک مدیرمحور تازه‌ای بسازید",
+            ),
             code=FIELD_NOT_EDITABLE,
             details={
                 "field": field,
@@ -3607,20 +3727,23 @@ def edit(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _find_open_batch_for_task(record, task_id)
     if reason == "missing":
         raise TaskError(
-            f"task {task_id} is not in the {sprint_name} review",
+            language.failure(
+                f"تسک `{task_id}` در بازبینی `{sprint_name}` نیست",
+                "شناسه تسک را بررسی کنید یا با `review show` دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "task_id": task_id},
         )
     if reason is not None:
         raise TaskError(
-            f"the batch holding {task_id} is already {reason}; first valid decision wins",
+            _already_decided(f"دسته حاوی `{task_id}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "task_id": task_id, "winner": reason},
         )
@@ -3678,14 +3801,14 @@ def edit(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _find_open_batch_for_task(record, task_id)
         if reason is not None:
             raise TaskError(
-                f"the batch holding {task_id} is already {reason}; first valid decision wins",
+                _already_decided(f"دسته حاوی `{task_id}`", reason),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "task_id": task_id, "winner": reason},
             )
@@ -3707,9 +3830,8 @@ def edit(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the edit would write an invalid Draft: {first.message}",
+                _invalid_draft("ویرایش"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -3916,26 +4038,29 @@ def send_back(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _open_batch(record, developer_name)
     if reason == "missing":
         raise TaskError(
-            f"{developer_name} has no batch in the {sprint_name} review",
+            language.failure(
+                f"`{developer_name}` در بازبینی `{sprint_name}` دسته‌ای ندارد",
+                "با `review status` دسته‌های باز را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "developer": developer_name},
         )
     if reason is not None:
         raise TaskError(
-            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            _already_decided(f"دسته `{developer_name}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": reason},
         )
     if (batch.get("escalation") or {}).get("reason") == "round_cap":
         raise TaskError(
-            f"the {developer_name} batch is already escalated at the round cap",
+            _already_decided(f"دسته `{developer_name}`", "escalated"),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": "escalated"},
         )
@@ -3990,20 +4115,20 @@ def send_back(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _open_batch(record, developer_name)
         if reason is not None:
             raise TaskError(
-                f"the {developer_name} batch is already {reason}; first valid decision wins",
+                _already_decided(f"دسته `{developer_name}`", reason),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "developer": developer_name, "winner": reason},
             )
         if (batch.get("escalation") or {}).get("reason") == "round_cap":
             raise TaskError(
-                f"the {developer_name} batch is already escalated at the round cap",
+                _already_decided(f"دسته `{developer_name}`", "escalated"),
                 code="ALREADY_DECIDED",
                 details={"path": str(path), "developer": developer_name, "winner": "escalated"},
             )
@@ -4026,9 +4151,8 @@ def send_back(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the send-back would write an invalid Draft: {first.message}",
+                _invalid_draft("بازگرداندن"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -4103,9 +4227,8 @@ def send_back(
     if escalate:
         return envelope.failure(
             "REFINEMENT_CAP_REACHED",
-            f"Sent back {developer_name} · {sprint_name}: refinement round "
-            f"{refinement_rounds} reached the cap; the batch is escalated for a final "
-            "admin accept, edit, or cancel"
+            f"{developer_name} · {sprint_name}: بازگردانده شد و دور اصلاح "
+            f"{refinement_rounds} به سقف رسید؛ دسته برای تصمیم نهایی مدیر ارجاع شد"
             + _notice_clause(notice, developer_name),
             details={
                 "developer": developer_name,
@@ -4143,7 +4266,10 @@ def _apply_cancel_task(
     task = intake.find_task(metadata, task_id)
     if task is None:
         raise TaskError(
-            f"task {task_id!r} is not in this Draft",
+            language.failure(
+                f"تسک `{task_id}` در این پیش‌نویس نیست",
+                "شناسه تسک را بررسی کنید و دوباره بفرستید",
+            ),
             code="TASK_NOT_FOUND",
             details={"task_id": task_id},
         )
@@ -4239,20 +4365,23 @@ def cancel_task(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason_code = _find_open_batch_for_task(record, task_id)
     if reason_code == "missing":
         raise TaskError(
-            f"task {task_id} is not in the {sprint_name} review",
+            language.failure(
+                f"تسک `{task_id}` در بازبینی `{sprint_name}` نیست",
+                "شناسه تسک را بررسی کنید یا با `review show` دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "task_id": task_id},
         )
     if reason_code is not None:
         raise TaskError(
-            f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+            _already_decided(f"دسته حاوی `{task_id}`", reason_code),
             code="ALREADY_DECIDED",
             details={"path": str(path), "task_id": task_id, "winner": reason_code},
         )
@@ -4308,14 +4437,14 @@ def cancel_task(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason_code = _find_open_batch_for_task(record, task_id)
         if reason_code is not None:
             raise TaskError(
-                f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+                _already_decided(f"دسته حاوی `{task_id}`", reason_code),
                 code="ALREADY_DECIDED" if reason_code != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "task_id": task_id, "winner": reason_code},
             )
@@ -4336,9 +4465,8 @@ def cancel_task(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the cancellation would write an invalid Draft: {first.message}",
+                _invalid_draft("لغو"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -4543,9 +4671,8 @@ def expire(
                 ids = review_engine.apply_expire(metadata, target, at=at, reason="consent_expired")
                 report = model.validate_draft(metadata)
                 if not report.valid:
-                    first = report.errors[0]
                     raise TaskError(
-                        f"the expiry would write an invalid Draft: {first.message}",
+                        _invalid_draft("انقضا"),
                         code="DRAFT_INVALID",
                         details={"path": str(draft_file), **report.to_data()},
                     )
@@ -4595,9 +4722,8 @@ def expire(
                 continue
             report = model.validate_draft(metadata)
             if not report.valid:
-                first = report.errors[0]
                 raise TaskError(
-                    f"the expiry would write an invalid Draft: {first.message}",
+                    _invalid_draft("انقضا"),
                     code="DRAFT_INVALID",
                     details={"path": str(draft_file), **report.to_data()},
                 )
@@ -4726,7 +4852,7 @@ def show(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
@@ -4768,7 +4894,7 @@ def status(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )

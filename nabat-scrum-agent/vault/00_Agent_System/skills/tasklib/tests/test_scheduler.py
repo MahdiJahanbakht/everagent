@@ -733,6 +733,8 @@ class AdhocNudgeTest(SchedulerHarness):
             ),
             messages,
         )
+        self.assertTrue(any("4 ساعت" in text for text in messages), messages)
+        self.assertFalse(any("۴" in text for text in messages), messages)
 
         self.sweep_ok("2026-12-16T12:00:00+03:30")
         self.assertEqual(len(self.dm_history(DEVELOPER)), 1)
