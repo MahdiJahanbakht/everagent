@@ -121,6 +121,14 @@ CATALOGUE: dict[str, dict[str, Any]] = {
         "due": "بسته شدن اسپرینت، یک بار برای هر توسعه‌دهنده",
         "audience": "developer",
     },
+    # D7: one ledgered private DM per review decision event. The ledger keeps no
+    # body; a deferred or crash-recovered row is rebuilt from the review record
+    # and the Draft by the sweep.
+    "review_decision": {
+        "flow": "review",
+        "due": "at the decision inside the recipient's window, else the next slot",
+        "audience": "developer",
+    },
     "task_notice": {
         "flow": "task",
         "due": "لحظه‌ای که یک تغییر تسک به توجه یک نفر نیاز دارد",
@@ -172,6 +180,10 @@ class Reminder:
     allowed_outside_window: bool = False
     payload: Mapping[str, Any] = field(default_factory=dict)
     body: str = ""
+    # D7: a decision notice is keyed by its event, not by the delivery day, so a
+    # deferral and a retry address the same row. The override replaces the
+    # computed ``sprint:recipient:kind:due:sequence`` key verbatim.
+    key_override: str = ""
 
     @property
     def due_date(self) -> str:
@@ -179,6 +191,8 @@ class Reminder:
 
     @property
     def key(self) -> str:
+        if self.key_override:
+            return self.key_override
         return f"{self.sprint}:{self.recipient}:{self.kind}:{self.due_date}:{self.sequence}"
 
     @property
@@ -668,6 +682,196 @@ def deliver_dm(
     return {"status": "sent", "key": reminder.key, "entry": sent, "post": dict(post)}
 
 
+def deliver_notice(
+    vault: Path,
+    *,
+    sprint: str,
+    recipient: str,
+    kind: str,
+    text: str,
+    now: datetime,
+    deadline: datetime,
+    transport: Any,
+    sequence: str,
+    window: str = "any",
+    inline: bool = True,
+    event_key: str = "",
+    payload: Mapping[str, Any] | None = None,
+    workdays: Sequence[str] | None = None,
+    holidays: Iterable[Any] = (),
+) -> dict[str, Any]:
+    """Deliver one ledger-guarded DM whose text the command owns.
+
+    This is the decision-notice path of D7. Unlike :func:`deliver_dm` the
+    ledger stores **no** body: the command builds the text and sends it, and a
+    deferred or crash-recovered row is rebuilt by the sweep from the review
+    record and the Draft. ``inline`` delivers now (the caller has already
+    checked the recipient's window, so an off-day midday message is allowed);
+    otherwise a ``pending`` row is written and due at the next eligible slot —
+    never dropped — and the caller returns ``deferred``.
+    """
+    from . import scheduler as calendar
+    from .transports import mattermost
+
+    entry_config = CATALOGUE.get(kind)
+    if entry_config is None:
+        raise NotificationError(
+            f"{kind!r} is not a catalogued reminder kind",
+            details={"kind": kind, "catalogue": sorted(CATALOGUE)},
+        )
+    if not str(text or "").strip():
+        raise NotificationError(
+            f"the {kind} notice for {recipient} is empty; nothing was sent",
+            details={"kind": kind, "recipient": recipient},
+        )
+    key = str(event_key or sequence)
+    if not inline:
+        slot = calendar.next_delivery_moment(
+            now,
+            window,
+            workdays=tuple(workdays or calendar.WEEKDAYS),
+            holidays=tuple(holidays),
+        )
+        queued = Reminder(
+            sprint=sprint,
+            flow=str(entry_config["flow"]),
+            kind=kind,
+            recipient=recipient,
+            due_at=slot,
+            deadline=deadline,
+            window=window,
+            sequence=sequence,
+            payload=dict(payload or {}),
+            body="",
+            key_override=key,
+        )
+        try:
+            stored = NotificationLedger(vault, sprint).ensure(queued)
+        except NotificationError as exc:
+            return {
+                "status": "ledger_error",
+                "key": key,
+                "error": exc.message,
+                "due_at": slot.replace(microsecond=0).isoformat(),
+                "sent_at": None,
+                "message_id": None,
+            }
+        return {
+            "status": "deferred",
+            "key": key,
+            "ref": queued.ref,
+            "window": window,
+            "due_at": slot.replace(microsecond=0).isoformat(),
+            "sent_at": None,
+            "message_id": None,
+            "entry": stored,
+        }
+
+    reminder = Reminder(
+        sprint=sprint,
+        flow=str(entry_config["flow"]),
+        kind=kind,
+        recipient=recipient,
+        due_at=now,
+        deadline=deadline,
+        window=window,
+        sequence=sequence,
+        payload=dict(payload or {}),
+        body="",
+        key_override=key,
+    )
+    ledger = NotificationLedger(vault, sprint)
+    try:
+        outcome, existing = ledger.claim(reminder, at=now, recover=True)
+        if outcome == "sent":
+            return {
+                "status": "sent",
+                "key": key,
+                "due_at": existing.get("due_at"),
+                "sent_at": existing.get("sent_at"),
+                "message_id": existing.get("message_id"),
+                "entry": existing,
+            }
+        if outcome == "in_flight":
+            return {
+                "status": "sent",
+                "key": key,
+                "due_at": existing.get("due_at") if existing else None,
+                "sent_at": (existing or {}).get("sent_at"),
+                "message_id": (existing or {}).get("message_id"),
+                "entry": existing,
+            }
+        if outcome == "recover":
+            try:
+                found = transport.find_dm_post(recipient, reminder.ref)
+            except mattermost.MattermostUnavailable:
+                found = None
+            if found is not None:
+                adopted = ledger.adopt(
+                    key,
+                    message_id=str(found.get("id") or ""),
+                    channel_id=str(found.get("channel_id") or ""),
+                    at=now,
+                )
+                return {
+                    "status": "sent",
+                    "key": key,
+                    "due_at": adopted.get("due_at"),
+                    "sent_at": adopted.get("sent_at"),
+                    "message_id": adopted.get("message_id"),
+                    "entry": adopted,
+                }
+            outcome, existing = ledger.claim(reminder, at=now)
+            if outcome != "claimed":
+                return {
+                    "status": "sent",
+                    "key": key,
+                    "due_at": (existing or {}).get("due_at"),
+                    "sent_at": (existing or {}).get("sent_at"),
+                    "message_id": (existing or {}).get("message_id"),
+                    "entry": existing,
+                }
+    except NotificationError as exc:
+        return {
+            "status": "ledger_error",
+            "key": key,
+            "error": exc.message,
+            "due_at": None,
+            "sent_at": None,
+            "message_id": None,
+        }
+
+    message = str(text).rstrip() + f"\n\nref: {reminder.ref}"
+    try:
+        post = transport.send_dm(recipient, message)
+    except mattermost.MattermostUnavailable as exc:
+        failed = ledger.mark_failed(key, error=str(exc), at=now)
+        return {
+            "status": "failed",
+            "key": key,
+            "error": str(exc),
+            "due_at": failed.get("due_at"),
+            "sent_at": None,
+            "message_id": None,
+            "entry": failed,
+        }
+    sent = ledger.mark_sent(
+        key,
+        message_id=str(post.get("id") or ""),
+        channel_id=str(post.get("channel_id") or ""),
+        at=now,
+    )
+    return {
+        "status": "sent",
+        "key": key,
+        "due_at": sent.get("due_at"),
+        "sent_at": sent.get("sent_at"),
+        "message_id": sent.get("message_id"),
+        "entry": sent,
+        "post": dict(post),
+    }
+
+
 def reminder_from_entry(entry: Mapping[str, Any], *, sprint: str) -> Reminder | None:
     """Rebuild the reminder a stored ledger row describes; ``None`` when unusable."""
     key = str(entry.get("key") or "")
@@ -693,6 +897,7 @@ def reminder_from_entry(entry: Mapping[str, Any], *, sprint: str) -> Reminder | 
         allowed_outside_window=str(entry.get("window") or "") == "outside",
         payload=dict(payload),
         body=str(entry.get("body") or ""),
+        key_override=key,
     )
 
 
@@ -705,19 +910,24 @@ def flush_due(
     holidays: Iterable[Any],
     transport: Any,
     kinds: Sequence[str] | None = None,
+    rebuild: Any = None,
+    rebuild_kinds: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Deliver every stored-body row that is due now, exactly once.
 
     A first message written by :func:`deliver_dm` carries its own text, so the
     sweep can deliver the deferred copy (and retry a failed one) without the
-    command that wrote it. Rows the sweep renders itself have no body and are
-    left to the normal reminder pass.
+    command that wrote it. A decision notice (D7) stores no body: ``rebuild``
+    names a callable that composes the text from the row's payload, the review
+    record and the Draft; ``rebuild_kinds`` limits it to those kinds. Rows the
+    sweep renders itself have neither and are left to the normal reminder pass.
     """
     from . import scheduler as calendar
     from .transports import mattermost
 
     ledger = NotificationLedger(vault, sprint)
     wanted = set(kinds) if kinds is not None else None
+    rebuildable = set(rebuild_kinds) if rebuild_kinds is not None else None
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
     try:
@@ -726,12 +936,24 @@ def flush_due(
         return [], [exc.message]
     holiday_set = tuple(holidays)
     for entry in entries:
-        if wanted is not None and str(entry.get("kind")) not in wanted:
-            continue
-        if not str(entry.get("body") or "").strip():
+        kind = str(entry.get("kind"))
+        if wanted is not None and kind not in wanted:
             continue
         if entry.get("state") not in ("pending", "failed", "sending"):
             continue
+        text = str(entry.get("body") or "")
+        if not text.strip():
+            if rebuild is None or (rebuildable is not None and kind not in rebuildable):
+                continue
+            try:
+                text = str(rebuild(entry) or "")
+            except Exception:  # noqa: BLE001 - one broken row must not stop the sweep
+                text = ""
+            if not text.strip():
+                warnings.append(
+                    f"the notification row {entry.get('key')!r} cannot be rebuilt; it was not sent"
+                )
+                continue
         reminder = reminder_from_entry(entry, sprint=sprint)
         if reminder is None:
             warnings.append(
@@ -786,7 +1008,7 @@ def flush_due(
                 )
                 continue
         saved = ledger.begin(reminder, at=now)
-        message = str(reminder.body).rstrip() + f"\n\nref: {reminder.ref}"
+        message = str(text).rstrip() + f"\n\nref: {reminder.ref}"
         try:
             post = transport.send_dm(reminder.recipient, message)
         except mattermost.MattermostUnavailable as exc:
@@ -839,6 +1061,7 @@ def skip_notice(
     reason: str,
     window: str = "any",
     payload: Mapping[str, Any] | None = None,
+    event_key: str = "",
 ) -> dict[str, Any] | None:
     """Record one deliberate non-delivery (for example, the developer is admin)."""
     entry = CATALOGUE.get(kind)
@@ -858,6 +1081,7 @@ def skip_notice(
         sequence=sequence,
         payload=dict(payload or {}),
         body=str(body),
+        key_override=str(event_key or ""),
     )
     ledger = NotificationLedger(vault, sprint)
     try:

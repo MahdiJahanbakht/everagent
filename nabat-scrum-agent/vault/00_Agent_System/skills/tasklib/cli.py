@@ -968,6 +968,7 @@ def build_parser(skill: str | None = None) -> Parser:
     )
     review_edit.add_argument("--value", required=True, help="the new value")
     review_edit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_edit.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_edit.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_edit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -980,6 +981,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_send_back.add_argument("--developer", required=True, help="developer whose batch is sent back")
     review_send_back.add_argument("--note", required=True, help="what the developer must refine")
     review_send_back.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_send_back.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_send_back.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_send_back.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -992,6 +994,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_cancel_task.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
     review_cancel_task.add_argument("--reason", required=True, help="why the task is withdrawn")
     review_cancel_task.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_cancel_task.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_cancel_task.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_cancel_task.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -1010,6 +1013,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_accept_all.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     review_accept_all.add_argument("--sprint", required=True, help="sprint name or number")
     review_accept_all.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_accept_all.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_accept_all.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_accept_all.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -2039,6 +2043,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             field=args.field,
             value=args.value,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -2051,6 +2056,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             developer=args.developer,
             note=args.note,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -2063,6 +2069,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             task_id=args.task_id,
             reason=args.reason,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -2081,6 +2088,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             vault,
             sprint=args.sprint,
             admin=args.admin,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )

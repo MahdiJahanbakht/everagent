@@ -78,6 +78,11 @@ line per proposal into the report (see "Undecided proposals" below). Do not
 decide one, remind an admin by hand, or claim a delivery; the 09:00/17:00 DMs
 are the sweep's job.
 
+Its `data.unsent_notices` lists every decision DM the sweep still has not
+delivered: recipient, action, review id, state, due time, attempts, last error.
+Carry each one into Agent Operational Blockers (below). Do not resend it by hand
+and do not claim the developer was told.
+
 ### Step 2 — Build the Report
 
 Use the template from `99_Templates/daily-management-report-template.md` and fill it in:
@@ -122,8 +127,8 @@ For each blocker, provide:
 
 #### Agent Operational Blockers
 
-List any unresolved permission or integration failure that leaves the agent's own work partially complete — for example, a sprint registered in the vault but missing from the Jira board. For each item, state:
-- What is out of sync (name the sprint, issue, board, or file)
+List any unresolved permission or integration failure that leaves the agent's own work partially complete — for example, a sprint registered in the vault but missing from the Jira board, or a decision notice that `review status` reports in `unsent_notices`. For each item, state:
+- What is out of sync (name the sprint, issue, board, file, or the developer waiting on a decision notice)
 - The verbatim error and the likely cause
 - The concrete fix an admin must apply
 - Whether a retry is pending and when

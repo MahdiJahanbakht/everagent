@@ -961,7 +961,7 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
     elif "carry_decision_open" in actions:
         lines.append(f"Nabat · {sprint} انتظار تصمیم انتقال")
     elif "review_expiry_warning" in actions:
-        lines.append(f"Nabat · {sprint} آخرین روز کاری")
+        lines.append(f"Nabat · {sprint} · هشدار پایان مهلت")
     else:  # pragma: no cover - catalogue guard
         lines.append(f"Nabat · {sprint} یادآور")
 
@@ -1029,7 +1029,8 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
                 date.fromisoformat(str(head.payload.get("close_date")))
             )
             lines.append(
-                f"در پایان اسپرینت، {close_date}، پیشنهادهای تصمیم‌نشده منقضی می‌شوند "
+                f"آخرین روز کاری اسپرینت است؛ در پایان اسپرینت، {close_date}، "
+                "پیشنهادهای تصمیم‌نشده منقضی می‌شوند "
                 "و هیچ چیزی در Jira نوشته یا منتقل نمی‌شود:"
             )
             for item in head.payload.get("items") or []:
@@ -1566,6 +1567,12 @@ def sweep(
                         workdays=context["workdays"],
                         holidays=context["holidays"],
                         transport=transport,
+                        rebuild=lambda entry, sprint=sprint_label: (
+                            review_commands.rebuild_decision_notice(
+                                vault, sprint=sprint, entry=entry
+                            )
+                        ),
+                        rebuild_kinds=("review_decision",),
                     )
                     results.extend(flushed)
                     warnings.extend(flush_warnings)
@@ -1588,6 +1595,12 @@ def sweep(
                     workdays=context["workdays"],
                     holidays=context["holidays"],
                     transport=transport,
+                    rebuild=lambda entry, sprint=sprint_label: (
+                        review_commands.rebuild_decision_notice(
+                            vault, sprint=sprint, entry=entry
+                        )
+                    ),
+                    rebuild_kinds=("review_decision",),
                 )
                 results.extend(flushed)
                 warnings.extend(flush_warnings)

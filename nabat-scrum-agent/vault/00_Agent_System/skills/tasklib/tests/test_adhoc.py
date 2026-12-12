@@ -914,7 +914,10 @@ class ExpireNoticeTest(AdhocHarness):
         self.assertIs(payload["ok"], True, payload)
         # 2026-12-10 is a Thursday: the close message waits for the next
         # working-day slot and is then delivered by the sweep, not dropped.
-        self.assertEqual(payload["data"]["notified"][DEVELOPER], "queued")
+        self.assertEqual(payload["data"]["notified"][DEVELOPER], "deferred")
+        self.assertEqual(
+            payload["data"]["notices"][0]["status"], "deferred"
+        )
         sweep = self.payload(
             self.vault_cli(
                 "scheduler", "sweep", "--now", "2026-12-12T09:00:00+03:30", env=self.env()
@@ -1002,10 +1005,16 @@ class ExpireTest(AdhocHarness):
                 self.sprint_root / SPRINT / "planning" / "notifications.yaml"
             ).read_text(encoding="utf-8")
         )
-        notices = [entry for entry in ledger["entries"] if entry["kind"] == "review_expired"]
+        notices = [
+            entry
+            for entry in ledger["entries"]
+            if entry["kind"] == "review_decision"
+            and str(entry["key"]).endswith(":expired")
+        ]
         self.assertEqual(len(notices), 1)
         self.assertEqual(notices[0]["recipient"], DEVELOPER)
         self.assertEqual(notices[0]["state"], "pending")
+        self.assertEqual(notices[0]["body"], "")
         self.assertEqual(
             [entry["action"] for entry in self.draft()["audit"] if entry["task_id"] == f"{DEVELOPER}-T1"][-1],
             "review.expired",

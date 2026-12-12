@@ -132,3 +132,47 @@ the task becomes `cancelled`, planned hours and the plan version are recomputed,
 the id leaves `review.open_batch`, and the manager reason is audited. If the
 batch empties it closes with decision `cancelled`. This is the manager path; a
 developer still cannot edit or cancel a frozen task.
+
+**Decision notices.** Every decision reaches the developer as one private
+Persian DM through the notification ledger, kind `review_decision` (flow
+`review`, audience `developer`): `accept` (primary, supplemental, and each ad-hoc
+proposal), every `edit`, `send-back`, `cancel-task`, and the close-time expiry.
+`dry_run`, `show`, `status` and `exempt` notify nobody. The command builds the
+text and sends it; the ledger row stores no body, only the event and its payload,
+so a deferred or crash-recovered notice is rebuilt by the sweep. One row per
+event, keyed `<review_id>:<action>[:<task_id>]:<short hash of (at, body)>` — a
+retry cannot duplicate and a second edit the same day is a distinct event;
+expiry is keyed `<review_id>:expired` and a task-level cancel adds the task id.
+
+The accept DM is truthful per task, composed **after** the immediate write
+attempt: `در Jira ثبت شد (<KEY>)` only when the writer returned that key,
+`هنوز در Jira ثبت نشده؛ تلاش دوباره انجام می‌شود`, `ثبت در Jira ناموفق بود؛
+تلاش دوباره انجام می‌شود`, `ثبت در Jira به جریان آغاز اسپرینت واگذار شد`, or
+`ثبت در Jira طبق زمان‌بندی انجام می‌شود` when no immediate write is due. Never
+print a Jira key the writer did not return.
+
+The send-back DM carries the note, the refinement round and cap, and the exact
+next step (`submit`); the cap variant drops the fraction and says the admin now
+decides. The cancel DM names the reason and whether the batch stays open; a
+cancel that empties the batch says it closed. An edit shows old → new for title
+and hours and the new value only for long text, and an edit that pauses the batch
+tells the developer to run `consent overload`. The expiry DM is grouped per
+developer, covers undecided batches and pending assignee confirmations, and says
+nothing was written to Jira and nothing was carried.
+
+**Timing.** Inside the recipient's `preferred_dm_hours` the notice is sent at the
+decision — an off-day midday message is allowed inside quiet hours. Outside the
+window a `pending` row is due at the next eligible slot and the command returns
+`data.notice.status: deferred` with the real `due_at`; the deadline is the end of
+the next working day, so the first eligible window is never skipped. The 00:05
+close tick always defers the expiry DM to the next window. `data.notice` carries
+`{status, key, due_at, sent_at, message_id}` (one per result for `accept-all`);
+expiry returns a `data.notices` list. A failed notice is a warning, never a
+command failure: the decision and consent stand and the sweep retries the same
+row. A self-decision (the deciding admin is the batch's developer or assignee)
+sends nothing and records a `skipped` row; the digest line replaces it, and
+`accept-all` skips only the decider's own batch. `review show` joins the record
+with the ledger in its `notified` section (the channel post, each admin DM, then
+each decision DM); `review status` lists rows still unsent after the sweep as
+`unsent_notices`, which the daily report carries under Agent Operational
+Blockers.

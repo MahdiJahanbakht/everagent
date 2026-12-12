@@ -278,6 +278,16 @@ The single global cron job that collects every due reminder, groups them by flow
 _Persian_: پویش یادآورها
 _Avoid_: reminder job, cron fan-out
 
+**Decision notice**:
+The one private Persian DM that tells a developer an admin accepted, edited, sent back, or cancelled their batch; it is ledgered like a reminder but triggered by a decision.
+_Persian_: اعلان تصمیم
+_Avoid_: notification, alert
+
+**Review expiry warning**:
+The last-working-day reminder to a developer listing the undecided batches that sprint close will expire.
+_Persian_: هشدار پایان مهلت
+_Avoid_: countdown, final call
+
 **Feature switch**:
 The vault file that sets `off`, `dry_run`, or `live`, read by every mutation and fail-closed on a missing or unreadable value.
 _Persian_: کلید ویژگی
