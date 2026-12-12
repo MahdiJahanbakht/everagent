@@ -1136,14 +1136,20 @@ def holiday_add(
             f"{sprint_name} ثبت شده است؛ چیزی تغییر نکرد"
         )
     else:
-        transport = mattermost.transport_for(dict(env) if env is not None else None)
-        announcement, announcement_warnings = _announce_holiday(
-            transport=transport,
-            sprint=sprint_ref,
-            entry=entry,
-            totals=totals,
-            day_hours=day_hours,
-        )
+        try:
+            transport = mattermost.transport_for(dict(env) if env is not None else None)
+            announcement, announcement_warnings = _announce_holiday(
+                transport=transport,
+                sprint=sprint_ref,
+                entry=entry,
+                totals=totals,
+                day_hours=day_hours,
+            )
+        except mattermost.MattermostUnavailable as exc:
+            announcement = {"team": "failed", "management": "failed"}
+            announcement_warnings = [
+                f"کانال اعلان تعطیلی تیمی در دسترس نبود: {exc}؛ تعطیلی ثبت شد"
+            ]
         warnings.extend(announcement_warnings)
         diagnostics.log(
             "capacity.holiday_declared",
