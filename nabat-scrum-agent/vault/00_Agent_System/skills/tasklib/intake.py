@@ -422,10 +422,10 @@ def _checked_estimate(
     hours: float, *, raw: Any, phrase: str | None = None
 ) -> Estimate:
     if hours <= 0:
-        raise EstimateError("hours_needed must be positive", raw=raw)
+        raise EstimateError("ساعت برآوردشده باید بزرگ‌تر از صفر باشد", raw=raw)
     if not _is_half_step(hours):
         if phrase is None:
-            raise EstimateError("hours_needed must be a multiple of 0.5", raw=raw)
+            raise EstimateError("ساعت برآوردشده باید مضربی از 0.5 باشد", raw=raw)
         raise EstimateError(
             f"«{phrase}» معادل {language.fa_digits(_hours_text(hours))} ساعت است "
             "که روی گام 0.5 نمی‌افتد",
@@ -448,13 +448,13 @@ def parse_estimate(
     """
     rate = _estimate_rate(hours_per_day)
     if isinstance(raw, bool):
-        raise EstimateError(f"hours_needed must be a number; {raw!r} is not", raw=raw)
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
     if isinstance(raw, (int, float)):
         return _checked_estimate(float(raw), raw=raw)
 
     text = _estimate_text(raw)
     if not text:
-        raise EstimateError(f"hours_needed must be a number; {raw!r} is not", raw=raw)
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
 
     days = _day_days(text)
     if days is not None:
@@ -463,7 +463,7 @@ def parse_estimate(
 
     match = _HOURS_FORM.match(text)
     if not match:
-        raise EstimateError(f"hours_needed must be a number; {raw!r} is not", raw=raw)
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
     return _checked_estimate(_cardinal(match.group("num")), raw=raw)
 
 
@@ -513,22 +513,22 @@ def parse_field(
         value = str(raw or "").strip()
         if not value:
             raise FieldValueError(
-                "INVALID_TITLE", field, "the title cannot be empty", value=raw
+                "INVALID_TITLE", field, "عنوان تسک خالی است", value=raw
             )
         if len(value) > model.MAX_TITLE_LENGTH:
             raise FieldValueError(
                 "INVALID_TITLE",
                 field,
-                f"the title is {len(value)} characters; the limit is "
-                f"{model.MAX_TITLE_LENGTH}",
+                f"عنوان تسک {len(value)} نویسه است و از سقف "
+                f"{model.MAX_TITLE_LENGTH} نویسه می‌گذرد",
                 value=raw,
             )
         return value
     if field in ("cause", "proposed_solution"):
         value = str(raw or "").strip()
         if not value:
-            label = "the cause" if field == "cause" else "the proposed solution"
-            raise FieldValueError("INVALID_VALUE", field, f"{label} cannot be empty", value=raw)
+            label = "علت تسک" if field == "cause" else "راه‌حل پیشنهادی"
+            raise FieldValueError("INVALID_VALUE", field, f"{label} خالی است", value=raw)
         return value
     if field == "acceptance_criteria":
         criteria = _split_criteria(raw)
@@ -536,7 +536,7 @@ def parse_field(
             raise FieldValueError(
                 "INVALID_CRITERIA",
                 field,
-                "at least one non-empty acceptance criterion is required",
+                "دست‌کم یک معیار پذیرش غیرخالی لازم است",
                 value=raw,
             )
         return criteria
@@ -560,7 +560,7 @@ def parse_field(
             ) from None
         return estimate.value
     raise FieldValueError(
-        "INVALID_VALUE", field, f"{field!r} is not an intake field", value=raw
+        "INVALID_VALUE", field, f"فیلد `{field}` از فیلدهای دریافت برنامه نیست", value=raw
     )
 
 
@@ -590,7 +590,10 @@ def failure_message(error: FieldValueError, *, task_id: str | None) -> str:
         if task_id
         else "دوباره پاسخ را بفرستید"
     )
-    return f"{error.what_failed}؛ پذیرفته‌شده: {error.accepted}؛ قدم بعدی: {next_action}"
+    return language.failure(
+        f"{error.what_failed}؛ پذیرفته‌شده: {error.accepted}",
+        next_action,
+    )
 
 
 # ── Pending view, expiry, and refresh ───────────────────────────────────────

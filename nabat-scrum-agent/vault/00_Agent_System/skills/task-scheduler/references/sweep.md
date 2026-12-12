@@ -68,6 +68,17 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
   one private DM with the request and the target's current capacity snapshot.
   It is not a decision; the admin chooses override, extend once, or cancel in
   `task-approval`. A closed sprint is not escalated.
+- **Contested decline** at the first sweep after a contest: the request is
+  already `escalated` with `escalation_source: declined`, and every admin gets
+  one private DM with the request, the target's capacity snapshot, the exact
+  decline code and note (read from the target's own Draft), and the contest
+  deadline. The target is never told; nothing reaches a team channel. The
+  manager replies with `request override` (only in the `not_now` band) or
+  `request uphold`; `request extend` is refused.
+- **Contest expiry at close** as part of the close tick: a contest still open at
+  sprint close becomes `contest.outcome: expired` and the request returns to
+  `target_declined`; the creator is told and the decline keeps its band. The
+  decline's reason code and note are never rewritten.
 
 The carry-over kinds are named in the helper catalogue (`notify.CARRY_KINDS`);
 the lifecycle tick that triggers them, and the carry decision, are later

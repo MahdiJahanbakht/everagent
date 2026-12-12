@@ -141,12 +141,11 @@ Synthesize DM replies from the last 48 hours. This section is the **most importa
 
 Run `metrics daily --actor <admin> --sprint "<Sprint name>"` and paste its
 `data.section` into the report. It carries the team totals, the 48-hour
-movement, and only the developer rows whose signal crossed a threshold (intake
-deadline missed, review escalated, two or more send-backs, peer expiry, carry
-unclarified, write stuck, fault recorded). Do not add a ranking, a raw log, or
-any metric in a team channel. If the helper reports no crossed exceptions, keep
-the "No crossed exceptions" line; if metrics are unavailable, say so and do not
-invent numbers.
+movement, the full per-developer table ordered by username (planned, done,
+committed hours, delivered hours, merged MRs), the crossed signals, and any
+self-consent or refusal count. The table is deliberately unranked and has no
+delta or "who improved" line: do not add one. Keep identifiers and vault
+references out of any channel copy.
 
 Fault proposals are **admin-only and DM-only**. Do not paste `faults pending`
 into the report, the management channel, or a team channel. The 12:00 detection
@@ -167,6 +166,18 @@ From `review status` (step 1g), one line per undecided mid-sprint proposal:
   carried unless the record shows it.
 - If no proposal is undecided, write «None».
 
+#### Town-square totals
+
+After the management report, run `metrics digest --actor scheduler`. The helper
+renders and posts the team digest — sprint identity, day-of-sprint,
+committed-versus-done totals, remaining hours, and added/carried counts — to
+the team channel from a fixed template. Never write or paraphrase that post:
+the model chooses no words in town-square. A skipped digest (non-working day,
+nothing happened, below three active developers) needs no message. A
+`TEAM_CHANNEL_UNAVAILABLE` is an operator failure: the helper has already
+ledgered it and DMed the admins with the channel and the fix; report it under
+Agent Operational Blockers and do not re-post it anywhere.
+
 #### Summary
 Write a 2-3 sentence executive summary:
 - What's on track
@@ -180,12 +191,12 @@ Save the report to `02_Daily_Reports/YYYY-MM-DD_Daily_Report.md`.
 ### Step 4 — Git Commit & Push
 
 1. `git add 02_Daily_Reports/YYYY-MM-DD_Daily_Report.md`
-2. `git commit -m "Daily report: YYYY-MM-DD"`
+2. `git commit -m "گزارش روزانه: YYYY-MM-DD"`
 3. `git push` (with rebase-retry on conflict)
 
 ### Step 5 — Publish to Mattermost
 
-Post the full report to the **management channel** (`config.yaml → gateway.mattermost.listen_channels → management channel`).
+Post the full report to the **management channel** (`config.yaml → gateway.mattermost.listen_channels → management channel`). Never post the report, the per-developer table, or a metric to a team channel; the 12:00 team digest is the helper's separate, totals-only post.
 
 Post via Hermes's built-in Mattermost channel messaging. Mattermost supports Mermaid rendering — include the diagrams directly.
 

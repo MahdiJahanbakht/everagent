@@ -93,7 +93,7 @@ developer: "jane.doe"               # Mattermost username, stable key
 display_name: "Jane Doe"
 
 state: "drafting"                   # derived; see Derived draft state
-state_reason: "no tasks yet"
+state_reason: "هنوز تسکی نیست"
 
 capacity_hours: null                # null while capacity_status: pending
 capacity_status: "pending"          # pending | computed | stale
@@ -156,6 +156,7 @@ pending:                            # at most one; developer DM flow only
 
 deferred: []                        # changes requested while the draft was frozen
 requests: []                        # peer requests created by this developer
+peer_declines: []                   # this developer's own declines; the exact code and note live only here
 tasks: []                           # tasks owned by this developer
 audit: []                           # append-only; see Audit entry
 
@@ -194,7 +195,7 @@ tasks:
     manager_consent_by: null
     manager_consent_at: null
     manager_consent_round: 1
-    consent_source: "review"       # review | peer_override | self_consent | previous_sprint
+    consent_source: "review"       # review | peer_override | peer_override_after_decline | self_consent | previous_sprint
     consent_hash: null             # sha256 over the material task for non-review consent sources
     self_consented: false
     assignee_confirmation:
@@ -208,6 +209,7 @@ tasks:
     override_by: null
     override_at: null
     override_reason: null
+    override_after_decline: false   # true only for a band-gated override after a contest
     jira:
       key: null
       sprint_id: null
@@ -298,8 +300,11 @@ requests:
       reason: null
     decline:
       at: null
-      reason_code: null            # #31 writes "declined" only; no reason is revealed to the creator
-      note: null                   # never rendered to the creator
+      reason_band: null            # not_now | wrong_ask | unspecified; never the exact code
+      contest_deadline: null       # one working day after the decline, capped at sprint close
+      appealable: false            # true only while the contest window is open
+    contest: null                  # {by, at, reason, outcome, decided_by, decided_at, note}
+    escalation_source: null        # null | declined (a contested decline)
     manager_consent: "not_requested"
     manager_consent_by: null
     manager_consent_at: null
@@ -314,6 +319,33 @@ requests:
     created_at: "2026-11-26T09:00:00+03:30"
     updated_at: "2026-11-26T09:00:00+03:30"
 ```
+
+### Peer decline object (target side)
+
+The exact reason code and note are written **only** here, in the target's own
+Draft. The creator's request record carries the band, the deadline, and
+`appealable`; the audit entry `request.declined` is reason-free.
+
+```yaml
+peer_declines:
+  - request_id: "jane.doe-R1"
+    sprint: "Sprint-12"
+    creator: "jane.doe"
+    title: "Document the billing webhook retry policy"
+    at: "2026-12-05T12:00:00+03:30"
+    reason_code: "capacity"        # capacity | conflict | skills | scope_unclear | other
+    note: "Two rewrites landed this sprint"
+```
+
+`reason_code` maps to the creator-visible band: `capacity`/`conflict` →
+`not_now`; `skills`/`scope_unclear`/`other` → `wrong_ask`. A decline written
+before this contract has no band and reads as `unspecified`; nothing rewrites
+it. The refusal ledger (`01_Sprints/<Sprint>/planning/refusals.yaml`) records
+the normalised content key for both peer and manager-assigned declines.
+
+The contest block (`contest`) has `outcome ∈ pending | upheld | overridden |
+withdrawn | expired`; decided contests also carry `decided_by`, `decided_at`,
+and a `note`. An open contest expires as `expired` at sprint close.
 
 ### Audit entry
 

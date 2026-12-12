@@ -46,12 +46,22 @@ _Persian_: پیشنهاد متقابل
 _Avoid_: negotiation, haggling
 
 **Peer escalation**:
-The point where a peer request gets no response by its deadline and a manager must override, extend, or cancel it.
+The point where a peer request gets no response by its deadline, or where a decline is contested, and a manager must decide it.
 _Persian_: ارجاع همتا
 _Avoid_: timeout, expiry
 
+**Decline**:
+A target's terminal refusal of a peer request, carrying a catalogued reason code whose coarse band the creator can see; final unless contested inside one working day.
+_Persian_: رد درخواست
+_Avoid_: rejection, refusal
+
+**Contest**:
+A creator's or an admin's one-working-day reopening of a decline as an escalation, so a manager decides with the capacity snapshot, the exact reason code, the note, and the deadline.
+_Persian_: اعتراض
+_Avoid_: appeal, re-open
+
 **Manager override**:
-A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent; an admin who is the creator or target may make it, marked as a self-decision.
+A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent; after a decline it is band-gated (never `wrong_ask`) and marked; an admin who is the creator or target may make it, marked as a self-decision.
 _Persian_: تصمیم جایگزین مدیر
 _Avoid_: forced assignment, auto-assign
 
@@ -297,6 +307,21 @@ _Avoid_: report, summary
 The private per-developer append-only event log at `02_Daily_Reports/team-metrics/<username>.yaml`.
 _Persian_: دفتر متریک
 _Avoid_: analytics, dashboard
+
+**Series point**:
+One append-only row per person per closed sprint, holding planned and done counts, committed and delivered hours, merged MRs and two process counts; it survives event pruning so the growth ladder can be derived later.
+_Persian_: نقطه سری
+_Avoid_: score, history
+
+**Team digest**:
+The town-square message carrying sprint identity and aggregate team totals only, above a floor of three active developers, with no name, ranking, sub-group count or vault reference.
+_Persian_: خلاصه تیمی
+_Avoid_: scoreboard, report card
+
+**Leadership digest**:
+The admin-only metrics section: team totals and the full per-developer table ordered by username, with no delta, ranking or "who improved" line.
+_Persian_: خلاصه مدیریتی
+_Avoid_: leaderboard, performance review
 
 **Fault**:
 A repeated process pattern proposed privately to managers and recorded only with their decision; never a public call-out.

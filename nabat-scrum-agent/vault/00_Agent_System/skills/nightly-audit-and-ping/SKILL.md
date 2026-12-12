@@ -118,7 +118,7 @@ Check if there are developer replies to DMs from the **previous** audit cycle:
 ### Step 8 — Git Commit & Push
 
 1. `git add 01_Sprints/<Sprint_Name>/01_Daily_Clarifications.md`
-2. `git commit -m "Nightly audit: YYYY-MM-DD"`
+2. `git commit -m "ممیزی شبانه: YYYY-MM-DD"`
 3. `git push` (with rebase-retry on conflict)
 
 ## Error Handling

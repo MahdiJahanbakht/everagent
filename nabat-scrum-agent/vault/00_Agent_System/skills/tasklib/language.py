@@ -184,6 +184,30 @@ OPERATOR_EXEMPLAR = {
 }
 AGENT_EXEMPLAR = "the command is missing --sprint"
 
+# ── Vault commit messages ───────────────────────────────────────────────────
+
+# The fixed subject vocabulary (D9). Every vault commit message starts with one
+# of these five subjects; ids, dates, sprint names and paths stay Latin after it.
+COMMIT_SUBJECTS = {
+    "intake": "دریافت برنامه",
+    "kickoff": "آغاز اسپرینت",
+    "lifecycle": "چرخه اسپرینت",
+    "report": "گزارش روزانه",
+    "audit": "ممیزی شبانه",
+}
+
+# The intake checkpoint's phase, in Persian. Producers pass the stored event
+# name; no module writes the human words itself.
+COMMIT_PHASES = {
+    "task ready": "تسک آماده",
+    "task cancelled": "تسک لغو شد",
+    "declarations confirmed": "اعلام ظرفیت تأیید شد",
+    "submitted": "پیش‌نویس ارسال شد",
+    "task written": "تسک در Jira نوشته شد",
+    "day boundary": "مرز روز",
+    "stop": "توقف",
+}
+
 
 def failure(
     what_is_wrong: str,
@@ -235,6 +259,55 @@ def relayable(reader: str) -> bool:
     if reader not in READERS:
         raise ValueError(f"unknown reader {reader!r}; expected one of {READERS}")
     return reader != "agent"
+
+
+def vault_commit(
+    kind: str,
+    *,
+    developer: str | None = None,
+    sprint: str | None = None,
+    phase: str | None = None,
+    action: str | None = None,
+    number: int | str | None = None,
+    day: date | str | None = None,
+    path: str | None = None,
+) -> str:
+    """Compose one vault commit message (D9).
+
+    ``kind`` selects the fixed Persian subject from :data:`COMMIT_SUBJECTS`;
+    everything else is appended after it and stays Latin — usernames, sprint
+    names, command tokens, ``#number`` and ISO dates. ``phase`` is the stored
+    checkpoint event name, rendered through :data:`COMMIT_PHASES` so the
+    message never carries an English word.
+
+    This is the only place a vault commit message is composed. An unknown kind
+    or phase is a programming error, not something the caller may fall back on.
+    """
+    subject = COMMIT_SUBJECTS.get(str(kind))
+    if subject is None:
+        raise ValueError(
+            f"unknown vault commit kind {kind!r}; expected one of {tuple(COMMIT_SUBJECTS)}"
+        )
+    parts: list[str] = []
+    for value in (developer, sprint, action):
+        if value:
+            parts.append(str(value))
+    if phase:
+        label = COMMIT_PHASES.get(str(phase))
+        if label is None:
+            raise ValueError(
+                f"unknown vault commit phase {phase!r}; expected one of {tuple(COMMIT_PHASES)}"
+            )
+        parts.append(label)
+    if number not in (None, ""):
+        parts.append(f"#{number}")
+    if day is not None:
+        parts.append(day.isoformat() if isinstance(day, date) else str(day))
+    if path:
+        parts.append(str(path))
+    if not parts:
+        return subject
+    return f"{subject}: {' · '.join(parts)}"
 
 
 def _check_person_part(text: str, label: str) -> None:
@@ -511,6 +584,8 @@ def _jalali_or_none(year: int, month: int, day: int) -> date | None:
 
 __all__ = (
     "AGENT_EXEMPLAR",
+    "COMMIT_PHASES",
+    "COMMIT_SUBJECTS",
     "DEFAULT_TIMEZONE",
     "EXEMPLARS",
     "OPERATOR_EXEMPLAR",
@@ -525,4 +600,5 @@ __all__ = (
     "parse_date",
     "relayable",
     "today_in",
+    "vault_commit",
 )

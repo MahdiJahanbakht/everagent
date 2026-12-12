@@ -191,11 +191,19 @@ class DeclarationValidationTest(unittest.TestCase):
             with self.assertRaises(capacity.CapacityError) as caught:
                 compute("2026-12-05", "2026-12-19", declarations=[bad])
             self.assertEqual(caught.exception.code, "INVALID_DECLARATION", bad)
+            # The developer typed it, so the refusal is Persian speech.
+            self.assertIn("؛", str(caught.exception), bad)
+            self.assertRegex(str(caught.exception), r"[\u0600-\u06FF]", bad)
 
     def test_an_invalid_workweek_is_a_hard_error(self):
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.parse_workdays(["sat", "funday"])
         self.assertEqual(caught.exception.code, "INVALID_WORKWEEK")
+        # An admin repairs this, so the exact English diagnostic stays and a
+        # Persian clause frames it.
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("'funday' is not a weekday name"), message)
+        self.assertRegex(message, r"[\u0600-\u06FF]")
 
     def test_hours_per_day_is_a_range_not_a_fixed_nine(self):
         result = capacity.compute_capacity(

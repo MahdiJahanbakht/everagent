@@ -202,8 +202,18 @@ class SoulTest(unittest.TestCase):
             "self-decision",
             "`my metrics`",
             "team channel",
+            "team totals only",
+            "three active developers",
+            "no vault path",
+            "attribution by elimination",
         ):
             self.assertIn(phrase, section.lower(), phrase)
+
+    def test_the_team_escalation_level_is_retired(self):
+        escalation = self.text.split("## Escalation", 1)[1].split("## Tool", 1)[0]
+        self.assertNotIn("Level 3", escalation)
+        self.assertNotIn("team channel (rare)", escalation.lower())
+        self.assertIn("no team-channel escalation level", escalation.lower())
 
     def test_the_companion_never_bullets_are_present(self):
         never = self.text.split("## What I Will Never Do", 1)[1]

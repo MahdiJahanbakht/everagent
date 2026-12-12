@@ -1184,7 +1184,7 @@ class CommitTest(TickHarness):
         self.assertEqual(commit["status"], "committed", commit)
         self.assertEqual(commit["push"], "no_upstream")
         self.assertEqual(len(self.commits()), 2)
-        self.assertTrue(self.commits()[0].startswith("چرخه اسپرینت: تیک 2026-12-03"))
+        self.assertTrue(self.commits()[0].startswith("چرخه اسپرینت: تیک · 2026-12-03"))
 
     def test_the_tick_commit_never_stages_runtime_state_or_temp_files(self):
         self.write_registry(self.adjacent_registry())
@@ -1366,3 +1366,58 @@ class RolloverTickTest(TickHarness):
         self.assertEqual(len(self.dms(ADMIN)), 1)
         self.assertEqual(self.registry_sprint(OLD)["announcements"]["end"], True)
         self.assertTrue(new["announcements"]["start"])
+
+
+class TeamChannelFailureTest(TickHarness):
+    def test_a_missing_team_channel_is_loud_and_never_replaced(self):
+        self.write_registry(self.adjacent_registry())
+        self.mattermost(team_channel_id=None)
+
+        payload = self.tick_ok()
+
+        # Nothing team-addressed reaches the management channel.
+        self.assertEqual(self.team_posts(), [])
+        self.assertFalse(
+            any(
+                "اسپرینت" in str(post.get("message")) and "پایان یافت" in str(post.get("message"))
+                for post in self.management_posts()
+            )
+        )
+        failed = [
+            item
+            for item in payload["data"]["announcements"]
+            if item.get("status") == "failed"
+        ]
+        self.assertTrue(failed, payload["data"]["announcements"])
+        self.assertIn("MM_TEAM_CHANNEL", failed[0]["error"])
+        self.assertTrue(self.dms(ADMIN), self.history())
+        self.assertIn("MM_TEAM_CHANNEL", self.dms(ADMIN)[0]["message"])
+
+    def test_a_startup_join_failure_surfaces_in_the_tick_and_the_admins_dm(self):
+        self.write_registry(self.adjacent_registry())
+        state = self.root / "mattermost_scope.json"
+        state.write_text(
+            json.dumps(
+                {
+                    "join_failures": [
+                        {"channel": "team", "error": "could not join channel"}
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        payload = self.tick_ok(env=self.env(NABAT_SCOPE_STATE_PATH=str(state)))
+
+        anomalies = payload["data"]["anomalies"]
+        self.assertTrue(
+            any(item.get("type") == "team_channel_unavailable" for item in anomalies),
+            anomalies,
+        )
+        self.assertTrue(
+            any(
+                "team_channel_unavailable" in str(post.get("message"))
+                for post in self.management_posts()
+            ),
+            self.history(),
+        )
+        self.assertTrue(self.dms(ADMIN), self.history())

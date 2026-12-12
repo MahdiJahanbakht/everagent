@@ -103,7 +103,8 @@ SCHEDULE_DEFAULTS = (
         prompt=(
             "Run the daily-management-report skill: generate the 48-hour management "
             "report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, "
-            "and post to Mattermost."
+            "post to the management channel, then run `metrics digest` so the helper "
+            "posts the totals-only team digest to the team channel."
         ),
     ),
     ScheduleDefault(

@@ -66,7 +66,10 @@ def _resolve_sprint(vault: Path, value: str) -> dict[str, Any]:
             for sprint in sprints
         ]
         raise engine.CapacityError(
-            f"sprint {text!r} is not registered, so it has no dates or capacity",
+            language.failure(
+                f"اسپرینت `{text}` در رجیستری ثبت نشده است و تاریخ و ظرفیت ندارد",
+                "نام اسپرینت را از کاندیدها بفرستید یا از مدیر بخواهید آن را ثبت کند",
+            ),
             code="SPRINT_NOT_REGISTERED",
             details={"sprint": text, "candidates": candidates},
         )
@@ -77,14 +80,21 @@ def _resolve_sprint(vault: Path, value: str) -> dict[str, Any]:
         end = _date(found.get("end_date"), "end_date")
     except (TaskError, engine.CapacityError) as exc:
         raise engine.CapacityError(
-            f"sprint {name!r} has invalid dates in the registry",
+            language.failure(
+                f"تاریخ‌های اسپرینت `{name}` در رجیستری معتبر نیست",
+                "از مدیر بخواهید تاریخ شروع و پایان اسپرینت را اصلاح کند",
+            ),
             code="SPRINT_NOT_REGISTERED",
             details={"sprint": name, "reason": "invalid_dates", "error": str(exc)},
         ) from exc
     method = str(found.get("method") or "scrum").strip().lower()
     if method != "scrum":
         raise engine.CapacityError(
-            f"sprint {name!r} uses the {method} method; the task flow only plans Scrum sprints",
+            language.failure(
+                f"اسپرینت `{name}` از روش `{method}` استفاده می‌کند و جریان تسک فقط "
+                "اسپرینت‌های Scrum را برنامه‌ریزی می‌کند",
+                "یک اسپرینت Scrum انتخاب کنید یا از مدیر بخواهید روش این اسپرینت را بررسی کند",
+            ),
             code="SPRINT_NOT_SCRUM",
             details={"sprint": name, "method": method},
         )
@@ -108,7 +118,11 @@ def _date(value: Any, field_name: str) -> date:
         return date.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
         raise engine.CapacityError(
-            f"{field_name} must be YYYY-MM-DD, got {value!r}",
+            language.failure(
+                f"{field_name} must be YYYY-MM-DD, got {value!r}",
+                "این خطا را به مدیر سیستم بگویید تا تاریخ اسپرینت را در رجیستری اصلاح کند",
+                reader="operator",
+            ),
             code="INVALID_CONFIG",
             details={"field": field_name, "value": value},
         ) from exc
@@ -240,9 +254,11 @@ def _finish(metadata: dict[str, Any], *, actor: str) -> None:
 def _validate(metadata: Mapping[str, Any], path: Path) -> None:
     report = model.validate_draft(metadata)
     if not report.valid:
-        first = report.errors[0]
         raise TaskError(
-            f"the capacity command would write an invalid Draft: {first.message}",
+            language.failure(
+                "این تغییر پیش‌نویس را نامعتبر می‌ساخت و چیزی نوشته نشد",
+                "این خطا را به مدیر سیستم بگویید تا پیش‌نویس را بررسی کند",
+            ),
             code="DRAFT_INVALID",
             details={"path": str(path), **report.to_data()},
         )
@@ -336,7 +352,10 @@ def compute(
         current = metadata.get("revision")
         if base_revision is not None and base_revision != current:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                language.failure(
+                    "پیش‌نویس پس از خواندن شما تغییر کرده است",
+                    "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+                ),
                 code="STALE_REVISION",
                 details={"path": str(path), "base_revision": base_revision, "current_revision": current},
             )
@@ -419,13 +438,19 @@ def _declaration_hours(
             )
         except intake.EstimateError as error:
             raise engine.CapacityError(
-                str(error.what_failed),
+                language.failure(
+                    str(error.what_failed),
+                    "یک عدد ساعت با گام 0.5 یا یک شکل روز بفرستید",
+                ),
                 code="INVALID_DECLARATION",
                 details={"hours": hours, "accepted": intake.ACCEPTED_HOURS},
             ) from error
     if isinstance(hours, bool) or not isinstance(hours, (int, float, str)):
         raise engine.CapacityError(
-            f"--hours must be a number between 0 and {day_hours:g}, or a day form",
+            language.failure(
+                f"ساعت مرخصی باید عددی بین 0 و {day_hours:g} باشد",
+                "یک عدد ساعت یا یک شکل روز بفرستید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
@@ -433,19 +458,28 @@ def _declaration_hours(
         value = float(hours)
     except (TypeError, ValueError) as exc:
         raise engine.CapacityError(
-            f"--hours must be a number between 0 and {day_hours:g}, or a day form",
+            language.failure(
+                f"ساعت مرخصی باید عددی بین 0 و {day_hours:g} باشد",
+                "یک عدد ساعت یا یک شکل روز بفرستید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours},
         ) from exc
     if value <= 0 or value > day_hours:
         raise engine.CapacityError(
-            f"--hours must be greater than 0 and at most {day_hours:g}",
+            language.failure(
+                f"ساعت مرخصی باید بزرگ‌تر از 0 و حداکثر {day_hours:g} باشد",
+                "عدد ساعت را اصلاح کنید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
     if abs(value / 0.5 - round(value / 0.5)) > 1e-9:
         raise engine.CapacityError(
-            "--hours must be a multiple of 0.5",
+            language.failure(
+                "ساعت مرخصی باید مضربی از 0.5 باشد",
+                "عدد ساعت را با گام 0.5 بفرستید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours},
         )
@@ -471,14 +505,19 @@ def _declaration(
         )
     if resolved_kind == "full" and value < day_hours:
         raise engine.CapacityError(
-            f"a full day off is {day_hours:g} hours; use --kind partial for fewer hours",
+            language.failure(
+                f"مرخصی تمام‌روز {day_hours:g} ساعت است",
+                "برای ساعت کمتر `--kind partial` را بفرستید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours, "kind": resolved_kind},
         )
     if resolved_kind == "partial" and value >= day_hours:
         raise engine.CapacityError(
-            f"a partial day off is less than {day_hours:g} hours; omit --kind to "
-            "declare a full day",
+            language.failure(
+                f"مرخصی پاره‌وقت باید کمتر از {day_hours:g} ساعت باشد",
+                "برای مرخصی تمام‌روز `--kind` را حذف کنید",
+            ),
             code="INVALID_DECLARATION",
             details={"hours": hours, "kind": resolved_kind},
         )
@@ -504,10 +543,10 @@ def _declaration_warnings(
     calendar = engine.load_calendar(vault, str(sprint["name"]))
     workdays = calendar.workdays or config.workdays
     if not (sprint["start_date"] <= date_value < sprint["end_date"]):
-        message = f"declared day {date_value.isoformat()} is outside the sprint window; it will be ignored"
+        message = f"روز مرخصی {date_value.isoformat()} بیرون از بازه اسپرینت است؛ نادیده گرفته می‌شود"
         return [message], [{"code": "declared_day_outside_window", "message": message}]
     if engine._weekday_name(date_value) not in workdays:
-        message = f"declared day {date_value.isoformat()} is not a working day; it will be ignored"
+        message = f"روز مرخصی {date_value.isoformat()} در روز کاری نیست؛ نادیده گرفته می‌شود"
         return [message], [{"code": "declared_day_on_non_working_day", "message": message}]
     return [], []
 
@@ -637,7 +676,10 @@ def declare(
         current = metadata.get("revision")
         if base_revision is not None and base_revision != current:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                language.failure(
+                    "پیش‌نویس پس از خواندن شما تغییر کرده است",
+                    "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+                ),
                 code="STALE_REVISION",
                 details={"path": str(path), "base_revision": base_revision, "current_revision": current},
             )
@@ -749,13 +791,16 @@ def remove(
         current = metadata.get("revision")
         if base_revision is not None and base_revision != current:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                language.failure(
+                    "پیش‌نویس پس از خواندن شما تغییر کرده است",
+                    "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+                ),
                 code="STALE_REVISION",
                 details={"path": str(path), "base_revision": base_revision, "current_revision": current},
             )
         removed = apply(metadata, identity.actor_role)
         if not removed:
-            warnings.append(f"no declaration on {declared_date.isoformat()}; nothing changed")
+            warnings.append(f"اعلامی برای {declared_date.isoformat()} نیست؛ چیزی تغییر نکرد")
         else:
             _validate(metadata, path)
             draft_commands.save_draft(path, metadata)

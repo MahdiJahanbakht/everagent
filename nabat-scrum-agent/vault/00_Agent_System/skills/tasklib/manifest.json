@@ -283,7 +283,15 @@
     {
       "name": "request decline",
       "skill": "task-intake",
-      "summary": "The target declines a peer request: terminal, with no reason revealed to the creator, and the same content cannot be re-sent to that target in the same sprint.",
+      "summary": "The target declines a peer request with a required catalogued reason code and an optional note; the exact code and note stay in the target's own Draft, the creator sees only the coarse band and the one-day contest deadline, and the refusal is remembered once per person per sprint by the normalised content key across peer requests and manager-assigned tasks.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request contest",
+      "skill": "task-intake",
+      "summary": "The creator, or any admin, contests a decline inside its one-working-day window, capped at sprint close; the existing escalation reopens as a declined-sourced case carrying the request, the target's capacity snapshot, the exact code and note, and the deadline.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -308,6 +316,14 @@
       "name": "request question",
       "skill": "task-intake",
       "summary": "The target asks a question on a pending or countered request: it is recorded on the request and relayed privately to the creator, and the deadline does not move.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
+      "name": "request uphold",
+      "skill": "task-approval",
+      "summary": "An admin agrees with a contested decline: the request returns to a final target_declined with the contest outcome upheld, no task is created, and the creator is told the outcome.",
       "mutates": true,
       "requires_feature": true,
       "supports_dry_run": true
@@ -667,10 +683,18 @@
     {
       "name": "metrics daily",
       "skill": "task-approval",
-      "summary": "Admin-only daily-report section: team totals, 48h movement, and a per-developer table limited to crossed exception signals; never a ranking.",
+      "summary": "Admin-only daily-report section: team totals, 48h movement, and the full per-developer table ordered by username (planned, done, committed hours, delivered hours, merged MRs); never a ranking, delta or trend.",
       "mutates": false,
       "requires_feature": false,
       "supports_dry_run": false
+    },
+    {
+      "name": "metrics digest",
+      "skill": "task-scheduler",
+      "summary": "Publish the 12:00 town-square totals digest: sprint identity, day-of-sprint, committed-versus-done totals, remaining hours and added/carried counts, from a fixed Persian template over aggregate totals only; skipped when empty, non-working or below three active developers, and loud, ledgered and DMed on a channel failure with no management fallback.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
     },
     {
       "name": "faults propose",
@@ -1096,6 +1120,30 @@
       "reader": "person",
       "description": "The same content was already declined by this target in this sprint and cannot be re-sent."
     },
+    "REQUEST_DECLINE_REASON_REQUIRED": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "request decline needs a --reason-code from the closed catalogue before the decline is recorded."
+    },
+    "REQUEST_DECLINE_REASON_UNKNOWN": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "The supplied decline reason code is not in the closed catalogue; details.accepted lists the codes."
+    },
+    "REQUEST_NOT_CONTESTABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "The request is not a fresh, banded decline with a still-open window, or its one contest already has an outcome."
+    },
+    "REQUEST_CONTEST_WINDOW_CLOSED": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "The one-working-day contest window after a decline has passed; the decline is final and unappealable."
+    },
     "REQUEST_EXPIRED": {
       "ok": false,
       "exit_code": 2,
@@ -1113,6 +1161,12 @@
       "exit_code": 2,
       "reader": "person",
       "description": "A peer deadline can be extended exactly once; the second extend is refused."
+    },
+    "REQUEST_NOT_EXTENDABLE_AFTER_DECLINE": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "A declined or decline-sourced contested request is never extended; a materially revised ask is a new request."
     },
     "CARRY_NOT_FOUND": {
       "ok": false,
@@ -1311,6 +1365,18 @@
       "exit_code": 2,
       "reader": "operator",
       "description": "A record uses an older template_version that `templates migrate` can upgrade; it is rejected until the migration runs."
+    },
+    "REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "A contested decline in the wrong_ask band is never overridden; details.reason_band names the band, and uphold is the manager's move."
+    },
+    "TEAM_CHANNEL_UNAVAILABLE": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "operator",
+      "description": "The team digest or a team announcement could not be posted because MM_TEAM_CHANNEL is missing or unreachable; a ledger row records the failure, the admins are DMed with the channel and the fix, and the management channel is never substituted."
     }
   }
 }

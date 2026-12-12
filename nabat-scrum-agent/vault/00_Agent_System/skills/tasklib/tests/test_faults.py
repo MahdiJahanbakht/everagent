@@ -726,6 +726,7 @@ class ConsentTest(FaultHarness):
             expect=2,
         )
         self.assertEqual(payload["code"], "FAULT_SELF_DECISION")
+        self.assertIn("خودتان", payload["message"])
         self.assertEqual(self.proposals()[0]["current_state"], "proposed")
 
     def test_record_writes_the_log_and_sends_one_neutral_developer_dm(self):
@@ -760,6 +761,7 @@ class ConsentTest(FaultHarness):
         self.decide(proposal_id, "record", actor=ADMIN)
         payload = self.decide(proposal_id, "dismiss", actor=ADMIN2, expect=2)
         self.assertEqual(payload["code"], "FAULT_ALREADY_DECIDED")
+        self.assertIn("قبلاً", payload["message"])
         self.assertEqual(self.proposals()[0]["current_state"], "recorded")
 
     def test_one_open_proposal_per_subject_and_type(self):

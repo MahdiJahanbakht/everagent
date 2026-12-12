@@ -238,9 +238,18 @@ class MattermostTransport:
         return self.create_post(message, channel_id=self.resolve_team_channel())
 
     def resolve_team_channel(self) -> str:
-        if self._team_channel:
-            return self.resolve_named_channel(self._team_channel)
-        return self.resolve_channel()
+        """Resolve ``MM_TEAM_CHANNEL``; a missing value fails loudly.
+
+        There is no fallback to the management channel. Team-addressed copy that
+        silently arrives in a manager room is still team-addressed copy, and the
+        address is what the privacy boundary rests on.
+        """
+        if not self._team_channel:
+            raise MattermostUnavailable(
+                "MM_TEAM_CHANNEL is not configured; a team post needs the team "
+                "channel, so nothing was posted and nothing was substituted"
+            )
+        return self.resolve_named_channel(self._team_channel)
 
     def find_dm_post(self, username: str, ref: str) -> dict[str, Any] | None:
         """Find an existing DM carrying ``ref: <ref>`` (crash recovery)."""
@@ -379,7 +388,12 @@ class FixtureTransport:
 
     def resolve_team_channel(self) -> str:
         self._check()
-        return str(self.document.get("team_channel_id") or self.document.get("channel_id") or "fixture-team")
+        channel = str(self.document.get("team_channel_id") or "").strip()
+        if not channel:
+            raise MattermostUnavailable(
+                "fixture: MM_TEAM_CHANNEL is not configured; no fallback channel"
+            )
+        return channel
 
     def send_team(self, text: str) -> dict[str, Any]:
         self._check()

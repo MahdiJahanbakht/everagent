@@ -213,7 +213,9 @@ python3 .../cli.py request create --sprint Sprint-12 --developer jane.doe --targ
 python3 .../cli.py request accept --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
 python3 .../cli.py request counter --sprint Sprint-12 --request-id jane.doe-R1 --hours 6 --actor john.smith
 python3 .../cli.py request accept-counter --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
-python3 .../cli.py request decline --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
+python3 .../cli.py request decline --sprint Sprint-12 --request-id jane.doe-R1 --reason-code capacity --note "..." --actor john.smith
+python3 .../cli.py request contest --sprint Sprint-12 --request-id jane.doe-R1 --reason "..." --actor jane.doe
+python3 .../cli.py request uphold --sprint Sprint-12 --admin alice.admin --request-id jane.doe-R1 --reason "..."
 python3 .../cli.py request withdraw --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe --reason "..."
 python3 .../cli.py request status --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
 ```
@@ -237,11 +239,16 @@ two Draft writes reconciles to the existing task). Acceptance never implies
 overload consent, and a task accepted while the target has an open review batch
 stays outside that batch and unfrozen. `counter` is allowed once; the creator
 `accept-counter` (the task uses the countered hours/scope) or `withdraw`, and a
-creator timeout cancels the request with `creator_no_response`. `decline` is
-terminal, reveals no reason, and blocks the same content to the same target for
-the sprint. `status` lazily cancels open requests when the sprint closes or
-switches to Kanban, the target is exempted or unmapped, or a counter deadline
-passes.
+creator timeout cancels the request with `creator_no_response`. `decline`
+requires a catalogued `--reason-code`: the exact code and the optional note are
+written only to the target's `peer_declines[]`, the creator sees only the band
+and a one-working-day `contest_deadline`, and the same content cannot return
+through either door for that person this sprint. `contest` (creator or any
+admin, inside the window) reopens the existing escalation as
+`escalation_source: declined`; `uphold` finalises the decline, and `override`
+is refused for the `wrong_ask` band. `status` lazily cancels open requests when
+the sprint closes or switches to Kanban, the target is exempted or unmapped, or
+a counter deadline passes, and expires a contest left open at close.
 
 ## Jira writer
 

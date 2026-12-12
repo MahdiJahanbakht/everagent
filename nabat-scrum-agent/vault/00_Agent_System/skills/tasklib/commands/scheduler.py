@@ -833,16 +833,41 @@ def _peer_reminders(
                 "hours_needed": request.get("hours_needed"),
                 "deadline_at": request.get("deadline_at"),
                 "escalated_at": request.get("escalated_at"),
+                "escalation_source": request.get("escalation_source"),
                 "capacity": capacity,
             }
+            if request.get("escalation_source") == "declined":
+                declined = peer_engine.declined_entry(target_metadata, request_id) or {}
+                contest = request.get("contest")
+                payload.update(
+                    {
+                        "decline_code": declined.get("reason_code"),
+                        "decline_note": declined.get("note"),
+                        "reason_band": peer_engine.reason_band_of(request),
+                        "contest_deadline": (peer_engine.decline_view(request) or {}).get(
+                            "contest_deadline"
+                        ),
+                        "contest_by": (
+                            contest.get("by") if isinstance(contest, Mapping) else None
+                        ),
+                        "contest_reason": (
+                            contest.get("reason") if isinstance(contest, Mapping) else None
+                        ),
+                    }
+                )
             for admin in admins:
+                if request.get("escalation_source") == "declined":
+                    stamp = _parse_moment(request.get("escalated_at"), now.tzinfo) or now
+                    due_at = min(stamp, now)
+                else:
+                    due_at = deadline
                 reminders.append(
                     notify.Reminder(
                         sprint=sprint,
                         flow="peer",
                         kind="peer_escalation",
                         recipient=admin,
-                        due_at=deadline,
+                        due_at=due_at,
                         deadline=escalation_deadline,
                         window=calendar.preferred_window_for(mapping, admin),
                         sequence=request_id,
@@ -922,7 +947,13 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
     elif "peer_counter_deadline" in actions:
         lines.append(f"Nabat · {sprint} مهلت پیشنهاد متقابل")
     elif "peer_escalation" in actions:
-        lines.append(f"Nabat · {sprint} ارجاع همتا")
+        if any(
+            str(item.payload.get("escalation_source")) == "declined"
+            for item in grouped["peer_escalation"]
+        ):
+            lines.append(f"Nabat · {sprint} اعتراض به رد درخواست همتا")
+        else:
+            lines.append(f"Nabat · {sprint} ارجاع همتا")
     elif "provisional_sprint" in actions:
         lines.append(f"Nabat · اسپرینت ثبت‌نشده {sprint}")
     elif "carry_reply" in actions:
@@ -1110,6 +1141,41 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
             for item in entries:
                 payload = item.payload
                 lines.append("")
+                if str(payload.get("escalation_source")) == "declined":
+                    lines.append(
+                        f"- {payload.get('request_id')} · {payload.get('creator')} → "
+                        f"{payload.get('target')} · "
+                        f"{_hours_text(payload.get('hours_needed'))}"
+                    )
+                    lines.append(f"  کار: {payload.get('title')}")
+                    lines.append(f"  {_capacity_line(payload.get('capacity'))}")
+                    lines.append(
+                        f"  کد دلیل رد: {payload.get('decline_code') or '—'} · "
+                        f"باند: {payload.get('reason_band')} · "
+                        f"مهلت اعتراض: {language.format_moment(payload.get('contest_deadline'))}"
+                    )
+                    lines.append(
+                        f"  یادداشت مسئول: {payload.get('decline_note') or '—'}"
+                    )
+                    lines.append(
+                        f"  اعتراض‌کننده: {payload.get('contest_by')} · "
+                        f"دلیل: {payload.get('contest_reason')}"
+                    )
+                    if str(payload.get("reason_band")) == "wrong_ask":
+                        lines.append(
+                            f"  تصمیم: request uphold --request-id "
+                            f"{payload.get('request_id')} --reason \"<why>\" "
+                            "(جایگزینی روی این باند مجاز نیست)"
+                        )
+                    else:
+                        lines.append(
+                            f"  تصمیم: request override --request-id "
+                            f"{payload.get('request_id')} --reason \"<why>\" "
+                            f"یا request uphold --request-id {payload.get('request_id')} "
+                            "--reason \"<why>\""
+                        )
+                    lines.append("  تمدید پس از رد ممکن نیست.")
+                    continue
                 lines.append(
                     f"- {payload.get('request_id')} · {payload.get('creator')} → "
                     f"{payload.get('target')} · {_hours_text(payload.get('hours_needed'))} "

@@ -120,7 +120,7 @@ After the command's helper call and any `mark-announced`, make one commit:
 
 ```bash
 git -C /workspace/vault add 01_Sprints/sprint-registry.yaml
-git -C /workspace/vault commit -m "Sprint lifecycle: <action> #<number>"
+git -C /workspace/vault commit -m "چرخه اسپرینت: <action> · #<number>"
 git -C /workspace/vault push
 ```
 

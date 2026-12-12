@@ -614,11 +614,43 @@ def build_parser(skill: str | None = None) -> Parser:
     request_decline.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     request_decline.add_argument("--sprint", required=True, help="sprint name")
     request_decline.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_decline.add_argument(
+        "--reason-code",
+        default=None,
+        help="required: capacity | conflict | skills | scope_unclear | other",
+    )
+    request_decline.add_argument("--note", default=None, help="optional private note")
     request_decline.add_argument("--actor", default=None, help="Mattermost username of the target")
     request_decline.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     request_decline.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     request_decline.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     request_decline.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_contest = request_verbs.add_parser(
+        "contest", help="the creator or any admin contests a decline inside its one-day window"
+    )
+    request_contest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_contest.add_argument("--sprint", required=True, help="sprint name")
+    request_contest.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_contest.add_argument("--reason", required=True, help="why the decline is contested")
+    request_contest.add_argument("--actor", default=None, help="Mattermost username of the contestant")
+    request_contest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_contest.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_contest.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_contest.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_uphold = request_verbs.add_parser(
+        "uphold", help="an admin agrees with a contested decline; it becomes final"
+    )
+    request_uphold.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_uphold.add_argument("--sprint", required=True, help="sprint name")
+    request_uphold.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_uphold.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    request_uphold.add_argument("--reason", required=True, help="why the decline stands")
+    request_uphold.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_uphold.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_uphold.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_uphold.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     request_withdraw = request_verbs.add_parser(
         "withdraw", help="the creator withdraws a request that has no task yet"
@@ -1266,6 +1298,17 @@ def build_parser(skill: str | None = None) -> Parser:
     )
     metrics_prune.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    metrics_digest = metrics_verbs.add_parser(
+        "digest", help="publish the town-square team-totals digest; loud on failure"
+    )
+    metrics_digest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_digest.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_digest.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_digest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_digest.add_argument("--dry-run", action="store_true", help="plan only; send nothing")
+
     faults_group = root.add_parser(
         "faults", help="admin-only fault proposals, consent, and correction"
     )
@@ -1723,6 +1766,34 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             request_id=args.request_id,
             actor=args.actor,
+            reason_code=args.reason_code,
+            note=args.note,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "contest":
+        return peer_commands.contest(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "uphold":
+        return peer_commands.uphold(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            request_id=args.request_id,
+            reason=args.reason,
             now_value=args.now,
             config_path=args.config_path,
             base_revision=args.base_revision,
@@ -2231,6 +2302,15 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             apply=args.apply,
             dry_run=args.dry_run,
             retention=args.retention,
+        )
+
+    if args.group == "metrics" and args.verb == "digest":
+        return metrics_commands.digest(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
+            dry_run=args.dry_run,
         )
 
     if args.group == "faults" and args.verb == "propose":
