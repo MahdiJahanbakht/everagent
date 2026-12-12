@@ -55,9 +55,10 @@ it in a team channel.
 
 The helper re-checks `MM_ADMIN_USERS` under the lock and refuses an `--actor`
 that differs from `HERMES_SESSION_USER_NAME` (`UNAUTHORIZED`,
-`details.reason: actor_mismatch`). Self-decision exclusion and the two-admin
-deadlock are enforced for peer decisions; the review and carry flows add their
-own checks.
+`details.reason: actor_mismatch`). An admin is never asked for a second admin:
+review, dedup, carry and peer decisions they are a party to are their own,
+marked `self_consented` or `self_decided` with a distinct audit entry and one
+digest line. Only a fault whose subject is an admin stays undecidable by them.
 
 ## Helper
 

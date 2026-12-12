@@ -36,7 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, locking, rbac
+from . import atomic, language, locking, rbac
 from .errors import TaskError
 
 SCHEMA_VERSION = 1
@@ -2856,6 +2856,126 @@ def pending_section_lines(pending: Mapping[str, Any] | None) -> list[str]:
     return lines
 
 
+# D2/D3: the mark replaces the second pair of eyes, so each self-decision gets
+# exactly one digest line (sprint, admin, subject, action, time). The audit
+# entry stays the record; this only renders it.
+SELF_DECISION_ACTIONS = {
+    "review.self_consented": "review",
+    "dedup.self_consented": "dedup",
+    "request.self_decided": "peer",
+}
+_PEER_VERBS = {
+    "override": "جایگزینی",
+    "extend": "تمدید",
+    "cancel": "لغو",
+}
+_PEER_ROLES = {
+    "creator": "سازنده",
+    "target": "گیرنده",
+}
+
+
+def self_decision_rows(
+    vault: Path,
+    *,
+    sprint: str,
+    now: datetime,
+    window_hours: int = DAILY_WINDOW_HOURS,
+) -> list[dict[str, Any]]:
+    """One row per self-consented or self-decided decision inside the window.
+
+    Rows come from the Draft audit, so a replayed report renders the same
+    decision once. A decision recorded before the deploy has no mark and no
+    row; nothing is backfilled.
+    """
+    start = now - timedelta(hours=window_hours)
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for _path, metadata in _drafts(vault, sprint):
+        requests = {
+            str(item.get("id")): item
+            for item in metadata.get("requests") or []
+            if isinstance(item, Mapping)
+        }
+        for entry in metadata.get("audit") or []:
+            if not isinstance(entry, Mapping):
+                continue
+            action = str(entry.get("action") or "")
+            kind = SELF_DECISION_ACTIONS.get(action)
+            if kind is None:
+                continue
+            at = str(entry.get("at") or "")
+            try:
+                moment = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=now.tzinfo)
+            if not start <= moment <= now:
+                continue
+            admin = normalize_user(entry.get("by")) or "system"
+            subject = str(entry.get("task_id") or "")
+            key = (action, admin, subject, at)
+            if key in seen:
+                continue
+            seen.add(key)
+            row: dict[str, Any] = {
+                "kind": kind,
+                "admin": admin,
+                "subject": subject,
+                "at": at,
+                "label": "",
+                "creator": None,
+                "target": None,
+                "role": None,
+                "line": "",
+            }
+            detail = str(entry.get("detail") or "")
+            if kind == "review":
+                review_id = _review_id(entry) or subject
+                row["subject"] = review_id
+                row["label"] = "تأیید شخصی"
+                row["line"] = (
+                    f"- {row['label']} · {admin} · دسته {review_id} · "
+                    f"{language.format_moment(at, today=now.date())}"
+                )
+            elif kind == "dedup":
+                row["label"] = "تصمیم شخصی"
+                row["line"] = (
+                    f"- {row['label']} · {admin} · تسک {subject} · "
+                    f"{language.format_moment(at, today=now.date())}"
+                )
+            else:
+                match = re.search(r"(override|extend|cancel)\s", detail)
+                verb = match.group(1) if match else ""
+                role_match = re.search(r"role=([a-z_,]+)", detail)
+                role = (role_match.group(1).split(",")[0] if role_match else "") or None
+                request = requests.get(subject) or {}
+                creator = str(request.get("creator") or "") or (
+                    subject.rsplit("-R", 1)[0] if "-R" in subject else ""
+                )
+                target = str(request.get("target") or "") or None
+                row.update(
+                    {
+                        "label": "تصمیم شخصی",
+                        "action": verb,
+                        "creator": creator,
+                        "target": target,
+                        "role": role,
+                    }
+                )
+                row["line"] = (
+                    f"- {row['label']} · {admin} · درخواست {subject} · "
+                    f"{creator} → {target or '—'} · "
+                    f"{_PEER_VERBS.get(verb, 'تصمیم')} · "
+                    f"نقش {_PEER_ROLES.get(role or '', role or '—')} · "
+                    f"{language.format_moment(at, today=now.date())}"
+                )
+            rows.append(row)
+    rows.sort(key=lambda item: (str(item.get("at") or ""), str(item.get("subject") or "")))
+    return rows
+
+
 def daily_section(
     vault: Path,
     *,
@@ -2882,6 +3002,9 @@ def daily_section(
         )
     rows.sort(key=lambda item: str(item.get("developer")))
     team = dict(view.get("team") or {})
+    self_decisions = self_decision_rows(
+        vault, sprint=name, now=now, window_hours=window_hours
+    )
     lines = [
         "## متریک‌های فرایند (مدیریتی)",
         "",
@@ -2903,6 +3026,9 @@ def daily_section(
             lines.append(f"| {row['developer']} | {', '.join(row['signals'])} |")
     else:
         lines.append("—")
+    if self_decisions:
+        lines.extend(["", "### تصمیم‌های شخصی", ""])
+        lines.extend(str(item.get("line") or "") for item in self_decisions)
     lines.append("")
     text = "\n".join(lines).rstrip() + "\n"
     return {
@@ -2910,6 +3036,7 @@ def daily_section(
         "team": team,
         "deltas": deltas,
         "exceptions": rows,
+        "self_decisions": self_decisions,
         "section": text,
         "team_channel_posts": 0,
     }

@@ -6,10 +6,17 @@ asserts the JSON envelope, the Draft, and ``manager-review.md`` on disk.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from .support import ready_task
 from .test_review import ADMIN, DEVELOPER, FALLBACK, SPRINT, ReviewHarness
+
+SKILLS_DIR = Path(__file__).resolve().parents[2]
+if str(SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILLS_DIR))
+
+from tasklib import plan as plan_engine  # noqa: E402
 
 
 class DecisionHarness(ReviewHarness):
@@ -84,8 +91,8 @@ class DecisionHarness(ReviewHarness):
         )
 
 
-class SelfDecisionTest(DecisionHarness):
-    """D17: an admin never decides a task they develop, created, or own."""
+class SelfConsentTest(DecisionHarness):
+    """D2: an admin consents to their own work, explicitly and marked."""
 
     def as_admin(self, admin, *args, env=None):
         return self.vault_cli(*args, "--admin", admin, env=env or self.env())
@@ -103,76 +110,181 @@ class SelfDecisionTest(DecisionHarness):
             env=env,
         )
 
-    def test_the_developing_admin_is_excluded_and_another_admin_decides(self):
+    def test_the_developing_admin_consents_to_their_own_batch_and_the_consent_is_marked(self):
         self.seed(ADMIN, [self.task(ADMIN)])
         self.open_ok()
 
-        excluded = self.payload(
+        payload = self.payload(
             self.accept_as(ADMIN, ADMIN, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
-            2,
-        )
-        self.assertEqual(excluded["code"], "SELF_DECISION_EXCLUDED")
-        self.assertEqual(excluded["details"]["role"], "developer")
-        self.assertEqual(excluded["details"]["available_admins"], [DEVELOPER])
-        metadata, _body = self.read_draft(SPRINT, ADMIN)
-        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
-
-        accepted = self.payload(
-            self.accept_as(DEVELOPER, ADMIN, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
             0,
         )
-        self.assertIs(accepted["ok"], True, accepted)
-        metadata, _body = self.read_draft(SPRINT, ADMIN)
-        self.assertEqual(metadata["tasks"][0]["state"], "approved")
-        self.assertEqual(metadata["tasks"][0]["manager_consent_by"], DEVELOPER)
+        self.assertIs(payload["ok"], True, payload)
+        self.assertIs(payload["data"]["self_consented"], True)
+        self.assertEqual(payload["data"]["self_consent_roles"], ["developer", "assignee"])
 
-    def test_a_single_admin_developer_reports_the_deadlock_and_approves_nothing(self):
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        task = metadata["tasks"][0]
+        self.assertEqual(task["state"], "approved")
+        self.assertEqual(task["manager_consent_by"], ADMIN)
+        self.assertIs(task["self_consented"], True)
+        self.assertEqual(task["consent_source"], "self_consent")
+        self.assertEqual(task["consent_hash"], plan_engine.task_hash(task))
+
+        actions = [entry["action"] for entry in metadata["audit"]]
+        self.assertIn("review.self_consented", actions)
+        batch = self.batch(ADMIN)
+        self.assertIs(batch["self_consented"], True)
+        self.assertEqual(batch["self_consent_roles"], ["developer", "assignee"])
+
+    def test_a_single_admin_consents_instead_of_deadlocking(self):
         self.seed(ADMIN, [self.task(ADMIN)])
         self.open_ok()
 
-        deadlock = self.payload(
+        payload = self.payload(
             self.accept_as(ADMIN, ADMIN, env=self.env(MM_ADMIN_USERS=ADMIN)),
-            2,
+            0,
         )
-        self.assertEqual(deadlock["code"], "ADMIN_DEADLOCK")
-        self.assertEqual(deadlock["details"]["admins"], [ADMIN])
+        self.assertIs(payload["ok"], True, payload)
         metadata, _body = self.read_draft(SPRINT, ADMIN)
-        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
-        self.assertEqual(metadata["tasks"][0]["manager_consent"], "pending")
+        self.assertEqual(metadata["tasks"][0]["state"], "approved")
+        self.assertIs(metadata["tasks"][0]["self_consented"], True)
 
-    def test_an_admin_who_created_the_task_is_excluded(self):
+    def test_an_admin_who_created_a_task_for_someone_else_approves_it_unmarked(self):
         task = self.task(DEVELOPER, creator=ADMIN, assignee=DEVELOPER)
         self.seed(DEVELOPER, [task])
         self.open_ok()
 
-        excluded = self.payload(
+        payload = self.payload(
             self.accept_as(ADMIN, DEVELOPER, env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")),
-            2,
+            0,
         )
-        self.assertEqual(excluded["code"], "SELF_DECISION_EXCLUDED")
-        self.assertEqual(excluded["details"]["role"], "creator")
+        self.assertIs(payload["ok"], True, payload)
+        self.assertIs(payload["data"]["self_consented"], False)
         metadata, _body = self.read_draft(SPRINT, DEVELOPER)
-        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
+        self.assertEqual(metadata["tasks"][0]["state"], "approved")
+        self.assertEqual(metadata["tasks"][0]["consent_source"], "review")
+        self.assertIs(metadata["tasks"][0]["self_consented"], False)
 
-    def test_edit_send_back_cancel_and_accept_all_apply_the_same_exclusion(self):
+    def test_edit_and_send_back_on_the_admins_own_batch_are_allowed(self):
         self.seed(ADMIN, [self.task(ADMIN)])
         self.open_ok()
         env = self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}")
 
-        for args in (
-            ("review", "edit", "--task-id", f"{ADMIN}-T1", "--field", "title", "--value", "x"),
-            ("review", "send-back", "--developer", ADMIN, "--note", "split it"),
-            ("review", "cancel-task", "--task-id", f"{ADMIN}-T1", "--reason", "withdrawn"),
-            ("review", "accept-all",),
-        ):
-            payload = self.payload(self.as_admin(ADMIN, *args, "--sprint", SPRINT, env=env), 2)
-            self.assertEqual(payload["code"], "SELF_DECISION_EXCLUDED", args)
-
+        edited = self.payload(
+            self.as_admin(
+                ADMIN,
+                "review",
+                "edit",
+                "--sprint",
+                SPRINT,
+                "--task-id",
+                f"{ADMIN}-T1",
+                "--field",
+                "title",
+                "--value",
+                "My own sharper title",
+                env=env,
+            ),
+            0,
+        )
+        self.assertIs(edited["ok"], True, edited)
+        sent_back = self.payload(
+            self.as_admin(
+                ADMIN,
+                "review",
+                "send-back",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                ADMIN,
+                "--note",
+                "split it",
+                env=env,
+            ),
+            0,
+        )
+        self.assertIs(sent_back["ok"], True, sent_back)
         metadata, _body = self.read_draft(SPRINT, ADMIN)
-        self.assertEqual(metadata["tasks"][0]["state"], "manager_review")
-        self.assertEqual(metadata["tasks"][0]["title"], ready_task(ADMIN)["title"])
-        batch = self.batch(ADMIN)
-        self.assertIsNone(batch["decision"])
+        self.assertEqual(metadata["tasks"][0]["state"], "needs_refinement")
+
+    def test_cancel_task_on_the_admins_own_batch_is_allowed(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.open_ok()
+
+        payload = self.payload(
+            self.as_admin(
+                ADMIN,
+                "review",
+                "cancel-task",
+                "--sprint",
+                SPRINT,
+                "--task-id",
+                f"{ADMIN}-T1",
+                "--reason",
+                "withdrawn",
+                env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"),
+            ),
+            0,
+        )
+        self.assertIs(payload["ok"], True, payload)
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        self.assertEqual(metadata["tasks"][0]["state"], "cancelled")
+
+    def test_accept_all_includes_the_admins_own_batch(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.seed(DEVELOPER, [self.task(DEVELOPER)])
+        self.open_ok()
+
+        payload = self.payload(
+            self.as_admin(
+                ADMIN,
+                "review",
+                "accept-all",
+                "--sprint",
+                SPRINT,
+                env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"),
+            ),
+            0,
+        )
+        self.assertIs(payload["ok"], True, payload)
+        results = {item["developer"]: item for item in payload["data"]["results"]}
+        self.assertEqual(sorted(results), [ADMIN, DEVELOPER])
+        self.assertIs(results[ADMIN]["self_consented"], True)
+        self.assertIs(results[DEVELOPER]["self_consented"], False)
+        for developer in (ADMIN, DEVELOPER):
+            metadata, _body = self.read_draft(SPRINT, developer)
+            self.assertEqual(metadata["tasks"][0]["state"], "approved")
+
+    def test_the_daily_digest_carries_exactly_one_line_per_self_consent(self):
+        self.seed(ADMIN, [self.task(ADMIN)])
+        self.open_ok()
+        self.payload(
+            self.accept_as(ADMIN, ADMIN, env=self.env(MM_ADMIN_USERS=ADMIN)),
+            0,
+        )
+        metadata, _body = self.read_draft(SPRINT, ADMIN)
+        entry = next(
+            item for item in metadata["audit"] if item["action"] == "review.self_consented"
+        )
+
+        payload = self.ok(
+            "metrics",
+            "daily",
+            "--sprint",
+            SPRINT,
+            "--actor",
+            ADMIN,
+            "--now",
+            entry["at"],
+            env=self.env(MM_ADMIN_USERS=ADMIN),
+        )
+        rows = payload["data"]["self_decisions"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["kind"], "review")
+        self.assertEqual(rows[0]["admin"], ADMIN)
+        self.assertIn("تأیید شخصی", rows[0]["line"])
+        self.assertIn(f"دسته {SPRINT}:{ADMIN}:R1", rows[0]["line"])
+        self.assertEqual(payload["data"]["section"].count("تأیید شخصی"), 1)
 
 
 class EditTest(DecisionHarness):

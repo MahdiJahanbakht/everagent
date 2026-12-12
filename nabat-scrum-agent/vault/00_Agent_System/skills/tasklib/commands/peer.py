@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from .. import (
@@ -1843,8 +1843,13 @@ _OVERLOAD_GATE_REASONS = frozenset(
 
 def _decision_admin(
     request: Mapping[str, Any], *, admin: str | None, env: dict[str, str] | None
-) -> str:
-    """Enforce MM_ADMIN_USERS and the self-decision exclusion for one request."""
+) -> tuple[str, list[str]]:
+    """Enforce MM_ADMIN_USERS and return the admin's conflict roles (D3).
+
+    An admin is never pointed at a second admin, sole or not (ADR 0005). Being
+    the creator or the target is a mark on the decision, not a refusal: the
+    roles ride into ``request.self_decided`` and the audit entry.
+    """
     admin_name = rbac.require_admin(admin, env)
     creator = peer.creator_of(str(request.get("id") or ""))
     target = rbac.normalize(request.get("target"))
@@ -1853,17 +1858,7 @@ def _decision_admin(
         for role, party in (("creator", creator), ("target", target))
         if admin_name == party
     ]
-    rbac.refuse_self_decision(
-        admin_name,
-        roles,
-        subject="this peer request",
-        env=env,
-        details={"request_id": request.get("id")},
-        deadlock_outcome=(
-            "the request stays escalated and nothing is approved automatically"
-        ),
-    )
-    return admin_name
+    return admin_name, roles
 
 
 def _require_escalated(request: Mapping[str, Any], *, action: str) -> None:
@@ -1909,6 +1904,7 @@ def _build_override_task(
     at: str,
     now: datetime,
     context: Mapping[str, Any],
+    conflict_roles: Sequence[str] = (),
 ) -> dict[str, Any]:
     fields = peer.override_task_fields(
         request,
@@ -1957,6 +1953,11 @@ def _build_override_task(
         }
     )
     task.update(peer.dedup_fields(request))
+    if conflict_roles:
+        # D3: the task created by a self-decided override keeps its
+        # consent_source (peer_override) and carries the conflict alongside it.
+        task["self_decided"] = True
+        task["conflict_roles"] = list(dict.fromkeys(conflict_roles))
     task["consent_hash"] = plan_engine.task_hash(task)
     task["updated_by"] = admin
     tasks.append(task)
@@ -1998,7 +1999,7 @@ def override(
     creator, creator_path, _metadata, request = _load_request(
         vault, context["name"], request_id
     )
-    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     _require_escalated(request, action="override")
     target = rbac.normalize(request.get("target"))
     target_path = draft_commands.draft_path(vault, context["name"], target)
@@ -2082,6 +2083,7 @@ def override(
                 at=at,
                 now=now,
                 context=context,
+                conflict_roles=conflict_roles,
             )
             capture.audit(
                 metadata,
@@ -2136,6 +2138,16 @@ def override(
                 task_id=request_id,
                 detail=f"task {task.get('id')} in {target}'s Draft: {text}",
             )
+            if conflict_roles:
+                peer.mark_self_decided(stored, roles=conflict_roles, at=at)
+                capture.audit(
+                    creator_metadata,
+                    actor=admin_name,
+                    role="manager",
+                    action="request.self_decided",
+                    task_id=request_id,
+                    detail=f"override {request_id} role={','.join(conflict_roles)}",
+                )
             capture.finish(creator_metadata, actor=admin_name, material_change=False)
             capture.validate_and_save(creator_path, creator_metadata)
 
@@ -2148,16 +2160,23 @@ def override(
         capacity=capacity,
         reason=text,
         gate_reason=gate_reason,
+        self_decided=bool(conflict_roles),
     )
     delivered = True
-    try:
-        _deliver(text=dm, recipient=target)
-    except mattermost.MattermostUnavailable as exc:
+    delivery_skipped = None
+    if conflict_roles and admin_name == target:
+        # D3: no notice to the decider; the digest line is the record.
         delivered = False
-        warnings.append(
-            f"the override was saved but the DM to {target} failed ({exc}); "
-            "the task stays approved and the next sweep keeps the request visible"
-        )
+        delivery_skipped = "self_decided"
+    else:
+        try:
+            _deliver(text=dm, recipient=target)
+        except mattermost.MattermostUnavailable as exc:
+            delivered = False
+            warnings.append(
+                f"the override was saved but the DM to {target} failed ({exc}); "
+                "the task stays approved and the next sweep keeps the request visible"
+            )
     warnings.extend(
         checkpoint.checkpoint(
             vault, developer=target, sprint=context["name"], event="task ready"
@@ -2176,7 +2195,13 @@ def override(
             "task": intake.task_summary(task, developer=target),
             "capacity": capacity,
             "gate": {"reason": gate_reason} if gate_reason else None,
-            "delivery": {"sent": delivered, "recipient": target},
+            "self_decided": bool(conflict_roles),
+            "conflict_roles": list(conflict_roles),
+            "delivery": {
+                "sent": delivered,
+                "recipient": target,
+                "skipped": delivery_skipped,
+            },
         },
         warnings=warnings,
     )
@@ -2203,7 +2228,7 @@ def extend(
     creator, creator_path, metadata, request = _load_request(
         vault, context["name"], request_id
     )
-    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     request_state = str(request.get("state") or "")
     if (
         request_state == "target_declined"
@@ -2280,6 +2305,16 @@ def extend(
             task_id=request_id,
             detail=f"deadline moved to {peer._iso(deadline)}",
         )
+        if conflict_roles:
+            peer.mark_self_decided(stored, roles=conflict_roles, at=at)
+            capture.audit(
+                metadata,
+                actor=admin_name,
+                role="manager",
+                action="request.self_decided",
+                task_id=request_id,
+                detail=f"extend {request_id} role={','.join(conflict_roles)}",
+            )
         capture.finish(metadata, actor=admin_name, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     reminder_due = deadline.replace(hour=9, minute=0, second=0, microsecond=0)
@@ -2293,6 +2328,8 @@ def extend(
             "request": peer.request_summary(stored),
             "deadline_at": peer._iso(deadline),
             "reminder_due_at": peer._iso(reminder_due),
+            "self_decided": bool(conflict_roles),
+            "conflict_roles": list(conflict_roles),
         },
         warnings=warnings,
     )
@@ -2323,7 +2360,7 @@ def cancel(
     creator, creator_path, metadata, request = _load_request(
         vault, context["name"], request_id
     )
-    admin_name = _decision_admin(request, admin=admin_name, env=env)
+    admin_name, conflict_roles = _decision_admin(request, admin=admin_name, env=env)
     _require_escalated(request, action="cancel")
     at = model.now_iso()
     warnings = list(state.warnings)
@@ -2367,6 +2404,16 @@ def cancel(
             task_id=request_id,
             detail=f"manager cancelled: {text}",
         )
+        if conflict_roles:
+            peer.mark_self_decided(stored, roles=conflict_roles, at=at)
+            capture.audit(
+                metadata,
+                actor=admin_name,
+                role="manager",
+                action="request.self_decided",
+                task_id=request_id,
+                detail=f"cancel {request_id} role={','.join(conflict_roles)}",
+            )
         capture.finish(metadata, actor=admin_name, material_change=False)
         capture.validate_and_save(creator_path, metadata)
     return envelope.ok(
@@ -2376,6 +2423,8 @@ def cancel(
             "sprint": context["name"],
             "revision": metadata.get("revision"),
             "request": peer.request_summary(stored),
+            "self_decided": bool(conflict_roles),
+            "conflict_roles": list(conflict_roles),
         },
         warnings=warnings,
     )

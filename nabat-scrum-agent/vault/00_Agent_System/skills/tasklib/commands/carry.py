@@ -44,8 +44,6 @@ CARRY_REPLY_INVALID = "CARRY_REPLY_INVALID"
 CARRY_JIRA_UNAVAILABLE = "CARRY_JIRA_UNAVAILABLE"
 STALE_PROPOSAL = "STALE_PROPOSAL"
 CARRY_NOT_ESTIMATE = "CARRY_NOT_ESTIMATE"
-CARRY_SELF_DECISION = "CARRY_SELF_DECISION"
-CARRY_DEADLOCK = "CARRY_DEADLOCK"
 
 
 # ── Paths and the record ────────────────────────────────────────────────────
@@ -1264,31 +1262,6 @@ def decide(
             "the carry-over review missed its two-working-day grace; no estimate change is allowed",
             code=CARRY_CLOSED,
             details={"sprint": sprint_name, "task_id": task_id, "missed": missed},
-        )
-
-    assignee = str(candidate.get("assignee") or "")
-    if admin_name == assignee:
-        others = [name for name in rbac.admins(dict(env) if env else None) if name != admin_name]
-        if not others:
-            raise TaskError(
-                f"{admin_name} is the assignee and the only admin; the estimate change is deadlocked",
-                code=CARRY_DEADLOCK,
-                details={
-                    "task_id": task_id,
-                    "assignee": assignee,
-                    "admins": [admin_name],
-                    "next_action": "add another MM_ADMIN_USERS entry",
-                },
-            )
-        raise TaskError(
-            "an admin who is the task's assignee cannot decide their own estimate change",
-            code=CARRY_SELF_DECISION,
-            details={
-                "task_id": task_id,
-                "assignee": assignee,
-                "other_admins": others,
-                "next_action": "ask another admin to decide",
-            },
         )
 
     winner = str(proposal.get("decision") or "none")

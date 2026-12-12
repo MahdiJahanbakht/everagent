@@ -403,7 +403,7 @@ class CarryDecideTest(CarryDecisionHarness):
         self.decide_ok("approve", "--base-revision", second)
         self.assertEqual(self.proposal()["decision"], "approved")
 
-    def test_self_decision_and_deadlock_are_reported(self):
+    def test_the_assignee_admin_decides_their_own_estimate_change(self):
         task = self.written_task(ADMIN, 1, "PROJ-201", hours=6)
         self.seed(ADMIN, [task])
         self.jira(
@@ -439,9 +439,9 @@ class CarryDecideTest(CarryDecisionHarness):
             0,
         )
 
-        self.decide_fail("CARRY_SELF_DECISION", "approve", task_id=f"{ADMIN}-T1", env=both)
-        self.decide_fail("CARRY_DEADLOCK", "approve", task_id=f"{ADMIN}-T1")
-        self.assertEqual(self.proposal(f"{ADMIN}-T1")["decision"], "none")
+        self.decide_ok("approve", task_id=f"{ADMIN}-T1", env=both)
+        self.assertEqual(self.proposal(f"{ADMIN}-T1")["decision"], "approved")
+        self.assertEqual(self.proposal(f"{ADMIN}-T1")["decided_by"], ADMIN)
 
     def test_operations_failed_and_error_are_failures_even_with_isError_false(self):
         _opened(self)

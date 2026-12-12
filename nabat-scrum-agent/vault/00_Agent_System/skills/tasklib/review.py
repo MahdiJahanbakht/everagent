@@ -531,10 +531,20 @@ def apply_accept(
     at: str,
     late: bool,
     sprint_started_at: str | None = None,
+    self_consent_roles: Sequence[str] = (),
 ) -> None:
-    """Approve every task in one batch and clear the frozen set."""
+    """Approve every task in one batch and clear the frozen set.
+
+    ``self_consent_roles`` is non-empty when the deciding admin is also the
+    batch's developer or an assignee (D2, ADR 0005). The consent is then marked
+    ``self_consented`` with ``consent_source: self_consent`` and bound to the
+    material content through ``consent_hash``, exactly as the other
+    non-review consent paths are. It is still an explicit decision: nothing is
+    approved without this call.
+    """
     ids = {str(item.get("id")) for item in batch.get("tasks") or []}
     round_number = batch.get("round") or 1
+    self_consent = bool(self_consent_roles)
     for task in metadata.get("tasks") or []:
         if not isinstance(task, dict) or str(task.get("id")) not in ids:
             continue
@@ -543,7 +553,12 @@ def apply_accept(
         task["manager_consent_by"] = admin
         task["manager_consent_at"] = at
         task["manager_consent_round"] = round_number
-        task["consent_source"] = "review"
+        if self_consent:
+            task["self_consented"] = True
+            task["consent_source"] = "self_consent"
+            task["consent_hash"] = plan_engine.task_hash(task)
+        else:
+            task["consent_source"] = "review"
     review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
     review.update(
         {
@@ -570,6 +585,17 @@ def apply_accept(
             + (" (late)" if late else "")
         ),
     )
+    if self_consent:
+        _audit(
+            metadata,
+            actor=admin,
+            role="manager",
+            action="review.self_consented",
+            detail=(
+                f"batch {batch.get('review_id')} self-consented by {admin} "
+                f"as {', '.join(dict.fromkeys(self_consent_roles))}"
+            ),
+        )
     _finish(metadata, actor=admin)
 
 

@@ -32,6 +32,20 @@ reports per-batch results. If an edit left the batch paused for overload, accept
 returns `OVERLOAD_CONSENT_REQUIRED` until the developer consents to the new plan
 version or the hours drop within capacity.
 
+**Self-consent.** Own work is the batch the admin develops or a task assigned to
+them; being the creator alone no longer excludes or marks a decision, so an
+admin who assigned a task to someone else approves it as an ordinary decision.
+On the admin's own batch `review accept` succeeds explicitly — never
+automatically, and nothing is approved at `submit` — and the consent is marked:
+each task carries `self_consented: true` and `consent_source: self_consent` with
+a `consent_hash`, the batch carries `self_consented` and `self_consent_roles`, a
+distinct `review.self_consented` audit entry names the admin and the batch, and
+the daily digest gets one line. `accept-all` includes the admin's own batch
+instead of failing wholesale; a manager-assigned task still needs the assignee's
+confirmation. `review edit`, `send-back`, `cancel-task` and `carry decide` on
+own work are allowed by the same rule, and an admin's own fault stays
+undecidable by them.
+
 **Edit.** `review edit` changes only content fields: `title`, `cause`,
 `proposed_solution`, `acceptance_criteria`, `hours_needed`. Identity and
 cross-draft fields (`id`, `assignee`, `creator`, `origin`, `phase`,

@@ -51,7 +51,7 @@ _Persian_: ارجاع همتا
 _Avoid_: timeout, expiry
 
 **Manager override**:
-A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent.
+A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent; an admin who is the creator or target may make it, marked as a self-decision.
 _Persian_: تصمیم جایگزین مدیر
 _Avoid_: forced assignment, auto-assign
 
@@ -179,9 +179,14 @@ _Persian_: تأیید دیرهنگام
 _Avoid_: retroactive approval
 
 **Self-consent**:
-Manager consent implied by an admin creating or owning a task; it skips manager review but not the assignee's content confirmation.
-_Persian_: تأیید ضمنی
-_Avoid_: auto-approval
+An admin's explicit consent to their own work — the batch they develop, a task assigned to them, their dedup question, their carry estimate or a post-approval edit — marked `self_consented` and recorded with a distinct audit entry and one digest line; it still needs the assignee's content confirmation on a manager-assigned task.
+_Persian_: تأیید شخصی
+_Avoid_: implied consent, auto-approval
+
+**Self-decision**:
+An admin's decision on a peer request they created or are the target of, marked `self_decided` with `conflict_roles` and recorded with a distinct audit entry and one digest line; the deciding admin is never asked for a second admin.
+_Persian_: تصمیم شخصی
+_Avoid_: self-approval, bypass
 
 **Consent record**:
 The append-only record binding a manager decision to one developer, one round, one plan version, and one capacity snapshot.
@@ -277,8 +282,3 @@ _Avoid_: analytics, dashboard
 A repeated process pattern proposed privately to managers and recorded only with their decision; never a public call-out.
 _Persian_: ایراد
 _Avoid_: warning, strike
-
-**Deadlock**:
-The reported outcome when self-decision exclusion leaves no eligible admin; nothing is approved automatically.
-_Persian_: بن‌بست
-_Avoid_: impasse, timeout

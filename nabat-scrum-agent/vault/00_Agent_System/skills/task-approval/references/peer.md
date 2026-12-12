@@ -44,12 +44,19 @@ overridden; `request override` returns `ALREADY_DECIDED` and the manager creates
 a manager-assigned task through `task add` instead. An accepted, written,
 expired, or cancelled request is likewise refused; a manager cannot revive it.
 
-**Self-decision exclusion.** The decider is re-checked against the creator and
-the target. An admin who is the creator or target is excluded when another admin
-exists (`SELF_DECISION_EXCLUDED`); if they are the only admin, the helper
-returns `ADMIN_DEADLOCK`, leaves the request escalated, and approves nothing
-automatically. Never work around the deadlock by editing a Draft or
-`MM_ADMIN_USERS`.
+**Self-decision is allowed and marked.** The decider is never refused for being
+the creator or the target, sole admin or not: `override`, `extend` and `cancel`
+all belong to a party. The decision is explicit and never automatic. The request
+carries `self_decided: true`, `conflict_roles: ["creator"]` or `["target"]`, and
+`self_decided_at`; a task created by a self-decided override carries
+`self_decided` and `conflict_roles` too, while `consent_source` stays
+`peer_override`. A second audit entry (`request.self_decided`) sits beside the
+normal `request.overridden`, `request.extended` or `request.cancelled` entry, and
+the daily digest gets one line (sprint, request, creator to target, verb, admin,
+role) with no capacity, content or reason code. The decision DM to the other
+party says the deciding admin is a party; the decider gets no DM and nothing goes
+to other admins because of the mark. Never edit a Draft or `MM_ADMIN_USERS` to
+route around a decision.
 
 **Relay.** Report the winning action, the target task id and state, the gate (if
 any), and the next reminder. Never post the capacity, the reason, or the
