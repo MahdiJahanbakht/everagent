@@ -86,6 +86,157 @@ class FormatTest(unittest.TestCase):
         self.assertNotIn("Azar", label)
 
 
+class VoiceTest(unittest.TestCase):
+    """The settled person voice: «problem؛ action», Persian, action last."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    ENGLISH_SENTENCE = re.compile(
+        r"[A-Za-z][A-Za-z'’_-]*(?:\s+[A-Za-z][A-Za-z'’_-]*){3,}"
+    )
+
+    def test_a_person_failure_is_problem_semicolon_action(self):
+        problem = "این تسک در وضعیت بازبینی است"
+        action = "پس از تأیید مدیر دوباره تلاش کنید"
+        self.assertEqual(language.failure(problem, action), f"{problem}؛ {action}")
+
+    def test_the_action_clause_is_last(self):
+        action = "دوباره پاسخ را بفرستید"
+        text = language.failure("پاسخ خالی است", action)
+        self.assertTrue(text.endswith(action), text)
+
+    def test_a_person_failure_has_persian_and_no_english_sentence(self):
+        text = language.failure(
+            "شناسه `PROJ-42` در Jira پیدا نشد",
+            "کلید را بررسی کنید و `task add` را دوباره بزنید",
+        )
+        self.assertTrue(self.PERSIAN.search(text), text)
+        self.assertIsNone(self.ENGLISH_SENTENCE.search(re.sub(r"`[^`]*`", " ", text)))
+        self.assertNotIn("!", text)
+
+    def test_english_copy_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.failure("the value is empty", "send it again")
+
+    def test_an_exclamation_mark_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.failure("پاسخ خالی است!", "دوباره بفرستید")
+
+    def test_a_greeting_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.failure("سلام، پاسخ خالی است", "دوباره بفرستید")
+
+    def test_an_empty_action_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.failure("پاسخ خالی است", "   ")
+
+    def test_an_unknown_reader_is_refused(self):
+        with self.assertRaises(ValueError):
+            language.failure("پاسخ خالی است", "دوباره بفرستید", reader="everyone")
+
+    def test_operator_keeps_the_exact_english_and_frames_it_in_persian(self):
+        diagnostic = "HTTP 500 from the provider"
+        text = language.failure(
+            diagnostic,
+            "این خطا را به مدیر سیستم بگویید تا آن را برطرف کند",
+            reader="operator",
+        )
+        self.assertTrue(text.startswith(diagnostic), text)
+        self.assertIn("؛", text)
+        self.assertTrue(self.PERSIAN.search(text), text)
+
+    def test_agent_text_stays_english_and_is_never_relayed(self):
+        diagnostic = "the command is missing --sprint"
+        self.assertEqual(language.failure(diagnostic, reader="agent"), diagnostic)
+        self.assertFalse(language.relayable("agent"))
+        self.assertTrue(language.relayable("person"))
+        self.assertTrue(language.relayable("operator"))
+
+    def test_the_reader_vocabulary_is_the_three_readers(self):
+        self.assertEqual(language.READERS, ("person", "operator", "agent"))
+
+
+class ExemplarTest(unittest.TestCase):
+    """S5–S13 copy these four messages instead of writing new English."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+    def test_there_are_four_person_exemplars(self):
+        self.assertEqual(len(language.EXEMPLARS), 4)
+
+    def test_every_exemplar_composes_in_the_final_voice(self):
+        for exemplar in language.EXEMPLARS:
+            with self.subTest(problem=exemplar["problem"]):
+                text = language.failure(
+                    exemplar["problem"],
+                    exemplar["action"],
+                    reader=exemplar["reader"],
+                )
+                self.assertEqual(exemplar["reader"], "person")
+                self.assertEqual(text, f"{exemplar['problem']}؛ {exemplar['action']}")
+                self.assertTrue(text.endswith(exemplar["action"]))
+                self.assertTrue(self.PERSIAN.search(text))
+                self.assertNotIn("!", text)
+
+    def test_the_exemplars_name_glossary_terms(self):
+        text = " ".join(
+            language.failure(item["problem"], item["action"]) for item in language.EXEMPLARS
+        )
+        # Draft/plan vocabulary from GLOSSARY.md, not a second invented word.
+        for term in ("اسپرینت", "تسک", "درخواست همتا"):
+            self.assertIn(term, text)
+
+    def test_the_operator_exemplar_keeps_the_english_diagnostic(self):
+        text = language.failure(
+            language.OPERATOR_EXEMPLAR["problem"],
+            language.OPERATOR_EXEMPLAR["action"],
+            reader="operator",
+        )
+        self.assertTrue(text.startswith(language.OPERATOR_EXEMPLAR["problem"]))
+        self.assertTrue(self.PERSIAN.search(text))
+
+    def test_the_agent_exemplar_is_english_and_not_relayed(self):
+        self.assertEqual(
+            language.failure(language.AGENT_EXEMPLAR, reader="agent"),
+            language.AGENT_EXEMPLAR,
+        )
+        self.assertFalse(language.relayable("agent"))
+
+
+class ClarifyingQuestionTest(unittest.TestCase):
+    """An ambiguous date asks one Persian question instead of guessing."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+    def ask(self, phrase, **kwargs):
+        with self.assertRaises(UsageError) as caught:
+            language.parse_date(phrase, **kwargs)
+        message = str(caught.exception)
+        self.assertTrue(self.PERSIAN.search(message), message)
+        self.assertIn("؛", message)
+        self.assertNotIn("!", message)
+        return message
+
+    def test_an_ambiguous_yearless_date_asks_for_the_year(self):
+        message = self.ask(
+            "۱۹ آذر", window=(date(2026, 3, 21), date(2028, 3, 19))
+        )
+        self.assertIn("سال جلالی", message)
+
+    def test_a_yearless_date_outside_the_window_asks_for_the_year(self):
+        message = self.ask(
+            "۱ فروردین", window=(date(2026, 12, 8), date(2026, 12, 19))
+        )
+        self.assertIn("سال جلالی", message)
+
+    def test_a_two_digit_year_is_refused_with_one_question(self):
+        message = self.ask("۱۹ آذر ۰۵")
+        self.assertIn("دو رقمی", message)
+
+    def test_an_unreadable_date_asks_for_an_accepted_shape(self):
+        message = self.ask("فردا")
+        self.assertIn("`2026-12-08`", message)
+
+
 class ParseTest(unittest.TestCase):
     def test_gregorian_iso(self):
         self.assertEqual(language.parse_date("2026-12-08"), date(2026, 12, 8))
@@ -96,8 +247,14 @@ class ParseTest(unittest.TestCase):
     def test_jalali_numeric(self):
         self.assertEqual(language.parse_date("۱۴۰۵/۰۹/۱۷"), date(2026, 12, 8))
 
+    def test_jalali_numeric_with_ascii_digits(self):
+        self.assertEqual(language.parse_date("1405/09/17"), date(2026, 12, 8))
+
     def test_jalali_numeric_with_arabic_indic_digits(self):
         self.assertEqual(language.parse_date("١٤٠٥/٠٩/١٧"), date(2026, 12, 8))
+
+    def test_slashed_gregorian_with_persian_digits(self):
+        self.assertEqual(language.parse_date("۲۰۲۶/۱۲/۰۸"), date(2026, 12, 8))
 
     def test_month_name_inside_the_sprint_window(self):
         window = (date(2026, 12, 8), date(2026, 12, 19))

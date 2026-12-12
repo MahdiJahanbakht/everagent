@@ -220,7 +220,11 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_compute.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_compute.add_argument("--developer", required=True, help="developer whose Draft to compute")
     capacity_compute.add_argument("--actor", default=None, help="Mattermost username of the sender")
-    capacity_compute.add_argument("--today", default=None, help="today as YYYY-MM-DD (fixed clock)")
+    capacity_compute.add_argument(
+        "--today",
+        default=None,
+        help="today as YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 (fixed clock)",
+    )
     capacity_compute.add_argument("--timezone", dest="timezone_name", default=None, help="IANA sprint timezone")
     capacity_compute.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     capacity_compute.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
@@ -232,7 +236,12 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_declare.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     capacity_declare.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_declare.add_argument("--developer", required=True, help="developer whose Draft to change")
-    capacity_declare.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
+    capacity_declare.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
     capacity_declare.add_argument("--hours", type=float, default=None, help="off hours (default: 9)")
     capacity_declare.add_argument("--kind", default=None, help="full | partial")
     capacity_declare.add_argument("--reason", default=None, help="why the day is off")
@@ -247,7 +256,12 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_remove.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     capacity_remove.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_remove.add_argument("--developer", required=True, help="developer whose Draft to change")
-    capacity_remove.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
+    capacity_remove.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
     capacity_remove.add_argument("--actor", default=None, help="Mattermost username of the sender")
     capacity_remove.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     capacity_remove.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
@@ -731,7 +745,7 @@ def build_parser(skill: str | None = None) -> Parser:
     tasks_audit.add_argument(
         "--since",
         default=None,
-        help="only tasks touched at/after this ISO date or date-time",
+        help="only tasks touched at/after this ISO date or date-time, a Jalali date, or a month-name date",
     )
     tasks_audit.add_argument(
         "--config", dest="config_path", default=None, help="path to config.yaml"

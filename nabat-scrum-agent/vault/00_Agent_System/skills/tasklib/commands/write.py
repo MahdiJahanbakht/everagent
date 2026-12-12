@@ -12,11 +12,11 @@ attach, read-back, overview) lives in :mod:`tasklib.writer`.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import envelope, feature, intake, locking, plan as plan_engine, rbac, writer
+from .. import envelope, feature, intake, language, locking, plan as plan_engine, rbac, writer
 from .. import review as review_engine
 from ..errors import TaskError, UsageError
 from ..transports.jira import JiraUnavailable
@@ -430,13 +430,19 @@ def _parse_since(value: str | None, timezone: Any) -> datetime | None:
     if value is None or not str(value).strip():
         return None
     text = str(value).strip()
+    accepted = ["2026-12-02", "2026-12-02T10:00:00+03:30", "1405/09/11", "۱۱ آذر"]
     try:
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise UsageError(
-            "--since must be an ISO date or date-time, for example 2026-12-02",
-            details={"since": value},
-        ) from exc
+    except ValueError:
+        try:
+            day = language.parse_date(text)
+        except UsageError as exc:
+            raise UsageError(
+                "--since must be an ISO date or date-time, a Jalali date, "
+                "or a Persian month-name date",
+                details={"since": value, "accepted": accepted},
+            ) from exc
+        moment = datetime.combine(day, time.min, tzinfo=timezone)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone)
     return moment

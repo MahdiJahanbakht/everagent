@@ -84,6 +84,25 @@ class SprintStateTest(unittest.TestCase):
         created = self.create()
         self.assertEqual(created["sprint"]["method"], "scrum")
 
+    def test_create_accepts_persian_month_names_and_stores_iso(self):
+        created = self.ok(
+            "create", "--start", "۱۵ دی", "--end", "۲۸ دی", "--today", "1404/10/11"
+        )
+        self.assertEqual(created["today"], "2026-01-01")
+        self.assertEqual(created["sprint"]["start_date"], "2026-01-05")
+        self.assertEqual(created["sprint"]["end_date"], "2026-01-18")
+        stored = self.load()["sprints"][0]
+        self.assertEqual(stored["start_date"], "2026-01-05")
+        self.assertEqual(stored["end_date"], "2026-01-18")
+
+    def test_update_accepts_a_jalali_numeric_date_and_stores_iso(self):
+        self.create()
+        updated = self.ok(
+            "update", "--number", "1", "--end", "1404/11/01", "--today", "2026-01-06"
+        )
+        self.assertEqual(updated["sprint"]["end_date"], "2026-01-21")
+        self.assertEqual(self.load()["sprints"][0]["end_date"], "2026-01-21")
+
     def test_create_and_update_kanban_method(self):
         created = self.create(method="kanban")
         self.assertEqual(created["sprint"]["method"], "kanban")

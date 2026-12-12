@@ -118,13 +118,33 @@ def _date(value: Any, field_name: str) -> date:
         ) from exc
 
 
-def _cli_date(value: str, flag: str) -> date:
+def _cli_date(
+    value: str,
+    flag: str,
+    *,
+    window: tuple[date, date] | None = None,
+    code: str | None = None,
+) -> date:
+    """A date a person typed: ISO, slashed Gregorian, or Jalali, stored as ISO.
+
+    ``window`` is the range this command owns for a year-less month-name date
+    (the sprint window for a declared day off). With ``code`` the failure is a
+    person-reader declaration refusal and keeps the parser's one Persian
+    clarifying question; without it the failure is a malformed fixed clock.
+    """
     try:
-        return date.fromisoformat(str(value))
-    except (TypeError, ValueError) as exc:
+        return language.parse_date(str(value), window=window)
+    except UsageError as exc:
+        accepted = ["2026-12-08", "2026/12/08", "1405/09/17", "۱۹ آذر"]
+        if code:
+            raise engine.CapacityError(
+                str(exc),
+                code=code,
+                details={"value": value, "accepted": accepted},
+            ) from exc
         raise UsageError(
-            f"{flag} must be YYYY-MM-DD, got {value!r}",
-            details={"accepted": "2026-12-06", "value": value},
+            f"{flag} must be a Gregorian or Jalali date, got {value!r}",
+            details={"accepted": accepted, "value": value},
         ) from exc
 
 
@@ -515,7 +535,12 @@ def declare(
     identity = draft_commands.resolve_identity(vault, actor_name, developer_name, env=env)
     state, effective_dry_run = feature.gate(vault, dry_run)
     sprint_ref = _resolve_sprint(vault, sprint)
-    declared_date = _cli_date(date_value, "--date")
+    declared_date = _cli_date(
+        date_value,
+        "--date",
+        window=(sprint_ref["start_date"], sprint_ref["end_date"]),
+        code="INVALID_DECLARATION",
+    )
     entry = _declaration(
         hours=hours,
         kind=kind,
@@ -642,7 +667,12 @@ def remove(
     identity = draft_commands.resolve_identity(vault, actor_name, developer_name, env=env)
     state, effective_dry_run = feature.gate(vault, dry_run)
     sprint_ref = _resolve_sprint(vault, sprint)
-    declared_date = _cli_date(date_value, "--date")
+    declared_date = _cli_date(
+        date_value,
+        "--date",
+        window=(sprint_ref["start_date"], sprint_ref["end_date"]),
+        code="INVALID_DECLARATION",
+    )
     path = draft_commands.draft_path(vault, str(sprint_ref["name"]), developer_name)
     warnings = list(state.warnings)
 
