@@ -30,6 +30,7 @@ class CronError(TaskError):
     """Cron reconcile could not read the Hermes store or run a job mutation."""
 
     code = "CRON_RECONCILE_FAILED"
+    reader = "operator"
 
 
 def hermes_home(env: Mapping[str, str] | None = None) -> Path:

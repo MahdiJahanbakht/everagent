@@ -2,6 +2,11 @@
   "schema_version": 1,
   "package": "tasklib",
   "description": "Shared deterministic helper runtime for the per-user task flow.",
+  "readers": {
+    "person": "The person the agent is talking to: their input, state, permission or timing caused it and they can act, so the agent relays it as its own Persian speech.",
+    "operator": "An admin who runs the deployment: plumbing, a provider, an invariant guard or stored data must be repaired, so the exact English text is kept and framed in Persian.",
+    "agent": "The model itself: a malformed invocation or an internal failure (exit 3 or 4), so the English text is never repeated to a person."
+  },
   "entry_point": "tasklib/cli.py",
   "feature_switch": {
     "path": "01_Sprints/.task-feature.yaml",
@@ -728,501 +733,601 @@
     "DRY_RUN": {
       "ok": true,
       "exit_code": 0,
+      "reader": null,
       "description": "The command computed its plan and wrote nothing."
     },
     "FEATURE_DISABLED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The feature switch is off, missing, unreadable, or unknown; mutations fail closed."
     },
     "STALE_REVISION": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The record changed since it was read; --base-revision does not match the current revision."
     },
     "DRAFT_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The Draft fails its schema or invariants; nothing was written."
     },
     "DRAFT_FROZEN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The task is in the open review batch; the developer change was deferred, not applied."
     },
     "DRAFT_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No Draft exists at the requested sprint and developer path."
     },
     "TASK_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The task id is not in the Draft."
     },
     "TASK_NOT_EDITABLE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The task state or ownership does not allow this developer change; nothing was written."
     },
     "TASK_INCOMPLETE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A manager-seeded task still needs fields before its assignee can confirm it."
     },
     "ASSIGNMENT_DECLINED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The assignee declined this content in this sprint; it cannot be re-created for them."
     },
     "NO_PENDING": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "There is no open intake question to answer, or the open question belongs to another task."
     },
     "INVALID_TITLE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The task title is empty or longer than 255 characters."
     },
     "INVALID_HOURS": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "hours_needed is not a positive number in steps of 0.5."
     },
     "INVALID_CRITERIA": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No non-empty acceptance criterion was supplied."
     },
     "INVALID_VALUE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A supplied field value is empty, malformed, or not allowed for this Draft."
     },
     "UNKNOWN_ASSIGNEE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The assignee is not in team-mapping.yaml; up to three candidates are listed."
     },
     "UNKNOWN_SPRINT": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint name is not in the registry and --provisional was not given."
     },
     "SPRINT_NOT_REGISTERED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint is not in the registry, so it has no dates and no capacity."
     },
     "SPRINT_NOT_SCRUM": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint uses the kanban method; the task flow only plans Scrum sprints."
     },
     "INVALID_WORKWEEK": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "capacity.workdays or calendar.workdays is empty or names a weekday outside sat..fri."
     },
     "INVALID_HOURS_PER_DAY": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "capacity.hours_per_day is not a number between 1 and 24."
     },
     "INVALID_CONFIG": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The capacity block or config file is malformed; nothing was written."
     },
     "INVALID_DECLARATION": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A declared day off has an invalid date, hours, or shape; nothing was written."
     },
     "INVALID_CALENDAR": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "planning/calendar.yaml is malformed or has an invalid holiday entry."
     },
     "STALE_CAPACITY": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A gate needs a computed capacity snapshot but the inputs changed since it was computed."
     },
     "CONSENT_STALE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Overload consent or a consent bundle is bound to a different plan version."
     },
     "NO_OVERLOAD_GAP": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Overload consent needs a real gap; the plan fits within capacity."
     },
     "REVIEW_BLOCKED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The review gate refuses for a reason consent cannot fix; details.reasons lists why."
     },
     "TEMPLATE_OUTDATED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The record uses an older template_version than the installed contract."
     },
     "TEMPLATE_TOO_NEW": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The record uses a newer template_version than the installed contract."
     },
     "TEMPLATE_NOT_COLLECTING": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Only a collecting template buffer can be reset; an ingested plan is the record."
     },
     "LOCK_TIMEOUT": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The record or scheduler lock was not free within the lock timeout."
     },
     "UNAUTHORIZED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The actor is not allowed to run this command."
     },
     "USAGE_ERROR": {
       "ok": false,
       "exit_code": 4,
+      "reader": "agent",
       "description": "The invocation is malformed; the message names the offending argument."
     },
     "INTERNAL_ERROR": {
       "ok": false,
       "exit_code": 3,
+      "reader": "agent",
       "description": "An unexpected exception escaped the command; the traceback is on stderr."
     },
     "ALREADY_DECIDED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A dedup decision already exists and a conflicting decision was attempted; details.winner names the first one."
     },
     "DEDUP_REQUIRED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Dedup is escalated or otherwise unsettled; only an admin decision (or a settled search) can clear it."
     },
     "DEDUP_UPDATE_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The requested update target is invalid: missing key, wrong project, or an unsafe issue state."
     },
     "DEDUP_LOG_CORRUPT": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The dedup log is unreadable or its prev_hash/entry_hash chain is broken; nothing was written."
     },
     "REVIEW_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No manager-review record exists for the sprint yet, or the stored record is unreadable."
     },
     "REVIEW_NOT_READY": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The readiness gate is still waiting for a developer and the T-1 12:00 fallback has not arrived; nothing was opened or sent."
     },
     "ALREADY_REPORTED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A primary report already exists for the sprint, or the developer is already in a batch; a supplemental batch needs --developer."
     },
     "REVIEW_BATCH_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The developer or sprint has no open review batch to accept."
     },
     "STALE_PLAN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The plan version or consent bundle changed after the report; the batch cannot be accepted until it is reviewed again."
     },
     "FIELD_NOT_EDITABLE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The field is identity or cross-draft state and cannot be edited in place; reassignment is a cancel plus a new manager-assigned task."
     },
     "ROUND_CAP_REACHED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The developer already reached the three-round review cap; an admin must accept, edit, or cancel the batch."
     },
     "OVERLOAD_CONSENT_REQUIRED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The batch is paused because the current plan version is over capacity without a matching overload consent."
     },
     "NOTIFICATION_LEDGER_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The per-sprint notification ledger is unreadable, malformed, or cannot be written; the sweep sends nothing for that ledger."
     },
     "REQUEST_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The peer request id is malformed or is not in the creator's Draft for that sprint."
     },
     "REQUEST_NOT_OPEN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The peer request state does not allow this action; details.state names the current state."
     },
     "REQUEST_NOT_TARGET": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Only the target of a peer request may accept, counter, or decline it."
     },
     "REQUEST_NOT_CREATOR": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Only the creator of a peer request may accept a counter or withdraw it."
     },
     "REQUEST_SELF_TARGET": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A peer request cannot target the creator; a self-assigned request is a task instead."
     },
     "REQUEST_TARGET_EXEMPT": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The target is exempt from the task flow this sprint, so no peer request can target them."
     },
     "REQUEST_AFTER_SPRINT_END": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint is completed or past its end date; a peer request cannot be opened."
     },
     "SPRINT_CLOSED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint is completed; a peer request cannot be accepted, countered, counter-accepted, or declined, and no task is created or changed."
     },
     "REQUEST_SPRINT_MISMATCH": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The creator's Draft belongs to a different sprint; a peer request cannot cross sprints."
     },
     "REQUEST_ALREADY_ACCEPTED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The peer request already produced a task, so it cannot be withdrawn or changed as a proposal."
     },
     "REQUEST_ALREADY_COUNTERED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A peer request allows exactly one counter-offer."
     },
     "REQUEST_DECLINED_BEFORE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The same content was already declined by this target in this sprint and cannot be re-sent."
     },
     "REQUEST_EXPIRED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The creator's one-working-day counter reply deadline passed; the request is cancelled with creator_no_response."
     },
     "REQUEST_NOT_ESCALATED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Only an escalated peer request can be overridden, extended, or cancelled by a manager; details.state names the current state."
     },
     "REQUEST_ALREADY_EXTENDED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A peer deadline can be extended exactly once; the second extend is refused."
     },
     "SELF_DECISION_EXCLUDED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The admin is the creator or target of the peer request, so another admin must decide it."
     },
     "ADMIN_DEADLOCK": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The only admin is the creator or target of the peer request; the request stays escalated and is never approved automatically."
     },
     "CARRY_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No carry-over review record exists for the closing sprint yet, or the stored record is unreadable."
     },
     "CARRY_CLOSED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The carry-over review is closed; a late change is a separate late carry edit, not a proposal."
     },
     "CARRY_AMBIGUOUS": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The reply names a task that is not a carry-over candidate, or the helper cannot tell which task it belongs to without guessing."
     },
     "CARRY_REPLY_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The carry-over reply does not match the accepted form, has contradictory hours, or no candidate exists for the developer; nothing was recorded."
     },
     "CARRY_JIRA_UNAVAILABLE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "Jira could not be read, so no carry-over candidates were recorded and no report was sent."
     },
     "STALE_PROPOSAL": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The carry-over proposal changed after the admin read it; the base proposal_version no longer matches and nothing was decided."
     },
     "CARRY_NOT_ESTIMATE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A blocked or scope-changed proposal is a report, not an estimate edit; approve and modify are refused."
     },
     "CARRY_SELF_DECISION": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The admin is the task's assignee and cannot decide their own estimate change; another admin must decide."
     },
     "CARRY_DEADLOCK": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The assignee is the only admin, so the self-decision exclusion cannot be satisfied; report the deadlock and never auto-approve."
     },
     "ADHOC_NOT_OPEN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The sprint is still inside the day-1 23:59:59 sprint-start window, or it is completed, so new work cannot enter the ad-hoc path; nothing was written."
     },
     "REFINEMENT_CAP_REACHED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The fourth send-back for one developer in one sprint was applied as the escalation; the batch needs a final admin accept, edit, or cancel and cannot be reopened."
     },
     "REGISTRY_TICK_FAILED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The sprint registry helper refused or crashed during the lifecycle tick; no downstream step ran."
     },
     "JIRA_MIGRATION_FAILED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "A Jira sprint could not be resolved, created, moved, started, or attached; the sprint stays queued and its writer is skipped."
     },
     "NOT_AUTHORIZED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The actor may not run this metrics command: my metrics is self-only and metrics show is admin-only."
     },
     "METRICS_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No metrics log exists for the requested username, and no alias resolves to one."
     },
     "METRICS_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "A metrics event would violate the envelope, catalogue, enum-only payload, or deterministic id contract; nothing was appended."
     },
     "METRICS_LOG_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The per-user metrics log is unreadable, malformed, or not a mapping; ask an operator to repair it."
     },
     "METRICS_WRITE_FAILED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The metrics append could not be written; the transition is already committed and metrics sync replays the event."
     },
     "METRICS_SYNC_FAILED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "At least one user's metrics replay failed; the audit remains the source and the next sync retries it."
     },
     "SNAPSHOT_ALREADY_WRITTEN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The sprint snapshot is immutable and was already written by the close tick; nothing was changed."
     },
     "FAULT_UNKNOWN_TYPE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The fault type is not one of commitment_pattern, responsiveness_pattern, or peer_pattern; no proposal was created."
     },
     "FAULT_PROPOSAL_EXISTS": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "An open proposal already exists for this subject and fault type; nothing was appended."
     },
     "FAULT_COOLDOWN": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "A dismissed fault type is still inside its two-sprint cooldown; the third sprint may propose again."
     },
     "FAULT_ALREADY_DECIDED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The fault proposal already has a decision; the first valid admin decision wins and nothing changed."
     },
     "FAULT_SELF_DECISION": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The admin is the subject of the fault proposal and may not decide or correct it."
     },
     "FAULT_PROPOSAL_EXPIRED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The fault proposal passed its deadline or its sprint closed; silence records nothing and no developer DM is sent."
     },
     "FAULT_PROPOSAL_NOT_FOUND": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "No fault proposal exists with that id in the manager-only ledger."
     },
     "FAULT_INVALID_SEVERITY": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The requested fault severity is not one of low, medium, or high; nothing was recorded."
     },
     "FAULT_INVALID_REASON_CODE": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The dismissal reason code is not one of not_a_fault, insufficient_evidence, already_addressed, or manager_discretion."
     },
     "FAULT_CORRECTION_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "Only a recorded or corrected fault can be corrected or retracted, and the recorded event must resolve in the developer's log."
     },
     "FAULT_LEDGER_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The manager-only fault ledger is unreadable or malformed; nothing was appended and the proposal DM was not sent."
     },
     "PRUNE_RETENTION_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "person",
       "description": "The retention window is not a non-negative integer; no metrics log was pruned."
     },
     "CRON_RECONCILE_FAILED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "The Hermes cron store was unreadable or a cron create/edit/remove failed; the old job and the managed bookmark were left intact."
     },
     "TEMPLATE_INVALID": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "An artifact contract or live record failed schema, invariant, heading, append-only, or cross-file validation; nothing was written."
     },
     "TEMPLATE_MIGRATION_REQUIRED": {
       "ok": false,
       "exit_code": 2,
+      "reader": "operator",
       "description": "A record uses an older template_version that `templates migrate` can upgrade; it is rejected until the migration runs."
     }
   }

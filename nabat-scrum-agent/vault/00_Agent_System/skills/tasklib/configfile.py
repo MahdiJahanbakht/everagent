@@ -42,6 +42,7 @@ class ConfigError(TaskError):
     """``config.yaml`` is unreadable or is not a YAML mapping."""
 
     code = "INVALID_CONFIG"
+    reader = "operator"
 
 
 Effective = config_schema.Effective

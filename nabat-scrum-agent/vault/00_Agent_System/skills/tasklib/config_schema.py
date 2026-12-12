@@ -303,6 +303,8 @@ NOT_CONFIGURABLE: tuple[tuple[str, str, str], ...] = (
 class ConfigFieldError(TaskError):
     """One ``nabat:`` value is malformed, mistyped, out of range or unknown."""
 
+    reader = "operator"
+
     def __init__(self, message: str, *, key: str, code: str = "INVALID_CONFIG",
                  details: Mapping[str, Any] | None = None) -> None:
         super().__init__(

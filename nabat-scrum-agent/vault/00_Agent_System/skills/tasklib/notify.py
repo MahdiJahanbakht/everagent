@@ -119,6 +119,7 @@ class NotificationError(TaskError):
     """The ledger is unreadable, malformed, or cannot be written."""
 
     code = "NOTIFICATION_LEDGER_INVALID"
+    reader = "operator"
 
 
 @dataclass(frozen=True)

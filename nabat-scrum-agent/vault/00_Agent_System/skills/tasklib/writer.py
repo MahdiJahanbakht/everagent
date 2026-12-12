@@ -371,6 +371,8 @@ def sprint_context(vault: Path, sprint: str) -> SprintContext:
 class WriterError(TaskError):
     """A handled writer refusal that the command may relay as an envelope."""
 
+    reader = "person"
+
     def __init__(
         self,
         message: str,

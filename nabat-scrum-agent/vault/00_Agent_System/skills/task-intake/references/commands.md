@@ -7,6 +7,12 @@ Always pass `--vault /workspace/vault` unless the container provides
 logs are on stderr. Every `<sender>` below is `whoami.data.sender` from Step 0,
 never a name recalled from the conversation or copied from configuration.
 
+`<date>` accepts Gregorian ISO (`2026-12-06`), slashed Gregorian
+(`2026/12/06`), Jalali numeric (`1405/09/15`), or a month-name date (`۱۵ آذر`,
+`۱۵ آذر ۱۴۰۵`). A year-less month name resolves inside the sprint window; the
+helper stores ISO and renders the Jalali parenthetical. A two-digit year is
+refused with one clarifying question.
+
 | Intent | Command |
 |---|---|
 | Confirm who is speaking | `whoami` |
@@ -35,8 +41,8 @@ never a name recalled from the conversation or copied from configuration.
 | Discard a collecting buffer (admin) | `template reset --sprint "<Sprint name>" --admin <sender>` |
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
-| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD [--hours 4.5] [--kind full\|partial] --actor <sender>` |
-| Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD --actor <sender>` |
+| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date <date> [--hours 4.5] [--kind full\|partial] --actor <sender>` |
+| Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date <date> --actor <sender>` |
 | Show my plan version and review gate | `plan show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Check whether review can open | `plan check --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Consent to overload | `consent overload --sprint "<Sprint name>" --developer <sender> [--note "<why>"] --actor <sender>` |

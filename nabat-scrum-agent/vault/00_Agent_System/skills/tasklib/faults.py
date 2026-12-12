@@ -92,6 +92,7 @@ class FaultError(TaskError):
     """A handled fault failure carrying a manifest code."""
 
     code = "FAULT_LEDGER_INVALID"
+    reader = "operator"
 
 
 # ── Configuration and paths ─────────────────────────────────────────────────

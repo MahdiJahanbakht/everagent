@@ -32,14 +32,14 @@ Helper: `python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint
 
 | Intent | Helper call (after the script path) |
 |---|---|
-| Create | `create --start YYYY-MM-DD --end YYYY-MM-DD [--name "..."] [--goal "..."] [--method scrum\|kanban] --actor @admin` |
+| Create | `create --start <date> --end <date> [--name "..."] [--goal "..."] [--method scrum\|kanban] --actor @admin` |
 | Start | `start --number N --actor @admin` |
 | End / close | `end --number N --actor @admin` |
 | Update | `update --number N [--name "..."] [--goal "..."] [--method scrum\|kanban] [--start ...] [--end ...] --actor @admin` |
 
 Always pass `--registry /workspace/vault/01_Sprints/sprint-registry.yaml` and `--timezone <config sprint.timezone>`. If `sprint.timezone` is empty or still contains `${...}`, omit `--timezone`; the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`. Read the JSON result.
 
-**Date rule:** a sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`.
+**Date rule:** a sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`. A `--start` or `--end` value may be Gregorian ISO (`2026-12-05`), slashed Gregorian, Jalali numeric (`1404/09/15`), or a month-name date (`۱۵ دی`); a year-less month name resolves around today, nearest first. The helper stores ISO; never convert a Jalali date yourself.
 
 **Create** assigns the next number, so never ask the admin for one. Default the name to `Sprint-<number>` when they don't give one. An empty goal is valid. The iteration method defaults to **scrum**; pass `--method kanban` only when the admin explicitly asks for a kanban iteration. If the admin asks for a specific number, explain that the next number is assigned automatically.
 

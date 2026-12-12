@@ -20,8 +20,11 @@ SKILL = "task-intake"
 def whoami(vault: Path) -> envelope.Envelope:
     sender = rbac.session_actor()
     if not sender:
+        # No gateway identity in this run: the caller (the agent) must correct
+        # how it invokes whoami, so nobody is addressed with this message.
         raise Unauthorized(
             "no authenticated chat sender in this run",
+            reader="agent",
             details={
                 "reason": "no_session_sender",
                 "source": rbac.SESSION_ACTOR_ENV,
@@ -34,8 +37,11 @@ def whoami(vault: Path) -> envelope.Envelope:
     admin = rbac.is_admin(sender)
 
     if entry is None and not admin:
+        # Only an admin can add the sender to team-mapping.yaml: operator copy,
+        # framed in Persian, never relayed as the person's own mistake.
         raise Unauthorized(
             "the sender is not in the team mapping",
+            reader="operator",
             details={
                 "reason": "unknown_sender",
                 "sender": sender,

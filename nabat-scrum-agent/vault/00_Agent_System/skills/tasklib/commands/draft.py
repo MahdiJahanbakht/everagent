@@ -165,6 +165,7 @@ def resolve_identity(
         raise Unauthorized(
             "I can't find you in the team mapping, so I cannot open a Draft. "
             "Please ask an admin to add your Mattermost username to team-mapping.yaml.",
+            reader="operator",
             details={
                 "reason": "unknown_sender",
                 "actor": username or None,
@@ -193,8 +194,10 @@ def resolve_identity(
             if reason == "admin_not_mapped"
             else "I can't find that developer in the team mapping, so there is no Draft to open"
         )
+        # Both branches need an admin to edit team-mapping.yaml.
         raise Unauthorized(
             message,
+            reader="operator",
             details={
                 "reason": reason,
                 "actor": username,

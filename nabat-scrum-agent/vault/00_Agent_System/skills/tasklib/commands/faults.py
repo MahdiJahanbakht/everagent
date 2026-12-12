@@ -16,6 +16,7 @@ from ..errors import TaskError
 
 class NotAuthorized(TaskError):
     code = "NOT_AUTHORIZED"
+    reader = "person"
 
 
 def _caller(actor: str | None) -> str:

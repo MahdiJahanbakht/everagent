@@ -48,7 +48,15 @@ DECLARATION_KINDS = ("full", "partial")
 
 
 class CapacityError(TaskError):
-    """A capacity rule violation carrying a manifest-shaped code."""
+    """A capacity rule violation carrying a manifest-shaped code.
+
+    The class serves mixed audiences (operator config errors and person
+    declarations), so the reader of the raised code comes from its manifest
+    entry; this declaration marks the class itself, as every concrete class
+    must.
+    """
+
+    reader = "operator"
 
     def __init__(
         self,

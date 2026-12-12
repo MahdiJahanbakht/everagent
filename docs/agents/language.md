@@ -71,6 +71,24 @@ parenthetical on a date, which uses Persian digits.
   «برای تأیید `review accept` را بزنید».
 - A report is Persian only. No English duplicate, no parallel translation.
 
+## Composing a failure
+
+Every failure declares its reader (ADR 0004). `tasklib/language.failure(
+problem, action, reader=...)` composes one in that reader's voice:
+
+- `person` — Persian, second person plural, `problem؛ action`, action last.
+  Use the `_Persian_` rendering from `GLOSSARY.md` for a domain term, keep
+  ids, numbers, commands and enum values Latin inside backticks, and write no
+  greeting, emoji or exclamation mark. The helper refuses an English sentence.
+- `operator` — the exact English diagnostic stays verbatim, followed by a
+  Persian clause telling the person that an admin must repair it.
+- `agent` — English only. `language.relayable(reader)` is false, so it is never
+  repeated to a person.
+
+`language.EXEMPLARS` holds the four canonical `person` messages; later slices
+copy their voice instead of writing new English. `OPERATOR_EXEMPLAR` and
+`AGENT_EXEMPLAR` pin the two frames.
+
 ## Runtime constraint: no invisible Unicode in agent files
 
 Hermes scans context and skill files for prompt injection and treats invisible

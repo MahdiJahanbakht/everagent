@@ -65,6 +65,7 @@ class JiraUnavailable(TaskError):
     """Jira could not be read: never report this as "no matches"."""
 
     code = SEARCH_UNAVAILABLE
+    reader = "operator"
 
 
 def _header(headers: Mapping[str, Any] | None, name: str) -> Any:
@@ -380,8 +381,14 @@ def build_parser() -> Parser:
 
 
 def _report(error: TaskError, exit_code: int) -> int:
+    # This entry point carries a transport sentinel (``search_unavailable``),
+    # not a manifest code, so the reader comes from the class that raised it:
+    # ``operator`` for an unavailable provider, ``agent`` for a bad invocation.
+    reader = error.reader_override or type(error).reader or "operator"
     envelope.emit(
-        envelope.failure(error.code, error.message, details=error.details)
+        envelope.failure(
+            error.code, error.message, details=error.details, reader=reader
+        )
     )
     print(f"tasklib.jira: {error.message}", file=sys.stderr)
     return exit_code

@@ -140,7 +140,7 @@ are in `references/intake.md`.
 Every command returns exactly one envelope:
 
 ```json
-{"ok": true, "code": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
+{"ok": true, "code": null, "reader": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
 ```
 
 ## Feature switch
