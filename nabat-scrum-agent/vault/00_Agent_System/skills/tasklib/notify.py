@@ -126,7 +126,7 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     # and the Draft by the sweep.
     "review_decision": {
         "flow": "review",
-        "due": "at the decision inside the recipient's window, else the next slot",
+        "due": "در لحظه تصمیم، داخل پنجره گیرنده، وگرنه در نخستین نوبت ارسال",
         "audience": "developer",
     },
     "task_notice": {

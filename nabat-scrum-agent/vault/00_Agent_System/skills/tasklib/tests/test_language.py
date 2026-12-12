@@ -698,7 +698,7 @@ class SweepCLanguageTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_every_reminder_kind_renders_persian_due_copy(self):
-        self.assertEqual(len(notify.CATALOGUE), 17)
+        self.assertEqual(len(notify.CATALOGUE), 18)
         for kind, entry in notify.CATALOGUE.items():
             with self.subTest(kind=kind):
                 self.assertTrue(self.PERSIAN.search(entry["due"]), entry["due"])
