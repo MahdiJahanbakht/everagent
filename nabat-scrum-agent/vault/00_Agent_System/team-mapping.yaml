@@ -7,7 +7,7 @@
 # Auto-populated from the Mattermost team directory; manual role,
 # preferred_dm_hours and per-service handles are preserved.
 #
-# Preferred DM window defaults to 09:00-17:00 for everyone; add the field only
+# Preferred DM window defaults to 07:00-20:00 for everyone; add the field only
 # to override it for one person.
 # =============================================================================
 

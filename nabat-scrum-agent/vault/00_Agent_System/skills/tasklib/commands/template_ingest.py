@@ -92,13 +92,13 @@ def _load_buffer(path: Path) -> dict[str, Any] | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise TaskError(
-            "the template ingestion buffer is unreadable; ask an admin to repair it",
+            "بافر بارگذاری قالب خوانا نیست؛ از مدیر بخواهید آن را اصلاح کند",
             code="DRAFT_INVALID",
             details={"path": str(path), "error": str(exc)},
         ) from exc
     if not isinstance(raw, dict):
         raise TaskError(
-            "the template ingestion buffer is not a mapping",
+            "بافر بارگذاری قالب یک mapping نیست؛ از مدیر بخواهید آن را بررسی کند",
             code="DRAFT_INVALID",
             details={"path": str(path)},
         )
@@ -585,7 +585,7 @@ def reset(
     buffer = _load_buffer(path) or {}
     if buffer.get("status") != "collecting":
         raise TaskError(
-            "only a collecting template buffer can be reset; an ingested plan is the record",
+            "فقط بافر قالب در حال جمع آوری بازنشانی می شود؛ برنامه بارگذاری شده خودش سند است",
             code="TEMPLATE_NOT_COLLECTING",
             details={
                 "path": str(path),

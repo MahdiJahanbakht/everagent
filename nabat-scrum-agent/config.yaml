@@ -1,13 +1,23 @@
 # =============================================================================
-# Nabat-Scrum-Agent — Hermes Configuration
+# Nabat-Scrum-Agent — Hermes + Nabat Configuration
 # =============================================================================
-# This file defines the agent's LLM backend, integrations, documentation-only
-# RBAC notes, scheduling, and operational parameters. Only ``MM_ADMIN_USERS``
-# grants admin power; the ``gateway.mattermost.rbac`` lists below are inert.
-# entrypoint.sh renders ${LITELLM_MODEL}, ${LITELLM_API_BASE} and
-# ${MM_ADMIN_USERS} into the runtime copy; Hermes reads the other integration
-# settings from the environment.
+# One file, two zones:
+#
+#   * Hermes zone (top level) — Hermes's own schema: agent, model, providers,
+#     llm, fallback_providers, mcp_servers, mattermost, skills, memory, git,
+#     gitlab, display, and jira.mcp. Hermes reads this zone at start.
+#   * Nabat zone (`nabat:`) — every knob entrypoint.sh, tasklib and the skills
+#     read: capacity, dedup, metrics, faults, thresholds, sprint, jira
+#     (tasklib read-side), and schedules. `task config check` validates it.
+#
+# A key's position answers "who reads this?". An absent block means the
+# documented default; an unknown, mistyped or out-of-range key inside `nabat:`
+# aborts startup with the key named. Secrets stay in the environment; config
+# may name one with a whole ${VAR} reference. The generated reference lives in
+# README.md (the section between the generated-reference markers).
 # =============================================================================
+
+config_version: 2
 
 # ── Agent Identity ───────────────────────────────────────────────────────────
 agent:
@@ -23,7 +33,7 @@ model:
 
 providers:
   litellm:
-    name: LiteLLM
+    name: <DLP:PERSON:fb39c5690879>
     base_url: ${LITELLM_API_BASE}
     api_key: ${LITELLM_API_KEY}
     models:
@@ -99,37 +109,6 @@ mattermost:
   allowed_channels:
     - "__scope_unresolved__"
 
-gateway:
-  mattermost:
-    url: ${MATTERMOST_URL}
-    bot_token: ${MATTERMOST_BOT_TOKEN}
-    listen_channels:
-      - ${MM_TEAM_CHANNEL}
-      - ${MM_MANAGEMENT_CHANNEL}
-    listen_dms: true
-    outbound_enabled: true            # channel posts, DMs, threads, DM history
-
-    # RBAC: who can invoke which skills.
-    # DOCUMENTATION ONLY. These lists are inert; the helper enforces admins via
-    # MM_ADMIN_USERS (helper-enforced), and no descriptive role or list entry
-    # grants power. Update the runtime authority, not this block.
-    rbac:
-      documentation_only: true
-      admins: ${MM_ADMIN_USERS}       # comma-separated Mattermost usernames; documentation of the sole authority
-      allowlists:
-        admin_only:
-          - sprint-kickoff
-          - sprint-lifecycle
-          - task-approval
-          - agent-backlog-groomer
-          - edit-skill
-          - edit-core-memory
-        all_users:
-          - task-intake
-          - check-sprint-status
-          - reply-clarification
-          - help
-
 # ── Skills ───────────────────────────────────────────────────────────────────
 skills:
   external_dirs:
@@ -153,172 +132,13 @@ git:
   vault_repo: ${OBSIDIAN_GIT_REPO_URL}
   vault_path: ${VAULT_PATH}
   token: ${OBSIDIAN_GIT_TOKEN}
-  commit_strategy: batch-per-skill    # one commit per skill execution
-  conflict_resolution: rebase-retry   # pull --rebase, retry once, alert on fail
   author_name: Nabat-Scrum-Agent
-  author_email: nabat-agent@noreply.local
+  author_email: <DLP:EMAIL:d03310230489>
 
 # ── GitLab (via glab CLI) ───────────────────────────────────────────────────
 gitlab:
   base_url: ${GITLAB_BASE_URL}
   token: ${GITLAB_TOKEN}
-
-# ── Jira ─────────────────────────────────────────────────────────────────────
-jira:
-  base_url: ${JIRA_BASE_URL}
-  # Service account login used as the reporter fallback on the create screen.
-  service_username: ${JIRA_SERVICE_USERNAME}
-  project_keys:
-    - ${JIRA_PROJECT_KEY}
-  board_id: ${JIRA_BOARD_ID}          # optional scrum board id; kanban iterations do not create Jira sprints
-  board_name: ${JIRA_BOARD_NAME}      # preferred scrum board name; case/separator-insensitive
-  board_aliases: ${JIRA_BOARD_ALIASES} # comma-separated alias=target pairs
-
-# ── Sprint Lifecycle ────────────────────────────────────────────────────────
-sprint:
-  registry: /workspace/vault/01_Sprints/sprint-registry.yaml
-  timezone: ${SPRINT_TIMEZONE}        # IANA zone; set in .env (default Asia/Tehran)
-
-# ── Capacity (per-user task flow) ───────────────────────────────────────────
-# Read by the tasklib capacity helper, never by Hermes. An absent block falls
-# back to these same values. hours_per_day is fixed at 9 in v1: declare a short
-# day as partial hours off, never by changing the daily rate.
-capacity:
-  workdays: ["sat", "sun", "mon", "tue", "wed"]
-  hours_per_day: 9
-  ceremony_days: 1
-  task_hours_step: 0.5
-  utilization_decimals: 1
-
-# ── Deduplication ───────────────────────────────────────────────────────────
-# Read by the tasklib dedup helper, never by Hermes. Weights are the exact
-# scoring mix from decision ticket #7; thresholds decide when a candidate is
-# shown and when it is a likely duplicate. stopwords is a bilingual seed list;
-# an absent block uses these same defaults in tasklib/dedup.py.
-dedup:
-  weights:
-    title: 0.6
-    cause: 0.3
-    assignee: 0.1
-  title_threshold: 0.6
-  likely_threshold: 0.8
-  shared_token_min: 3
-  jira_lookback_days: 90
-  jira_max_results: 50
-  max_candidates: 3
-  max_query_tokens: 5
-  stopwords:
-    - a
-    - an
-    - and
-    - are
-    - as
-    - at
-    - be
-    - by
-    - can
-    - for
-    - from
-    - has
-    - have
-    - in
-    - into
-    - is
-    - it
-    - its
-    - not
-    - of
-    - "on"
-    - or
-    - that
-    - the
-    - their
-    - this
-    - to
-    - was
-    - we
-    - were
-    - will
-    - with
-    - you
-    - از
-    - است
-    - آن
-    - این
-    - بر
-    - برای
-    - به
-    - با
-    - در
-    - را
-    - که
-    - می
-    - هم
-    - و
-    - یا
-    - یک
-
-# ── Metrics and faults (per-user task flow) ─────────────────────────────────
-# Read by the tasklib metrics and faults helpers, never by Hermes. An absent
-# block uses the same defaults. metrics.enabled: false stops new appends,
-# snapshots, proposals, and queries but leaves existing files readable.
-metrics:
-  enabled: true
-  retention_sprints: 12
-  snapshot_at_close: true
-  sync_before_daily_report: true
-
-# Faults are repeated patterns, not single events. Detection piggybacks on the
-# existing 12:00 daily report; there is no separate cron. Severity is derived
-# from the consecutive-sprint count and is editable by the deciding admin.
-faults:
-  proposal_hour: 12
-  decision_working_days: 2
-  reproposal_cooldown_sprints: 2
-  types:
-    commitment_pattern:
-      min_consecutive_sprints: 2
-    responsiveness_pattern:
-      min_sprints: 2
-    peer_pattern:
-      min_expired: 2
-      min_sprints: 2
-  severity:
-    medium_at_consecutive_sprints: 3
-    high_at_consecutive_sprints: 4
-
-# ── Scheduled Skills (Built-in Cron) ────────────────────────────────────────
-schedules:
-  nightly-audit:
-    cron: "0 20 * * *"                # 20:00 daily
-    skill: nightly-audit-and-ping
-    description: Cross-check Jira ↔ GitLab, DM developers on anomalies
-
-  daily-report:
-    cron: "0 12 * * *"                # 12:00 daily
-    skill: daily-management-report
-    description: Generate 48-hour management report with Mermaid diagrams
-
-  sprint-lifecycle-tick:
-    cron: "5 0 * * *"                 # 00:05 daily
-    skill: sprint-lifecycle
-    description: Auto-start/end sprints and roll over when no next sprint exists
-
-  # Pointer only. `entrypoint.sh` is authoritative: it registers the real
-  # jobs with `hermes cron create`, and Hermes does not consume this block.
-  # Removing the sprint-lifecycle tick and this sweep is the emergency stop.
-  task-sweep:
-    documentation_only: true
-    cron: "0 9,12,17 * * *"            # registered by entrypoint.sh as planner-reminder-sweep
-    skill: task-scheduler
-    source: entrypoint.sh             # authoritative
-    description: One global reminder sweep; private DMs only, never a team channel
-
-# ── Thresholds (Anomaly Detection) ──────────────────────────────────────────
-thresholds:
-  stall_hours: 24                     # In Progress with no GitLab activity
-  mr_review_wait_hours: 48            # MR open without review activity
-  max_dms_per_cycle: 1                # max consolidated DMs per developer
 
 # ── Turns ───────────────────────────────────────────────────────────────────
 # `concurrency.mode` is ignored by the gateway; the setting that decides what
@@ -326,3 +146,137 @@ thresholds:
 # (queue | steer | interrupt).
 display:
   busy_input_mode: queue              # queue inbound during scheduled skills
+
+# =============================================================================
+# Nabat zone — everything entrypoint.sh, tasklib and the skills read
+# =============================================================================
+nabat:
+  # ── Sprint Lifecycle ──────────────────────────────────────────────────────
+  sprint:
+    # Registry path defaults to <vault>/01_Sprints/sprint-registry.yaml; set
+    # `registry:` here to override, or SPRINT_REGISTRY for one process.
+    # IANA zone; TZ in the environment must equal this. Set SPRINT_TIMEZONE in
+    # .env (default Asia/Tehran) and the container clock follows it.
+    timezone: ${SPRINT_TIMEZONE}
+
+  # ── Capacity (per-user task flow) ─────────────────────────────────────────
+  # Read by the tasklib capacity helper. A change is pinned at sprint start and
+  # applies to the next sprint; it never rewrites a declared capacity. Declare a
+  # short day as partial hours off, never by changing the daily rate.
+  capacity:
+    workdays: ["sat", "sun", "mon", "tue", "wed"]
+    hours_per_day: 9                  # 1–24; the capacity day stays 9h in v2
+    estimate_hours_per_day: 8         # day/half-day input unit; ≤ hours_per_day
+    ceremony_days: 1
+    task_hours_step: 0.5
+    utilization_decimals: 1
+
+  # ── Deduplication ─────────────────────────────────────────────────────────
+  # Read by the tasklib dedup helper. Weights are the exact scoring mix from
+  # decision ticket #7; thresholds decide when a candidate is shown and when it
+  # is a likely duplicate. stopwords is a bilingual seed list merged with the
+  # built-in defaults, so it is absent here.
+  dedup:
+    weights:
+      title: 0.6
+      cause: 0.3
+      assignee: 0.1
+    title_threshold: 0.6
+    likely_threshold: 0.8
+    shared_token_min: 3
+    jira_lookback_days: 90
+    jira_max_results: 50
+    max_candidates: 3
+    max_query_tokens: 5
+
+  # ── Metrics and faults (per-user task flow) ───────────────────────────────
+  # Read by the tasklib metrics and faults helpers. Retention applies to
+  # snapshots only; the per-person series outlives it.
+  metrics:
+    retention_sprints: 12
+    digest_hour: 12
+
+  # Faults are repeated patterns, not single events. Detection piggybacks on the
+  # existing 12:00 daily report; there is no separate cron. Severity is derived
+  # from the consecutive-sprint count and is editable by the deciding admin.
+  faults:
+    decision_working_days: 2
+    reproposal_cooldown_sprints: 2
+    types:
+      commitment_pattern:
+        min_consecutive_sprints: 2
+      responsiveness_pattern:
+        min_sprints: 2
+      peer_pattern:
+        min_expired: 2
+        min_sprints: 2
+    severity:
+      medium_at_consecutive_sprints: 3
+      high_at_consecutive_sprints: 4
+
+  # ── Thresholds (Anomaly Detection) ────────────────────────────────────────
+  # stall_hours and mr_review_wait_hours are read by the nightly audit skill.
+  thresholds:
+    stall_hours: 24                   # In Progress with no GitLab activity
+    mr_review_wait_hours: 48          # MR open without review activity
+
+  # ── Jira (tasklib read-side) ──────────────────────────────────────────────
+  # The writer reads these on every write. Hermes reads its MCP settings from
+  # mcp_servers.jira above. Values are env references, never secrets.
+  jira:
+    base_url: ${JIRA_BASE_URL}
+    service_username: ${JIRA_SERVICE_USERNAME}
+    project_keys:
+      - ${JIRA_PROJECT_KEY}
+    board_id: ${JIRA_BOARD_ID}          # optional scrum board id
+    board_name: ${JIRA_BOARD_NAME}      # preferred scrum board name
+    board_aliases: ${JIRA_BOARD_ALIASES} # comma-separated alias=target pairs
+    cancel_status: ""                   # optional transition name for a cancel
+
+  # ── Scheduled Skills (Built-in Cron) ──────────────────────────────────────
+  # `nabat.schedules` is the only cron definition. `task cron reconcile` (run by
+  # entrypoint.sh at start) creates, edits in place, or removes the managed Hermes
+  # jobs; skill frontmatter carries `schedule: config`, never an expression.
+  # A schedule change rides a container recreate; there is no live reload.
+  # Removing the sprint-lifecycle tick and the task sweep is the emergency stop.
+  schedules:
+    nightly-audit:
+      job: nightly-audit-and-ping
+      cron: "0 20 * * *"              # 20:00 daily
+      skill: nightly-audit-and-ping
+      prompt: >
+        Run the nightly-audit-and-ping skill: cross-check active Jira tasks
+        against GitLab activity, send at most one polite Mattermost DM per
+        developer with anomalies, and log results in 01_Daily_Clarifications.md.
+
+    daily-report:
+      job: daily-management-report
+      cron: "0 12 * * *"              # 12:00 daily
+      skill: daily-management-report
+      prompt: >
+        Run the daily-management-report skill: generate the 48-hour management
+        report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push,
+        post to the management channel, then run `metrics digest` so the helper
+        posts the totals-only team digest to the team channel.
+
+    sprint-lifecycle-tick:
+      job: sprint-lifecycle-tick
+      cron: "5 0 * * *"               # 00:05 daily, container timezone
+      skill: sprint-lifecycle
+      prompt: >
+        Run the sprint-lifecycle skill in tick mode: execute its tick helper,
+        post pending start/end/rollover announcements, create the 14-day
+        rollover sprint when no next sprint exists, migrate unfinished tasks to
+        the new Jira sprint, alert admins and the team, and commit/push the
+        registry and sprint folders.
+
+    task-sweep:
+      job: planner-reminder-sweep
+      cron: "0 9,12,17 * * *"         # 09:00, 12:00, 17:00 daily
+      skill: task-scheduler
+      prompt: >
+        Run the task-scheduler skill in sweep mode: execute the scheduler sweep
+        helper, send only due reminders as private DMs inside each recipient's
+        preferred_dm_hours, record every send in the per-sprint notification
+        ledger, retry failed sends, and never decide, approve, or post to the
+        team channel.

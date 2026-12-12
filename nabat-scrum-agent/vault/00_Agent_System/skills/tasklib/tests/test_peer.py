@@ -47,8 +47,11 @@ class PeerHarness(CliTestCase):
 
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {"project_keys": ["NAB"]},
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {"project_keys": ["NAB"]},
+            },
         }
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
@@ -131,7 +134,7 @@ class PeerHarness(CliTestCase):
             env=self.env(),
         )
 
-    def create_request(self, *, target=TARGET, title=TITLE, hours="4", now=NOW, extra=()):
+    def create_request(self, *, target=TARGET, title=TITLE, cause=CAUSE, hours="4", now=NOW, extra=()):
         return self.ok(
             "request",
             "create",
@@ -144,7 +147,7 @@ class PeerHarness(CliTestCase):
             "--title",
             title,
             "--cause",
-            CAUSE,
+            cause,
             "--proposed-solution",
             SOLUTION,
             "--criterion",
@@ -550,24 +553,47 @@ class PeerHarness(CliTestCase):
 
     # ── Decline ─────────────────────────────────────────────────────────────
 
-    def test_decline_is_terminal_reveals_no_reason_and_blocks_a_resend(self):
+    def test_decline_is_terminal_banded_and_blocks_a_resend(self):
         self.init_draft(DEVELOPER)
         self.seed_target(6)
         self.create_request()
 
         declined = self.ok(
             "request", "decline", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--reason-code", "capacity", "--note", "Booked solid this sprint",
             "--actor", TARGET, "--now", "2026-12-05T12:00:00+03:30", env=self.env(),
         )
         self.assertEqual(declined["data"]["request"]["state"], "target_declined")
+        self.assertEqual(declined["data"]["reason_band"], "not_now")
+        self.assertIn("contest_deadline", declined["data"])
+        creator_block = declined["data"]["request"]["decline"]
+        self.assertEqual(creator_block["reason_band"], "not_now")
+        self.assertIs(creator_block["appealable"], True)
+        self.assertNotIn("reason_code", creator_block)
+
+        # The exact code and note live only in the target's own Draft.
+        target_metadata, _body = self.read_draft(SPRINT, TARGET)
+        entry = target_metadata["peer_declines"][0]
+        self.assertEqual(entry["request_id"], "jane.doe-R1")
+        self.assertEqual(entry["reason_code"], "capacity")
+        self.assertEqual(entry["note"], "Booked solid this sprint")
 
         status = self.ok(
             "request", "status", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
             "--actor", DEVELOPER, "--now", "2026-12-05T12:05:00+03:30", env=self.env(),
         )
         self.assertEqual(status["data"]["request"]["state"], "target_declined")
-        self.assertIsNone(status["data"]["request"].get("decline"))
-        self.assertNotIn("decline_reason", json.dumps(status["data"]["request"]))
+        self.assertEqual(status["data"]["request"]["decline"]["reason_band"], "not_now")
+        payload = json.dumps(status["data"])
+        self.assertNotIn("reason_code", payload)
+        self.assertNotIn("Booked solid", payload)
+        self.assertNotIn('"capacity"', payload)
+
+        # The creator DM carries the band and the deadline, never the note.
+        creator_posts = [post["message"] for post in self.sent() if post.get("recipient") == DEVELOPER]
+        self.assertTrue(creator_posts, self.sent())
+        self.assertIn("not_now", creator_posts[-1])
+        self.assertNotIn("Booked solid", creator_posts[-1])
 
         self.fail(
             "REQUEST_NOT_OPEN", "request", "accept", "--sprint", SPRINT,
@@ -581,8 +607,93 @@ class PeerHarness(CliTestCase):
             CRITERION, "--hours", "4", "--actor", DEVELOPER, "--now", NOW, env=self.env(),
         )
 
-        other = self.create_request(title="A different piece of work")
+        # A materially revised ask is a new request and is allowed, and it
+        # raises no dedup prompt against the declined one.
+        other = self.create_request(
+            title=TITLE,
+            cause="Support still cannot explain retries; the policy needs a decision tree.",
+        )
         self.assertEqual(other["data"]["request"]["state"], "pending_target")
+
+    def test_decline_requires_a_catalogued_reason(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+
+        missing = self.fail(
+            "REQUEST_DECLINE_REASON_REQUIRED", "request", "decline", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R1", "--actor", TARGET,
+            "--now", "2026-12-05T12:00:00+03:30", env=self.env(),
+        )
+        self.assertEqual(
+            missing["details"]["accepted"],
+            ["capacity", "conflict", "skills", "scope_unclear", "other"],
+        )
+        unknown = self.fail(
+            "REQUEST_DECLINE_REASON_UNKNOWN", "request", "decline", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R1", "--reason-code", "too_busy",
+            "--actor", TARGET, "--now", "2026-12-05T12:00:00+03:30", env=self.env(),
+        )
+        self.assertIn("too_busy", unknown["details"]["value"])
+
+        request = self.request("jane.doe-R1")
+        self.assertEqual(request["state"], "pending_target")
+        target_metadata, _body = self.read_draft(SPRINT, TARGET)
+        self.assertEqual(target_metadata.get("peer_declines"), [])
+
+    def test_a_legacy_decline_reads_unspecified_and_is_never_rerendered(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        request = metadata["requests"][0]
+        request["state"] = "target_declined"
+        request["decline"] = {"at": "2026-12-05T12:00:00+03:30", "reason_code": "declined", "note": None}
+        metadata.pop("peer_declines", None)
+        self.write_draft(SPRINT, DEVELOPER, metadata)
+
+        status = self.ok(
+            "request", "status", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--actor", DEVELOPER, "--now", "2026-12-05T12:05:00+03:30", env=self.env(),
+        )
+        self.assertEqual(status["data"]["request"]["decline"]["reason_band"], "unspecified")
+        self.assertIs(status["data"]["request"]["decline"]["appealable"], False)
+        self.assertNotIn("reason_code", status["data"]["request"]["decline"])
+
+        self.fail(
+            "REQUEST_NOT_CONTESTABLE", "request", "contest", "--sprint", SPRINT,
+            "--request-id", "jane.doe-R1", "--reason", "I disagree",
+            "--actor", DEVELOPER, "--now", "2026-12-05T12:10:00+03:30", env=self.env(),
+        )
+
+        digest = self.ok(
+            "metrics", "daily", "--sprint", SPRINT, "--actor", ADMIN,
+            "--now", "2026-12-05T12:30:00+03:30", env=self.env(),
+        )
+        self.assertEqual(digest["data"]["declines"], [])
+
+    def test_the_daily_digest_carries_band_and_deadline_only(self):
+        self.init_draft(DEVELOPER)
+        self.seed_target(6)
+        self.create_request()
+        self.ok(
+            "request", "decline", "--sprint", SPRINT, "--request-id", "jane.doe-R1",
+            "--reason-code", "skills", "--note", "Not my stack at all",
+            "--actor", TARGET, "--now", "2026-12-05T12:00:00+03:30", env=self.env(),
+        )
+
+        digest = self.ok(
+            "metrics", "daily", "--sprint", SPRINT, "--actor", ADMIN,
+            "--now", self.request()["decline"]["at"], env=self.env(),
+        )
+        rows = digest["data"]["declines"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["request_id"], "jane.doe-R1")
+        self.assertEqual(rows[0]["band"], "wrong_ask")
+        self.assertNotIn("skills", rows[0]["line"])
+        self.assertNotIn("Not my stack", rows[0]["line"])
+        self.assertIn("wrong_ask", rows[0]["line"])
+        self.assertIn("مهلت اعتراض", rows[0]["line"])
 
     # ── Withdraw ────────────────────────────────────────────────────────────
 

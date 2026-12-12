@@ -55,9 +55,10 @@ it in a team channel.
 
 The helper re-checks `MM_ADMIN_USERS` under the lock and refuses an `--actor`
 that differs from `HERMES_SESSION_USER_NAME` (`UNAUTHORIZED`,
-`details.reason: actor_mismatch`). Self-decision exclusion and the two-admin
-deadlock are enforced for peer decisions; the review and carry flows add their
-own checks.
+`details.reason: actor_mismatch`). An admin is never asked for a second admin:
+review, dedup, carry and peer decisions they are a party to are their own,
+marked `self_consented` or `self_decided` with a distinct audit entry and one
+digest line. Only a fault whose subject is an admin stays undecidable by them.
 
 ## Helper
 
@@ -73,6 +74,7 @@ conversation.
 | Intent | Command |
 |---|---|
 | Confirm who is speaking | `admin whoami` |
+| Validate config and print effective knobs | `config check [--json] [--config <path>] [--vault <path>]` |
 | Read the feature switch | `feature show --vault /workspace/vault` |
 | Read which path owns one sprint | `feature guard --sprint "<Sprint name or number>" --vault /workspace/vault` |
 | Change the feature switch | `feature mode --mode <off\|dry_run\|live> --actor <admin> [--cutover-sprint-number <N>] [--reason "<why>"]` |
@@ -86,6 +88,7 @@ conversation.
 | Decide an escalated task | `dedup decide --sprint "<Sprint name>" --admin <admin> --task-id <id> --choice <new\|update\|cancel> [--key <KEY>] [--override]` |
 | Assign work directly | `task assign --sprint "<Sprint name>" --admin <admin> --assignee <dev> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n>` |
 | Override a peer deadline | `request override --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
+| Uphold a contested decline | `request uphold --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
 | Extend a peer deadline once | `request extend --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn>` |
 | Cancel an escalated peer request | `request cancel --sprint "<Sprint name>" --admin <admin> --request-id <creator-Rn> --reason "<why>"` |
 | Open a carry-over review | `carry open --sprint "<Sprint name>" [--now <ISO>] [--send\|--no-send]` |

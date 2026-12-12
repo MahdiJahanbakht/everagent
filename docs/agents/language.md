@@ -24,7 +24,10 @@ are read by agents and engineers, not by the team.
   `daily-management-report-template`.
 - `vault/Agents/*.md` team-visible knowledge notes.
 - Jira issue prose the agent writes (summary and description text).
-- Vault Git commit messages.
+- Vault Git commit messages, composed only by `tasklib/language.vault_commit`:
+  one fixed Persian subject — دریافت برنامه، آغاز اسپرینت، چرخه اسپرینت،
+  گزارش روزانه، ممیزی شبانه — followed by Latin ids, dates, sprint names and
+  paths. No producer and no skill template builds the subject itself.
 
 **English:**
 
@@ -70,6 +73,33 @@ parenthetical on a date, which uses Persian digits.
   agent's mouth is Persian. Keep command tokens inside that reply Latin:
   «برای تأیید `review accept` را بزنید».
 - A report is Persian only. No English duplicate, no parallel translation.
+
+## Templates inside skill documents
+
+Content beats path. A literal message the agent sends, or a template it writes
+into the sprint folder or the daily report, is Persian even when the skill
+document around it is English. Instructions, rationale, checklists, schemas and
+envelopes stay English. `tests/test_language.py` fails a fenced sprint-folder or
+daily-report template that contains no Persian, while shell, YAML, Mermaid and
+directory-tree blocks stay Latin.
+
+## Composing a failure
+
+Every failure declares its reader (ADR 0004). `tasklib/language.failure(
+problem, action, reader=...)` composes one in that reader's voice:
+
+- `person` — Persian, second person plural, `problem؛ action`, action last.
+  Use the `_Persian_` rendering from `GLOSSARY.md` for a domain term, keep
+  ids, numbers, commands and enum values Latin inside backticks, and write no
+  greeting, emoji or exclamation mark. The helper refuses an English sentence.
+- `operator` — the exact English diagnostic stays verbatim, followed by a
+  Persian clause telling the person that an admin must repair it.
+- `agent` — English only. `language.relayable(reader)` is false, so it is never
+  repeated to a person.
+
+`language.EXEMPLARS` holds the four canonical `person` messages; later slices
+copy their voice instead of writing new English. `OPERATOR_EXEMPLAR` and
+`AGENT_EXEMPLAR` pin the two frames.
 
 ## Runtime constraint: no invisible Unicode in agent files
 
@@ -134,11 +164,13 @@ names.
 
 ## History
 
-The rule is forward-only. Existing reports, closed-sprint drafts,
-manager-review and carry-over records, consent records and sprint snapshots stay
-in English and are never rewritten. Those files are audit evidence, and the
-snapshot and consent records are explicitly immutable. Translating the current
-active sprint's human documents is a separate, explicit request.
+The rule is forward-only, with two named exceptions. The current sprint overview
+is translated once (its seven headings and table header); the two imported
+`vault/Agents` notes stay English as pre-policy library material. Existing
+reports, closed-sprint drafts, manager-review and carry-over records, consent
+records and sprint snapshots stay in English and are never rewritten. Those
+files are audit evidence, and the snapshot and consent records are explicitly
+immutable.
 
 ## Enforcement
 
@@ -147,6 +179,12 @@ active sprint's human documents is a separate, explicit request.
 - The build gate fails if this file disappears or `AGENTS.md` stops linking it.
 - From the artifact stage, a test requires the human-facing templates to
   contain Persian.
+- D9's five structural tests (readers, artifact-template fences, the vault-commit
+  helper, the report's empty state and manifest coverage) are reachable from
+  `verify.sh --section policy` and the offline gate.
+- The person-reader AST walk covers every runtime module, not an allowlist: a
+  `person` raise or failure envelope whose literal copy has no Persian fails the
+  build.
 - Tests assert structure (codes, enums, ids, counts, the expected Persian term),
   not whole English sentences.
 

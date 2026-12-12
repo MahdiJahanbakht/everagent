@@ -18,6 +18,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from . import language
+
 EVENTS = (
     "task ready",
     "task cancelled",
@@ -36,7 +38,10 @@ OPERATIONAL_PATHS = ("01_Sprints", "02_Daily_Reports")
 
 
 def message(developer: str, sprint: str, event: str) -> str:
-    return f"Intake: {developer} {sprint} {event}"
+    """The one intake commit message (D9): Persian subject, Latin ids."""
+    return language.vault_commit(
+        "intake", developer=developer, sprint=sprint, phase=event
+    )
 
 
 def _run(vault: Path, *args: str, timeout: int = _GIT_TIMEOUT) -> subprocess.CompletedProcess:

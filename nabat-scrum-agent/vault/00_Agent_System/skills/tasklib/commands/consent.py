@@ -18,6 +18,7 @@ from ..errors import TaskError
 from . import capacity as capacity_commands
 from . import draft as draft_commands
 from . import plan as plan_commands
+from . import review as review_commands
 
 SKILL = "task-intake"
 
@@ -138,7 +139,7 @@ def overload(
         current = metadata.get("revision")
         if base_revision is not None and base_revision != current:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                "پیش نویس پس از خواندن شما تغییر کرده است؛ آن را دوباره بخوانید و تکرار کنید",
                 code="STALE_REVISION",
                 details={
                     "path": str(path),
@@ -149,6 +150,21 @@ def overload(
         record = apply(metadata, identity.actor_role)
         capacity_commands._validate(metadata, path)
         draft_commands.save_draft(path, metadata)
+
+    # The overload gate on a mid-sprint proposal opens here, not by hand: the
+    # consent is bound to the current plan version, so the batch becomes
+    # decidable and the admins get the "ready to decide" notice.
+    opened = review_commands.open_consented(
+        vault,
+        sprint=str(sprint_ref["name"]),
+        developer=developer_name,
+        now_value=record.get("consented_at"),
+        config_path=None,
+        env=env,
+    )
+    warnings.extend(opened.warnings)
+    data = plan_commands.plan_data(path, metadata)
+    data["review"] = opened.data
 
     diagnostics.log(
         "capacity.overload_consented",
@@ -161,6 +177,6 @@ def overload(
     return envelope.ok(
         f"تأیید اضافه‌بار برای {developer_name} · {sprint_ref['name']} ثبت شد: "
         f"{record['gap_hours']}h بیش از ظرفیت برای {record['plan_version']}",
-        data=plan_commands.plan_data(path, metadata),
+        data=data,
         warnings=warnings,
     )

@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from . import rbac
 
-DEFAULT_DM_HOURS = "09:00-17:00"
+DEFAULT_DM_HOURS = "07:00-20:00"
 
 
 def _text(value: Any) -> str:
@@ -40,7 +40,7 @@ def gitlab_username(entry: Mapping[str, Any] | None) -> str:
 
 
 def dm_hours(entry: Mapping[str, Any] | None) -> str:
-    """The DM window, defaulting to the team-wide 09:00-17:00."""
+    """The DM window, defaulting to the team-wide 07:00-20:00."""
     if not isinstance(entry, Mapping):
         return DEFAULT_DM_HOURS
     return _text(entry.get("preferred_dm_hours")) or DEFAULT_DM_HOURS

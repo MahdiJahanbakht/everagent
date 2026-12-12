@@ -36,7 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import frontmatter
 import yaml
 
-from . import atomic, identity, language
+from . import atomic, config_schema, identity, language
 from .errors import TaskError
 from .transports.jira import JiraTransport, JiraUnavailable
 
@@ -49,23 +49,7 @@ LOG_TEMPLATE_VERSION = 1
 CONFIG_RELATIVE = "config.yaml"
 CURRENT_SPRINT_DRAFTS = "01_Sprints/{sprint}/drafts"
 
-DEFAULT_STOPWORDS = frozenset(
-    {
-        # English
-        "a", "an", "and", "are", "as", "at", "be", "been", "being", "but",
-        "by", "can", "could", "did", "do", "does", "for", "from", "had", "has",
-        "have", "he", "her", "here", "him", "his", "how", "i", "if", "in",
-        "into", "is", "it", "its", "may", "me", "might", "more", "most", "must",
-        "my", "no", "not", "of", "on", "one", "only", "or", "our", "out", "she",
-        "should", "so", "some", "such", "than", "that", "the", "their", "them",
-        "then", "there", "these", "they", "this", "those", "to", "up", "us",
-        "was", "we", "were", "what", "when", "where", "which", "who", "why",
-        "will", "with", "would", "you", "your",
-        # Persian (a deliberately small list)
-        "از", "است", "آن", "این", "بر", "برای", "به", "بود", "با", "در", "را",
-        "شود", "که", "می", "هم", "و", "یا", "یک", "تا", "او", "ما", "شما",
-    }
-)
+DEFAULT_STOPWORDS = config_schema.DEFAULT_STOPWORDS
 
 _TITLE_WEIGHT = 0.6
 _CAUSE_WEIGHT = 0.3
@@ -191,11 +175,27 @@ def config_from_mapping(block: Any) -> DedupConfig:
 
 
 def load_config(vault: Path, config_path: str | Path | None = None) -> DedupConfig:
-    """Read ``dedup:`` from the same ``config.yaml`` the capacity helper uses."""
+    """Read ``nabat.dedup`` through the one config reader."""
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault), config_path)
-    return config_from_mapping(raw.get("dedup"))
+    return config_from_effective(configfile.load_effective(Path(vault), config_path))
+
+
+def config_from_effective(effective: Any) -> DedupConfig:
+    """Build the typed dedup view from the validated config values."""
+    return DedupConfig(
+        title_weight=float(effective.get("dedup.weights.title")),
+        cause_weight=float(effective.get("dedup.weights.cause")),
+        assignee_weight=float(effective.get("dedup.weights.assignee")),
+        title_threshold=float(effective.get("dedup.title_threshold")),
+        likely_threshold=float(effective.get("dedup.likely_threshold")),
+        shared_token_min=int(effective.get("dedup.shared_token_min")),
+        stopwords=frozenset(effective.get("dedup.stopwords") or DEFAULT_STOPWORDS),
+        jira_lookback_days=int(effective.get("dedup.jira_lookback_days")),
+        jira_max_results=int(effective.get("dedup.jira_max_results")),
+        max_candidates=int(effective.get("dedup.max_candidates")),
+        max_query_tokens=int(effective.get("dedup.max_query_tokens")),
+    )
 
 
 # ── Normalization and scoring ───────────────────────────────────────────────
@@ -718,31 +718,11 @@ def transport_for(env: Mapping[str, str] | None = None) -> Any:
     return JiraTransport()
 
 
-def _load_raw_config(vault: Path, config_path: str | Path | None = None) -> dict[str, Any]:
-    from . import capacity as capacity_engine
-
-    path = capacity_engine.resolve_config_path(vault, config_path)
-    if path is None:
-        return {}
-    try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-    return dict(raw) if isinstance(raw, Mapping) else {}
-
-
 def project_key(vault: Path, config_path: str | Path | None = None) -> str | None:
-    raw = _load_raw_config(vault, config_path)
-    jira = raw.get("jira")
-    if not isinstance(jira, Mapping):
-        return None
-    keys = jira.get("project_keys")
-    if isinstance(keys, str):
-        values = [part.strip() for part in keys.split(",") if part.strip()]
-    elif isinstance(keys, (list, tuple)):
-        values = [str(part).strip() for part in keys if str(part).strip()]
-    else:
-        values = []
+    from . import configfile
+
+    keys = configfile.load_effective(Path(vault), config_path).get("jira.project_keys") or ()
+    values = [str(part).strip() for part in keys if str(part).strip()]
     return values[0] if len(values) == 1 else None
 
 
@@ -986,7 +966,8 @@ def search_corpus(
         1
         for draft in drafts
         for item in draft.get("requests") or []
-        if isinstance(item, Mapping) and item.get("state") != "cancelled"
+        if isinstance(item, Mapping)
+        and item.get("state") not in ("cancelled", "target_declined")
     )
 
     key_references: dict[str, list[dict[str, str]]] = {}
@@ -1133,7 +1114,10 @@ def search_corpus(
             if candidate is not None:
                 candidates.append(candidate)
         for request in draft.get("requests") or []:
-            if not isinstance(request, Mapping) or request.get("state") == "cancelled":
+            if not isinstance(request, Mapping) or request.get("state") in (
+                "cancelled",
+                "target_declined",
+            ):
                 continue
             assignee = _text(request.get("target"))
             evaluated = evaluate(

@@ -14,12 +14,13 @@ nothing and write nothing (not even a ledger or lock file).
 from __future__ import annotations
 
 import os
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .. import capacity as capacity_engine
 from .. import carry as carry_engine
+from .. import configfile
 from .. import envelope, feature, language, locking, model, notify, peer as peer_engine, rbac
 from .. import review as review_engine
 from .. import scheduler as calendar
@@ -42,9 +43,22 @@ PROVISIONAL_MAX_AGE = timedelta(days=7)
 # ── Sprint context ──────────────────────────────────────────────────────────
 
 
+CLOSED_FLUSH_DAYS = 7
+
+
 def _load_contexts(
-    vault: Path, *, now: datetime, config_path: str | None
+    vault: Path,
+    *,
+    now: datetime,
+    config_path: str | None,
+    include_recent_closed: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
+    """Sprint contexts the sweep works on.
+
+    A sprint whose last day has passed is normally done; it is kept for a few
+    days only so a close-time notice queued for the next working-day slot can
+    still be delivered (the flush pass), never to build new reminders.
+    """
     contexts: list[dict[str, Any]] = []
     warnings: list[str] = []
     for raw in draft_commands._registry_sprints(vault) or []:
@@ -60,11 +74,16 @@ def _load_contexts(
         try:
             context = review_commands.sprint_context(vault, name, config_path=config_path)
         except TaskError as exc:
-            warnings.append(f"{name}: skipped ({exc.message})")
+            warnings.append(f"{name}: در پویش بررسی نشد ({exc.message})")
             continue
         local_today = now.astimezone(context["timezone"]).date()
-        if context["end_date"] < local_today:
+        closed = context["end_date"] < local_today
+        if closed and not (
+            include_recent_closed
+            and (local_today - context["end_date"]).days <= CLOSED_FLUSH_DAYS
+        ):
             continue
+        context["closed"] = closed
         contexts.append(context)
     contexts.sort(key=lambda item: str(item["name"]))
     return contexts, warnings
@@ -74,7 +93,7 @@ def _default_timezone(vault: Path, config_path: str | None) -> Any:
     from zoneinfo import ZoneInfo
 
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    name = capacity_commands._timezone(vault, None, config_file)
+    name = configfile.sprint_timezone_name(vault, None, config_file)
     return ZoneInfo(name)
 
 
@@ -200,29 +219,68 @@ def _awaiting_consent_reminders(
     *,
     now: datetime,
 ) -> list[notify.Reminder]:
-    batches = _open_batches(record)
+    """Admin nudges while a *decidable* batch waits.
+
+    A sprint-start (primary) batch keeps the 00:05 slot that may fall outside a
+    window. A mid-sprint proposal is a 09:00 and 17:00 private DM on working
+    days only; the 00:05 slot never carries an ad-hoc ping. A batch paused on
+    the developer's overload consent is not decidable yet, so no nudge pressures
+    an admin about a decision they cannot make.
+    """
+    batches = [
+        batch
+        for batch in _open_batches(record)
+        if not _paused(batch)
+    ]
     if not batches or not admins:
         return []
+    primary = [batch for batch in batches if str(batch.get("kind")) != "adhoc"]
+    adhoc = [batch for batch in batches if str(batch.get("kind")) == "adhoc"]
     local = now.astimezone(context["timezone"])
-    slots: list[tuple[str, time, bool]] = []
-    if calendar.MIDNIGHT_SLOT <= local.time() < calendar.MORNING_SLOT:
-        slots.append(("0005", calendar.MIDNIGHT_SLOT, True))
-    if local.time() >= calendar.MORNING_SLOT:
-        slots.append(("0900", calendar.MORNING_SLOT, False))
-    payload = {
-        "action": "awaiting_consent",
-        "batches": [
-            {
-                "developer": str(batch.get("developer")),
-                "review_id": str(batch.get("review_id")),
-                "round": batch.get("round"),
-                "state": batch.get("state"),
-            }
-            for batch in batches
-        ],
+    slots: list[tuple[str, time, bool, Sequence[Mapping[str, Any]]]] = []
+    if primary:
+        if calendar.MIDNIGHT_SLOT <= local.time() < calendar.MORNING_SLOT:
+            slots.append(("0005", calendar.MIDNIGHT_SLOT, True, primary))
+        if local.time() >= calendar.MORNING_SLOT:
+            slots.append(("0900", calendar.MORNING_SLOT, False, primary))
+    if adhoc:
+        if local.time() >= calendar.MORNING_SLOT:
+            slots.append(("0900", calendar.MORNING_SLOT, False, adhoc))
+        if local.time() >= calendar.EVENING_SLOT:
+            slots.append(("1700", calendar.EVENING_SLOT, False, adhoc))
+    escalations = {
+        str(batch.get("review_id")): _batch_escalated(batch, context, now=local)
+        for batch in batches
+    }
+    payload_for = {
+        id(group): {
+            "action": "awaiting_consent",
+            "batches": [
+                {
+                    "developer": str(batch.get("developer")),
+                    "review_id": str(batch.get("review_id")),
+                    "round": batch.get("round"),
+                    "state": batch.get("state"),
+                    "kind": str(batch.get("kind")),
+                    "task_ids": [
+                        str(item.get("id"))
+                        for item in batch.get("tasks") or []
+                        if isinstance(item, Mapping)
+                    ],
+                    "hours": [
+                        item.get("hours")
+                        for item in batch.get("tasks") or []
+                        if isinstance(item, Mapping)
+                    ],
+                    "escalated": escalations.get(str(batch.get("review_id")), False),
+                }
+                for batch in group
+            ],
+        }
+        for _sequence, _slot, _outside, group in slots
     }
     reminders: list[notify.Reminder] = []
-    for sequence, slot, outside in slots:
+    for sequence, slot, outside, group in slots:
         due_at = calendar.due_moment(local.date(), slot, context["timezone"])
         for admin in admins:
             reminders.append(
@@ -236,10 +294,34 @@ def _awaiting_consent_reminders(
                     window="outside" if outside else calendar.preferred_window_for(mapping, admin),
                     sequence=sequence,
                     allowed_outside_window=outside,
-                    payload=payload,
+                    payload=payload_for[id(group)],
                 )
             )
     return reminders
+
+
+def _paused(batch: Mapping[str, Any]) -> bool:
+    """A proposal waiting on the developer's overload consent is not decidable."""
+    return bool(batch.get("paused")) or str(batch.get("state") or "") == "awaiting_consent"
+
+
+def _batch_escalated(
+    batch: Mapping[str, Any], context: Mapping[str, Any], *, now: datetime
+) -> bool:
+    """One full working day undecided makes the proposal an escalated exception."""
+    opened = _parse_moment(batch.get("opened_at") or batch.get("sent_at"), context["timezone"])
+    if opened is None:
+        report = batch.get("report") if isinstance(batch.get("report"), Mapping) else {}
+        opened = _parse_moment(report.get("posted_at") or report.get("sent_at"), context["timezone"])
+    if opened is None:
+        return False
+    elapsed = calendar.working_days_elapsed(
+        opened.astimezone(context["timezone"]),
+        now,
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+    )
+    return elapsed >= 1 and now.time() >= calendar.MORNING_SLOT
 
 
 def _escalation_reminders(
@@ -306,6 +388,80 @@ def _escalation_reminders(
         )
         for admin in admins
     ]
+
+
+def _expiry_warning_reminders(
+    context: Mapping[str, Any],
+    record: Mapping[str, Any] | None,
+    mapping: Mapping[str, Mapping[str, Any]],
+    *,
+    now: datetime,
+) -> list[notify.Reminder]:
+    """One DM per developer on the last working day, before the sprint closes.
+
+    It lists every undecided proposal and the close date, and says
+    ``consent overload`` when a proposal is still waiting on the developer's
+    overload consent. It never names a reason or a fault.
+    """
+    batches = _open_batches(record)
+    if not batches:
+        return []
+    last_day = calendar.previous_working_date(
+        context["end_date"],
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+    )
+    local = now.astimezone(context["timezone"])
+    if local.date() != last_day:
+        return []
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for batch in batches:
+        developer = str(batch.get("developer") or "")
+        if developer:
+            grouped.setdefault(developer, []).append(batch)
+    reminders: list[notify.Reminder] = []
+    for developer in sorted(grouped):
+        items = []
+        for batch in grouped[developer]:
+            items.append(
+                {
+                    "review_id": str(batch.get("review_id")),
+                    "kind": str(batch.get("kind")),
+                    "state": str(batch.get("state") or ""),
+                    "task_ids": [
+                        str(item.get("id"))
+                        for item in batch.get("tasks") or []
+                        if isinstance(item, Mapping)
+                    ],
+                    "hours": [
+                        item.get("hours")
+                        for item in batch.get("tasks") or []
+                        if isinstance(item, Mapping)
+                    ],
+                }
+            )
+        reminders.append(
+            notify.Reminder(
+                sprint=str(context["name"]),
+                flow="review",
+                kind="review_expiry_warning",
+                recipient=developer,
+                due_at=calendar.due_moment(
+                    last_day, calendar.MORNING_SLOT, context["timezone"]
+                ),
+                deadline=calendar.deadline_end(last_day, context["timezone"]),
+                window=calendar.preferred_window_for(mapping, developer),
+                sequence="1",
+                payload={
+                    "action": "review_expiry_warning",
+                    "developer": developer,
+                    "close_date": context["end_date"].isoformat(),
+                    "overload": any(_paused(batch) for batch in grouped[developer]),
+                    "items": items,
+                },
+            )
+        )
+    return reminders
 
 
 def _provisional_reminders(
@@ -409,7 +565,7 @@ def _carry_open_if_due(
             defer_outside_window=True,
         )
     except TaskError as exc:
-        warnings.append(f"{sprint}: carry open failed ({exc.message})")
+        warnings.append(f"{sprint}: باز کردن بازبینی انتقال ناموفق بود ({exc.message})")
         return {"sprint": sprint, "status": "error", "error": exc.message}
     data = result.data or {}
     return {
@@ -578,7 +734,7 @@ def _escalate_overdue(
                     record["revision"] = stored_metadata.get("revision")
             except TaskError as exc:
                 warnings.append(
-                    f"{request.get('id')}: could not record escalation ({exc.message})"
+                    f"{request.get('id')}: ثبت ارجاع ممکن نشد ({exc.message})"
                 )
                 continue
             escalated.append(record)
@@ -677,16 +833,41 @@ def _peer_reminders(
                 "hours_needed": request.get("hours_needed"),
                 "deadline_at": request.get("deadline_at"),
                 "escalated_at": request.get("escalated_at"),
+                "escalation_source": request.get("escalation_source"),
                 "capacity": capacity,
             }
+            if request.get("escalation_source") == "declined":
+                declined = peer_engine.declined_entry(target_metadata, request_id) or {}
+                contest = request.get("contest")
+                payload.update(
+                    {
+                        "decline_code": declined.get("reason_code"),
+                        "decline_note": declined.get("note"),
+                        "reason_band": peer_engine.reason_band_of(request),
+                        "contest_deadline": (peer_engine.decline_view(request) or {}).get(
+                            "contest_deadline"
+                        ),
+                        "contest_by": (
+                            contest.get("by") if isinstance(contest, Mapping) else None
+                        ),
+                        "contest_reason": (
+                            contest.get("reason") if isinstance(contest, Mapping) else None
+                        ),
+                    }
+                )
             for admin in admins:
+                if request.get("escalation_source") == "declined":
+                    stamp = _parse_moment(request.get("escalated_at"), now.tzinfo) or now
+                    due_at = min(stamp, now)
+                else:
+                    due_at = deadline
                 reminders.append(
                     notify.Reminder(
                         sprint=sprint,
                         flow="peer",
                         kind="peer_escalation",
                         recipient=admin,
-                        due_at=deadline,
+                        due_at=due_at,
                         deadline=escalation_deadline,
                         window=calendar.preferred_window_for(mapping, admin),
                         sequence=request_id,
@@ -716,6 +897,15 @@ def _hours_text(value: Any) -> str:
         return "—"
     number = float(value)
     return f"{int(number)}h" if number.is_integer() else f"{number}h"
+
+
+def _persian_hours(value: Any) -> str:
+    """Team copy spells hours in Persian: «8 ساعت» with Latin digits (D7)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "—"
+    number = float(value)
+    label = f"{int(number)}" if number.is_integer() else f"{number:g}"
+    return f"{label} ساعت"
 
 
 def _capacity_line(capacity: Any) -> str:
@@ -757,13 +947,21 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
     elif "peer_counter_deadline" in actions:
         lines.append(f"Nabat · {sprint} مهلت پیشنهاد متقابل")
     elif "peer_escalation" in actions:
-        lines.append(f"Nabat · {sprint} ارجاع همتا")
+        if any(
+            str(item.payload.get("escalation_source")) == "declined"
+            for item in grouped["peer_escalation"]
+        ):
+            lines.append(f"Nabat · {sprint} اعتراض به رد درخواست همتا")
+        else:
+            lines.append(f"Nabat · {sprint} ارجاع همتا")
     elif "provisional_sprint" in actions:
         lines.append(f"Nabat · اسپرینت ثبت‌نشده {sprint}")
     elif "carry_reply" in actions:
         lines.append(f"Nabat · {sprint} مهلت پاسخ انتقال")
     elif "carry_decision_open" in actions:
         lines.append(f"Nabat · {sprint} انتظار تصمیم انتقال")
+    elif "review_expiry_warning" in actions:
+        lines.append(f"Nabat · {sprint} · هشدار پایان مهلت")
     else:  # pragma: no cover - catalogue guard
         lines.append(f"Nabat · {sprint} یادآور")
 
@@ -791,14 +989,65 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
                 + ". پاسخ دهید تا از همان‌جا ادامه دهید."
             )
         elif action == "awaiting_consent":
-            lines.append(
-                "یک دسته بازبینی مدیر باز است و منتظر تأیید است. "
-                "این پیام خصوصی ادمین‌هاست؛ چیزی در کانال تیم منتشر نشد."
-            )
-            for batch in head.payload.get("batches") or []:
+            batches = head.payload.get("batches") or []
+            adhoc = any(str(batch.get("kind")) == "adhoc" for batch in batches)
+            if adhoc:
                 lines.append(
-                    f"- {batch.get('developer')} · {batch.get('review_id')} "
-                    f"(دور {batch.get('round')}، {batch.get('state')})"
+                    "یک پیشنهاد میان‌اسپرینت منتظر تصمیم مدیر است. "
+                    "این پیام خصوصی ادمین‌هاست؛ چیزی در کانال تیم منتشر نشد."
+                )
+            else:
+                lines.append(
+                    "یک دسته بازبینی مدیر باز است و منتظر تأیید است. "
+                    "این پیام خصوصی ادمین‌هاست؛ چیزی در کانال تیم منتشر نشد."
+                )
+            for batch in batches:
+                detail = f"- {batch.get('developer')} · {batch.get('review_id')}"
+                ids = batch.get("task_ids") or []
+                if ids:
+                    detail += f" · {', '.join(str(item) for item in ids)}"
+                if batch.get("hours"):
+                    total = sum(
+                        float(item)
+                        for item in batch.get("hours") or []
+                        if isinstance(item, (int, float)) and not isinstance(item, bool)
+                    )
+                    if total:
+                        detail += f" · {_persian_hours(total)}"
+                if batch.get("round"):
+                    detail += f" (دور {batch.get('round')})"
+                if batch.get("escalated"):
+                    detail += " · ارجاع‌شده"
+                lines.append(detail)
+            if any(batch.get("escalated") for batch in batches):
+                lines.append(
+                    "این پیشنهادها بیش از یک روز کاری بدون تصمیم مانده‌اند و در گزارش "
+                    "روزانه به‌عنوان استثنای ارجاع‌شده ثبت می‌شوند."
+                )
+        elif action == "review_expiry_warning":
+            close_date = language.format_date(
+                date.fromisoformat(str(head.payload.get("close_date")))
+            )
+            lines.append(
+                f"آخرین روز کاری اسپرینت است؛ در پایان اسپرینت، {close_date}، "
+                "پیشنهادهای تصمیم‌نشده منقضی می‌شوند "
+                "و هیچ چیزی در Jira نوشته یا منتقل نمی‌شود:"
+            )
+            for item in head.payload.get("items") or []:
+                ids = ", ".join(str(entry) for entry in item.get("task_ids") or [])
+                line = f"- {item.get('review_id')} · {ids}"
+                hours = [
+                    entry
+                    for entry in item.get("hours") or []
+                    if isinstance(entry, (int, float)) and not isinstance(entry, bool)
+                ]
+                if hours:
+                    line += f" · {_persian_hours(sum(hours))}"
+                lines.append(line)
+            if head.payload.get("overload"):
+                lines.append(
+                    "یکی از این پیشنهادها هنوز منتظر تأیید اضافه‌بار شماست؛ "
+                    "با `consent overload` اضافه‌بار را تأیید کنید تا مدیر بتواند تصمیم بگیرد."
                 )
         elif action == "day2_escalation":
             lines.append("بدون ارسال:")
@@ -893,6 +1142,41 @@ def render_message(items: Sequence[notify.Reminder], context: Mapping[str, Any])
             for item in entries:
                 payload = item.payload
                 lines.append("")
+                if str(payload.get("escalation_source")) == "declined":
+                    lines.append(
+                        f"- {payload.get('request_id')} · {payload.get('creator')} → "
+                        f"{payload.get('target')} · "
+                        f"{_hours_text(payload.get('hours_needed'))}"
+                    )
+                    lines.append(f"  کار: {payload.get('title')}")
+                    lines.append(f"  {_capacity_line(payload.get('capacity'))}")
+                    lines.append(
+                        f"  کد دلیل رد: {payload.get('decline_code') or '—'} · "
+                        f"باند: {payload.get('reason_band')} · "
+                        f"مهلت اعتراض: {language.format_moment(payload.get('contest_deadline'))}"
+                    )
+                    lines.append(
+                        f"  یادداشت مسئول: {payload.get('decline_note') or '—'}"
+                    )
+                    lines.append(
+                        f"  اعتراض‌کننده: {payload.get('contest_by')} · "
+                        f"دلیل: {payload.get('contest_reason')}"
+                    )
+                    if str(payload.get("reason_band")) == "wrong_ask":
+                        lines.append(
+                            f"  تصمیم: request uphold --request-id "
+                            f"{payload.get('request_id')} --reason \"<why>\" "
+                            "(جایگزینی روی این باند مجاز نیست)"
+                        )
+                    else:
+                        lines.append(
+                            f"  تصمیم: request override --request-id "
+                            f"{payload.get('request_id')} --reason \"<why>\" "
+                            f"یا request uphold --request-id {payload.get('request_id')} "
+                            "--reason \"<why>\""
+                        )
+                    lines.append("  تمدید پس از رد ممکن نیست.")
+                    continue
                 lines.append(
                     f"- {payload.get('request_id')} · {payload.get('creator')} → "
                     f"{payload.get('target')} · {_hours_text(payload.get('hours_needed'))} "
@@ -1009,7 +1293,7 @@ def _process(
             try:
                 found = _recover(transport, item)
             except mattermost.MattermostUnavailable as exc:
-                warnings.append(f"{item.key}: recovery search failed ({exc})")
+                warnings.append(f"{item.key}: جست‌وجوی بازیابی ناموفق بود ({exc})")
                 found = None
             if found is not None:
                 message_id = str(found.get("id") or "")
@@ -1031,7 +1315,10 @@ def _process(
             for item in items:
                 ledger.begin(item, at=now)
         except notify.NotificationError as exc:
-            warnings.append(f"{flow} → {recipient}: ledger not writable ({exc.message}); not sent")
+            warnings.append(
+                f"{flow} → {recipient}: دفتر اعلان قابل نوشتن نیست ({exc.message})؛ "
+                "چیزی ارسال نشد"
+            )
             for item in items:
                 record("ledger_error", item, flow=flow, error=exc.message)
             continue
@@ -1041,7 +1328,7 @@ def _process(
             for item in items:
                 ledger.mark_failed(item.key, error=str(exc), at=now)
                 record("failed", item, flow=flow, error=str(exc))
-            warnings.append(f"{flow} → {recipient}: send failed ({exc})")
+            warnings.append(f"{flow} → {recipient}: ارسال ناموفق بود ({exc})")
             continue
         message_id = str(post.get("id") or "")
         channel_id = str(post.get("channel_id") or "")
@@ -1055,6 +1342,30 @@ def _process(
 
 
 # ── Commands ────────────────────────────────────────────────────────────────
+
+
+_NUDGE_SLOTS = {"0900": calendar.MORNING_SLOT, "1700": calendar.EVENING_SLOT}
+
+
+def _drop_covered_nudges(
+    reminders: Sequence[notify.Reminder],
+    first_notices: Mapping[str, datetime],
+) -> list[notify.Reminder]:
+    """One DM per slot: a delivered proposal notice covers the slot it landed in."""
+    kept: list[notify.Reminder] = []
+    for item in reminders:
+        slot = _NUDGE_SLOTS.get(item.sequence)
+        is_adhoc = any(
+            str(batch.get("kind")) == "adhoc"
+            for batch in item.payload.get("batches") or []
+            if isinstance(batch, Mapping)
+        )
+        if is_adhoc and slot is not None:
+            sent = first_notices.get(item.recipient)
+            if sent is not None and sent.time() >= slot:
+                continue
+        kept.append(item)
+    return kept
 
 
 def _summarise(results: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -1109,6 +1420,7 @@ def _build_reminders(
     reminders += _escalation_reminders(context, readiness, record, admins, mapping)
     reminders += _peer_reminders(context, drafts, mapping, admins, now=now)
     reminders += _carry_reminders(context, carry_record, mapping, admins, now=now)
+    reminders += _expiry_warning_reminders(context, record, mapping, now=now)
     return reminders, escalated, warnings
 
 
@@ -1121,10 +1433,11 @@ def deliver_awaiting_consent(
     env: Mapping[str, str] | None,
     transport: Any = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Send only the 00:05 awaiting-consent nudge; the tick calls this.
+    """Send only the 00:05 primary-batch nudge; the tick calls this.
 
     It is the one reminder allowed outside a preferred window, so the tick does
-    not need the whole sweep (and must not run catch-up from inside itself).
+    not need the whole sweep (and must not run catch-up from inside itself). A
+    mid-sprint proposal never gets a 00:05 ping: its slots are 09:00 and 17:00.
     """
     source = dict(env) if env is not None else dict(os.environ)
     admins = rbac.admins(source)
@@ -1174,7 +1487,9 @@ def sweep(
     config_file = capacity_engine.resolve_config_path(vault, config_path)
     config = capacity_engine.load_config(config_file)
 
-    contexts, warnings = _load_contexts(vault, now=now, config_path=config_path)
+    contexts, warnings = _load_contexts(
+        vault, now=now, config_path=config_path, include_recent_closed=True
+    )
     registry_names = {
         str(raw.get("name") or "") for raw in draft_commands._registry_sprints(vault) or []
     }
@@ -1210,7 +1525,7 @@ def sweep(
         # The 09:00 slot catches up a missed tick when a due sprint is still
         # planned. It re-enters the same global lock held above, runs once, and
         # the tick's own state write makes a second sweep a no-op.
-        registry_file = tick_engine.registry_path(vault, config_path)
+        registry_file = configfile.sprint_registry_path(Path(vault), config_path)
         due, decision = tick_engine.catch_up_decision(
             vault, now=now, registry=registry_file, from_sweep=True
         )
@@ -1233,7 +1548,9 @@ def sweep(
                 )
                 warnings.extend(reload_warnings)
             except TaskError as exc:
-                warnings.append(f"catch-up tick failed ({exc.message}); the sweep continued")
+                warnings.append(
+                    f"تیک جبرانی ناموفق بود ({exc.message})؛ پویش ادامه یافت"
+                )
                 catch_up = {
                     "ran": False,
                     "error": exc.message,
@@ -1244,6 +1561,75 @@ def sweep(
 
         for context in contexts:
             local_now = now.astimezone(context["timezone"])
+            sprint_label = str(context["name"])
+            if context.get("closed"):
+                flushed: list[dict[str, Any]] = []
+                if not effective_dry_run:
+                    flushed, flush_warnings = notify.flush_due(
+                        vault,
+                        sprint=sprint_label,
+                        now=local_now,
+                        workdays=context["workdays"],
+                        holidays=context["holidays"],
+                        transport=transport,
+                        rebuild=lambda entry, sprint=sprint_label: (
+                            review_commands.rebuild_decision_notice(
+                                vault, sprint=sprint, entry=entry
+                            )
+                        ),
+                        rebuild_kinds=("review_decision",),
+                    )
+                    results.extend(flushed)
+                    warnings.extend(flush_warnings)
+                sprint_summaries.append(
+                    {
+                        "sprint": sprint_label,
+                        "reminders": 0,
+                        "closed": True,
+                        "counts": _summarise(flushed),
+                    }
+                )
+                continue
+            if not effective_dry_run:
+                # A first message a command deferred (or failed) carries its own
+                # text; deliver it before the sweep builds today's reminders.
+                flushed, flush_warnings = notify.flush_due(
+                    vault,
+                    sprint=sprint_label,
+                    now=local_now,
+                    workdays=context["workdays"],
+                    holidays=context["holidays"],
+                    transport=transport,
+                    rebuild=lambda entry, sprint=sprint_label: (
+                        review_commands.rebuild_decision_notice(
+                            vault, sprint=sprint, entry=entry
+                        )
+                    ),
+                    rebuild_kinds=("review_decision",),
+                )
+                results.extend(flushed)
+                warnings.extend(flush_warnings)
+                review_record = review_commands.load_review(
+                    review_commands.review_path(vault, sprint_label)
+                )
+                open_ids = [
+                    str(batch.get("review_id"))
+                    for batch in (review_record or {}).get("batches") or []
+                    if isinstance(batch, Mapping) and batch.get("decision") is None
+                ]
+                notify.skip_decided(
+                    vault,
+                    sprint=sprint_label,
+                    open_review_ids=open_ids,
+                    at=local_now,
+                )
+            first_notices = notify.notice_deliveries(
+                vault,
+                sprint=sprint_label,
+                kind="adhoc_consent",
+                sequence=("first", "ready"),
+                day=local_now.date(),
+            )
             carry_open = _carry_open_if_due(
                 vault,
                 context,
@@ -1261,6 +1647,7 @@ def sweep(
                 mapping=team,
                 dry_run=effective_dry_run,
             )
+            reminders = _drop_covered_nudges(reminders, first_notices)
             warnings.extend(build_warnings)
             if carry_open and carry_open.get("status") == "opened":
                 opened = {str(name) for name in carry_open.get("developers") or []}
@@ -1278,8 +1665,8 @@ def sweep(
                         if not (item.flow == "carry" and item.recipient in opened)
                     ]
                     warnings.append(
-                        f"{context['name']}: one carry message per developer per sweep; "
-                        f"suppressed {len(suppressed)} reply reminder(s)"
+                        f"{context['name']}: در هر پویش یک پیام انتقال برای هر توسعه‌دهنده؛ "
+                        f"{len(suppressed)} یادآور پاسخ کنار گذاشته شد"
                     )
             processed, sprint_warnings = _process(
                 vault,
@@ -1339,6 +1726,18 @@ def sweep(
                     "counts": _summarise(processed),
                 }
             )
+
+        # The writer is idempotent and now part of every sweep, so an accepted
+        # mid-sprint task lands minutes later instead of waiting for 00:05.
+        writes, write_warnings = tick_engine.retry_writes(
+            vault,
+            registry=registry_file,
+            now=now,
+            dry_run=effective_dry_run,
+            config_path=config_path,
+            env=source,
+        )
+        warnings.extend(write_warnings)
     finally:
         if lock is not None:
             lock.release()
@@ -1348,7 +1747,7 @@ def sweep(
         try:
             tick_engine.record_sweep(vault, now=now, result="ok")
         except (TaskError, OSError) as exc:
-            warnings.append(f"the scheduler state file was not updated ({exc})")
+            warnings.append(f"فایل وضعیت زمان‌بند به‌روز نشد ({exc})")
     data = {
         "now": _iso(now),
         "mode": state.mode,
@@ -1356,6 +1755,7 @@ def sweep(
         "sprints": sprint_summaries,
         "counts": counts,
         "results": results,
+        "writes": writes,
         "catch_up": catch_up,
     }
     if effective_dry_run:

@@ -65,15 +65,21 @@ class SprintError(Exception):
 # ── Dates and values ─────────────────────────────────────────────────────────
 
 
-def _date(value: Any, field: str) -> date:
+def _date(value: Any, field: str, *, today: date | None = None) -> date:
+    """A date argument or stored value, normalised to a Gregorian ``date``.
+
+    Person input may be ISO, slashed Gregorian, Jalali numeric, or a Persian
+    month-name date; a year-less month name resolves around ``today`` for this
+    command. Stored registry values are full ISO and pass through unchanged.
+    """
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
     try:
-        return date.fromisoformat(str(value))
-    except ValueError as exc:
-        raise SprintError(f"{field} must be YYYY-MM-DD, got {value!r}") from exc
+        return language.parse_date(str(value), today=today)
+    except TaskError as exc:
+        raise SprintError(f"{field}: {exc}") from exc
 
 
 def _iso(value: Any) -> str | None:
@@ -416,9 +422,9 @@ def _carry_vault_tasks(
 
 
 def cmd_create(args: argparse.Namespace, data: dict) -> dict:
-    start = _date(args.start, "--start")
-    end = _date(args.end, "--end")
     today = _today(args)
+    start = _date(args.start, "--start", today=today)
+    end = _date(args.end, "--end", today=today)
     method = str(getattr(args, "method", None) or DEFAULT_METHOD).lower()
     if method not in METHODS:
         raise SprintError(f"method must be one of {METHODS}, got {method!r}")
@@ -572,8 +578,8 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
             raise SprintError(
                 f"sprint {sprint['number']} is completed; its dates are historical"
             )
-        start = _date(args.start, "--start") if args.start is not None else start
-        end = _date(args.end, "--end") if args.end is not None else end
+        start = _date(args.start, "--start", today=today) if args.start is not None else start
+        end = _date(args.end, "--end", today=today) if args.end is not None else end
         if end <= start:
             raise SprintError("--end must be after --start")
         if end <= today and (args.end is not None or sprint["status"] == "planned"):
@@ -883,8 +889,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     create = subparsers.add_parser("create", parents=[common])
-    create.add_argument("--start", required=True)
-    create.add_argument("--end", required=True)
+    create.add_argument("--start", required=True, help="YYYY-MM-DD or a Jalali date")
+    create.add_argument("--end", required=True, help="YYYY-MM-DD or a Jalali date")
     create.add_argument("--name", default=None)
     create.add_argument("--goal", default=None)
     create.add_argument("--method", choices=METHODS, default=DEFAULT_METHOD)
@@ -900,8 +906,8 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--name", default=None)
     update.add_argument("--goal", default=None)
     update.add_argument("--method", choices=METHODS, default=None)
-    update.add_argument("--start", default=None)
-    update.add_argument("--end", default=None)
+    update.add_argument("--start", default=None, help="YYYY-MM-DD or a Jalali date")
+    update.add_argument("--end", default=None, help="YYYY-MM-DD or a Jalali date")
 
     subparsers.add_parser("list", parents=[common])
 

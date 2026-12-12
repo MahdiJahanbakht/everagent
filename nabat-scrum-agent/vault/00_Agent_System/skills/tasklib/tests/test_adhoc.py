@@ -74,7 +74,11 @@ class AdhocHarness(CliTestCase):
             jira["board_id"] = board
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(
-                {"sprint": {"timezone": "Asia/Tehran"}, "jira": jira}, sort_keys=False
+                {
+                    "config_version": 2,
+                    "nabat": {"sprint": {"timezone": "Asia/Tehran"}, "jira": jira},
+                },
+                sort_keys=False,
             ),
             encoding="utf-8",
         )
@@ -279,6 +283,8 @@ class ClassificationTest(AdhocHarness):
 
         self.assertEqual(payload["code"], "ADHOC_NOT_OPEN")
         self.assertEqual(payload["details"]["reason"], "before_deadline")
+        self.assertIn("؛", payload["message"])
+        self.assertIn("task add", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_a_completed_sprint_refuses_adhoc(self):
@@ -288,6 +294,7 @@ class ClassificationTest(AdhocHarness):
 
         self.assertEqual(payload["code"], "ADHOC_NOT_OPEN")
         self.assertEqual(payload["details"]["reason"], "sprint_completed")
+        self.assertIn("بسته شده است", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_creation_after_day_one_is_adhoc(self):
@@ -321,6 +328,8 @@ class ClassificationTest(AdhocHarness):
         )
 
         self.assertEqual(payload["code"], "UNAUTHORIZED")
+        self.assertIn("فقط توسعه‌دهنده", payload["message"])
+        self.assertIn("task assign", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_adhoc_requires_complete_valid_content(self):
@@ -329,6 +338,7 @@ class ClassificationTest(AdhocHarness):
         )
 
         self.assertIn(payload["code"], ("INVALID_TITLE", "INVALID_HOURS"))
+        self.assertIn("؛", payload["message"])
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
 
     def test_adhoc_dry_run_writes_and_sends_nothing(self):
@@ -339,7 +349,6 @@ class ClassificationTest(AdhocHarness):
         self.assertFalse(self.draft_path(SPRINT, DEVELOPER).exists())
         self.assertFalse(self.review_path().exists())
         self.assertFalse(self.mattermost_fixture.with_suffix(".sent.json").exists())
-
 
 class AdhocBatchTest(AdhocHarness):
     def test_adhoc_batch_has_its_own_bundle_and_keeps_the_earlier_consent(self):
@@ -377,26 +386,33 @@ class AdhocBatchTest(AdhocHarness):
             bundle["plan_version"],
         )
 
-    def test_adhoc_is_refused_while_an_earlier_batch_is_open(self):
+    def test_a_second_proposal_opens_its_own_batch(self):
         self.adhoc_ok("--no-send")
+        first = self.batch(kind="adhoc")
 
-        payload = self.payload(self.adhoc("--no-send"), 2)
+        payload = self.adhoc_ok("--no-send", now="2026-12-02T11:00:00+03:30")
 
-        self.assertEqual(payload["code"], "ALREADY_REPORTED")
-        self.assertEqual(payload["details"]["reason"], "developer_already_in_batch")
-        ids = [task["id"] for task in self.draft()["tasks"]]
-        self.assertEqual(ids, [f"{DEVELOPER}-T1"])
+        batches = [batch for batch in self.batches() if batch["kind"] == "adhoc"]
+        self.assertEqual(len(batches), 2)
+        self.assertNotEqual(batches[0]["review_id"], batches[1]["review_id"])
+        self.assertEqual(
+            [item["id"] for item in batches[1]["tasks"]], [f"{DEVELOPER}-T2"]
+        )
+        self.assertEqual(first["decision"], None)
+        self.assertEqual(payload["data"]["task_id"], f"{DEVELOPER}-T2")
 
-    def test_an_adhoc_review_dms_each_admin_and_never_posts_to_management(self):
+    def test_an_adhoc_proposal_posts_once_and_dms_each_admin(self):
         payload = self.adhoc_ok()
 
         history = json.loads(
             self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(
-            [item for item in history if item.get("channel_id") == "channel-management"],
-            [],
-        )
+        management = [
+            item for item in history if item.get("channel_id") == "channel-management"
+        ]
+        self.assertEqual(len(management), 1, management)
+        self.assertIn("پیشنهاد میان‌اسپرینت", management[0]["message"])
+        self.assertIn("ref: nabat-proposal/", management[0]["message"])
         admin_dms = [
             item for item in history if item.get("recipient") == ADMIN
         ]
@@ -412,9 +428,16 @@ class AdhocBatchTest(AdhocHarness):
         entries = [entry for entry in ledger["entries"] if entry["kind"] == "adhoc_consent"]
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["state"], "sent")
+        self.assertTrue(entries[0]["sequence"].startswith("first"))
         self.assertTrue(entries[0]["message_id"])
         self.assertEqual(payload["data"]["transport_status"], "sent")
         self.assertEqual(payload["data"]["sent"], True)
+        self.assertEqual(payload["data"]["notice"]["message_id"], "post-adhoc")
+        self.assertTrue(payload["data"]["notice"]["posted_at"])
+        self.assertEqual(payload["data"]["delivery"][ADMIN]["status"], "sent")
+        batch = self.batch(kind="adhoc")
+        self.assertEqual(batch["report"]["message_id"], "post-adhoc")
+        self.assertTrue(batch["report"]["posted_at"])
 
     def test_two_adhoc_batches_do_not_collide(self):
         self.adhoc_ok("--no-send")
@@ -483,6 +506,23 @@ class ImmediateWriteTest(AdhocHarness):
         self.assertEqual(task["jira"]["sprint_id"], "7")
         self.assertEqual(task["origin"], "ad-hoc")
         self.assertEqual(task["phase"], "mid-sprint")
+
+    def test_the_sweep_retries_the_writer(self):
+        self.registry(status="planned")
+        self.adhoc_ok("--no-send")
+        accepted = self.payload(self.accept(), 0)
+        self.assertEqual(accepted["data"]["write"]["status"], "gated")
+        self.assertEqual(self.calls(), [])
+
+        self.registry(status="active", jira_sprint_id="7")
+        sweep = self.payload(
+            self.vault_cli("scheduler", "sweep", "--now", MID_SPRINT, env=self.env()), 0
+        )
+
+        self.assertIs(sweep["ok"], True, sweep)
+        self.assertIn("jira_create_issue", [call.get("tool") for call in self.calls()])
+        self.assertEqual(self.task(f"{DEVELOPER}-T1")["state"], "written")
+        self.assertTrue(sweep["data"]["writes"])
 
     def test_accept_all_writes_an_adhoc_batch_too(self):
         self.registry(status="active", jira_sprint_id="7")
@@ -622,6 +662,344 @@ class RefinementTest(AdhocHarness):
         self.assertEqual(self.task(f"{DEVELOPER}-T1")["state"], "needs_refinement")
 
 
+class NoticeTest(AdhocHarness):
+    def test_a_commit_at_2200_posts_immediately_and_defers_only_the_dm(self):
+        payload = self.adhoc_ok(now="2026-12-02T22:00:00+03:30")
+
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        management = [
+            item for item in history if item.get("channel_id") == "channel-management"
+        ]
+        self.assertEqual(len(management), 1, management)
+        self.assertEqual(
+            [item for item in history if item.get("recipient") == ADMIN], []
+        )
+        self.assertEqual(payload["data"]["notice"]["posted_at"], "2026-12-02T22:00:00+03:30")
+        self.assertEqual(payload["data"]["notice"]["message_id"], "post-adhoc")
+        self.assertTrue(payload["data"]["notice"]["permalink"])
+        self.assertEqual(payload["data"]["delivery"][ADMIN]["status"], "queued")
+        self.assertIn("در نوبت", payload["message"])
+
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        entries = [entry for entry in ledger["entries"] if entry["kind"] == "adhoc_consent"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["state"], "pending")
+        self.assertEqual(entries[0]["due_at"], "2026-12-05T09:00:00+03:30")
+        self.assertEqual(entries[0]["deadline"], "2026-12-10T23:59:59+03:30")
+
+    def test_a_channel_failure_is_a_warning_and_still_attempts_the_dms(self):
+        self.mattermost()
+        document = json.loads(self.mattermost_fixture.read_text(encoding="utf-8"))
+        document["fail_report"] = True
+        self.mattermost_fixture.write_text(json.dumps(document), encoding="utf-8")
+
+        payload = self.adhoc_ok()
+
+        self.assertTrue(
+            any("کانال مدیریت" in warning for warning in payload["warnings"]),
+            payload["warnings"],
+        )
+        self.assertTrue(
+            any(
+                "the management report failed" in warning
+                for warning in payload["warnings"]
+            ),
+            payload["warnings"],
+        )
+        self.assertIsNone(payload["data"]["notice"]["message_id"])
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [item["recipient"] for item in history if item.get("recipient")], [ADMIN]
+        )
+        self.assertEqual(payload["data"]["delivery"][ADMIN]["status"], "sent")
+        batch = self.batch(kind="adhoc")
+        self.assertTrue(batch["report"]["post_error"])
+
+    def test_the_developer_admin_is_skipped_unless_sole_admin(self):
+        payload = self.adhoc_ok(env=self.env(MM_ADMIN_USERS=f"{ADMIN},{DEVELOPER}"))
+
+        self.assertEqual(
+            payload["data"]["delivery"][DEVELOPER]["status"], "skipped"
+        )
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        skipped = [
+            entry
+            for entry in ledger["entries"]
+            if entry["recipient"] == DEVELOPER and entry["kind"] == "adhoc_consent"
+        ]
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]["state"], "skipped")
+        self.assertEqual(skipped[0]["skip_reason"], "developer")
+
+        self.adhoc_ok(
+            now="2026-12-02T11:00:00+03:30",
+            env=self.env(MM_ADMIN_USERS=DEVELOPER),
+        )
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        developer_dms = [
+            item for item in history if item.get("recipient") == DEVELOPER
+        ]
+        self.assertTrue(developer_dms)
+
+    def test_review_show_prints_the_notified_section(self):
+        self.adhoc_ok()
+
+        payload = self.payload(
+            self.vault_cli("review", "show", "--sprint", SPRINT, env=self.env()), 0
+        )
+
+        notified = payload["data"]["notified"]
+        self.assertEqual(len(notified), 1)
+        self.assertEqual(notified[0]["channel"]["message_id"], "post-adhoc")
+        self.assertTrue(notified[0]["channel"]["posted_at"])
+        self.assertEqual(notified[0]["admins"][0]["recipient"], ADMIN)
+        self.assertEqual(notified[0]["admins"][0]["state"], "sent")
+
+    def test_no_adhoc_path_calls_transport_send_dm_directly(self):
+        import inspect
+
+        from tasklib.commands import adhoc as adhoc_module
+        from tasklib.commands import review as review_module
+
+        self.assertNotIn("send_dm(", inspect.getsource(adhoc_module))
+        for name in ("open_adhoc", "open_consented"):
+            source = inspect.getsource(getattr(review_module, name))
+            self.assertNotIn("transport.send_dm(", source, name)
+
+
+class OverloadProposalTest(AdhocHarness):
+    def _seed_full_plan(self):
+        self.ok("draft", "init", "--sprint", SPRINT, "--actor", DEVELOPER, env=self.env())
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        metadata["tasks"] = [ready_task(DEVELOPER, number=1, hours=1)]
+        metadata["planned_hours"] = 1
+        metadata["state"], metadata["state_reason"] = model.derive_state(metadata["tasks"])
+        self.write_draft(SPRINT, DEVELOPER, metadata)
+        self.ok(
+            "capacity", "compute", "--sprint", SPRINT, "--developer", DEVELOPER,
+            "--actor", DEVELOPER, env=self.env(),
+        )
+        capacity = self.draft()["capacity_hours"]
+        metadata = self.draft()
+        metadata["tasks"] = [ready_task(DEVELOPER, number=1, hours=capacity)]
+        metadata["planned_hours"] = capacity
+        metadata["state"], metadata["state_reason"] = model.derive_state(metadata["tasks"])
+        self.write_draft(SPRINT, DEVELOPER, metadata)
+        self.ok(
+            "capacity", "compute", "--sprint", SPRINT, "--developer", DEVELOPER,
+            "--actor", DEVELOPER, env=self.env(),
+        )
+        self.open_ok("--no-send", now=BEFORE_START)
+        accepted = self.payload(self.accept(), 0)
+        self.assertIs(accepted["ok"], True, accepted)
+
+    def test_overload_opens_a_paused_batch_instead_of_failing_after_the_write(self):
+        self._seed_full_plan()
+
+        payload = self.adhoc_ok()
+
+        self.assertIs(payload["ok"], True, payload)
+        self.assertTrue(payload["data"]["paused"])
+        self.assertIn("consent overload", payload["message"])
+        batch = self.batch(kind="adhoc")
+        self.assertEqual(batch["decision"], None)
+        self.assertTrue(batch["paused"])
+        self.assertEqual(batch["state"], "awaiting_consent")
+        self.assertEqual(self.task(f"{DEVELOPER}-T2")["state"], "manager_review")
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        management = [
+            item for item in history if item.get("channel_id") == "channel-management"
+        ]
+        self.assertIn("در انتظار تأیید اضافه‌بار", management[0]["message"])
+        admin_dm = next(
+            item for item in history if item.get("recipient") == ADMIN
+        )
+        self.assertIn("تأیید اضافه‌بار", admin_dm["message"])
+        self.assertIn("تصمیمی لازم نیست", admin_dm["message"])
+        self.assertNotIn("تصمیم بگیرید", admin_dm["message"])
+
+        refused = self.payload(self.accept(), 2)
+        self.assertEqual(refused["code"], "OVERLOAD_CONSENT_REQUIRED")
+
+    def test_consent_opens_the_batch_and_sends_the_ready_notice(self):
+        self._seed_full_plan()
+        self.adhoc_ok()
+        batch = self.batch(kind="adhoc")
+
+        payload = self.payload(
+            self.vault_cli(
+                "consent",
+                "overload",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                DEVELOPER,
+                "--actor",
+                DEVELOPER,
+                env=self.env(),
+            ),
+            0,
+        )
+
+        self.assertIs(payload["ok"], True, payload)
+        opened = [item for item in payload["data"]["review"]["batches"]]
+        self.assertEqual(opened[0]["review_id"], batch["review_id"])
+        self.assertFalse(self.batch(kind="adhoc")["paused"])
+        self.assertEqual(self.batch(kind="adhoc")["state"], "open")
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(
+            any(
+                "آماده تصمیم" in item.get("message", "")
+                for item in history
+                if item.get("channel_id") == "channel-management"
+            ),
+            history,
+        )
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        ready = [
+            entry
+            for entry in ledger["entries"]
+            if entry["kind"] == "adhoc_consent"
+            and str(entry["sequence"]).startswith("ready")
+        ]
+        self.assertEqual(len(ready), 1)
+        self.assertIn(ready[0]["state"], ("sent", "pending"))
+
+        accepted = self.payload(self.accept(), 0)
+        self.assertIs(accepted["ok"], True, accepted)
+        self.assertEqual(self.task(f"{DEVELOPER}-T2")["state"], "approved")
+
+
+class AcceptAllQueueTest(AdhocHarness):
+    def test_accept_all_clears_several_proposal_batches(self):
+        self.registry(status="active", jira_sprint_id="7")
+        self.adhoc_ok("--no-send")
+        self.adhoc_ok("--no-send", now="2026-12-02T11:00:00+03:30")
+
+        payload = self.payload(
+            self.vault_cli(
+                "review",
+                "accept-all",
+                "--sprint",
+                SPRINT,
+                "--admin",
+                ADMIN,
+                env=self.env(),
+            ),
+            0,
+        )
+
+        self.assertIs(payload["ok"], True, payload)
+        self.assertEqual(len(payload["data"]["results"]), 2)
+        self.assertEqual(
+            sorted(item["write"]["status"] for item in payload["data"]["results"]),
+            ["written", "written"],
+        )
+        batches = [batch for batch in self.batches() if batch["kind"] == "adhoc"]
+        self.assertEqual([batch["decision"] for batch in batches], ["accepted", "accepted"])
+
+
+class ExpireNoticeTest(AdhocHarness):
+    def test_expiry_sends_one_message_with_both_facts_and_never_writes(self):
+        self.adhoc_ok("--no-send")
+
+        payload = self.payload(self.expire("--now", "2026-12-10T09:00:00+03:30"), 0)
+
+        self.assertIs(payload["ok"], True, payload)
+        # 2026-12-10 is a Thursday: the close message waits for the next
+        # working-day slot and is then delivered by the sweep, not dropped.
+        self.assertEqual(payload["data"]["notified"][DEVELOPER], "deferred")
+        self.assertEqual(
+            payload["data"]["notices"][0]["status"], "deferred"
+        )
+        sweep = self.payload(
+            self.vault_cli(
+                "scheduler", "sweep", "--now", "2026-12-12T09:00:00+03:30", env=self.env()
+            ),
+            0,
+        )
+        self.assertIs(sweep["ok"], True, sweep)
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        notices = [item for item in history if item.get("recipient") == DEVELOPER]
+        self.assertEqual(len(notices), 1, notices)
+        message = notices[0]["message"]
+        self.assertIn("هیچ چیزی در Jira نوشته نشد", message)
+        self.assertIn("به اسپرینت بعد منتقل نشد", message)
+        self.assertIn(f"{DEVELOPER}-T1", message)
+        self.assertNotIn("consent_expired", message)
+        self.assertNotIn("دلیل", message)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_last_working_day_warning_says_consent_overload_for_a_paused_proposal(self):
+        self.registry(status="planned")
+        self.ok("draft", "init", "--sprint", SPRINT, "--actor", DEVELOPER, env=self.env())
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        metadata["tasks"] = [ready_task(DEVELOPER, number=1, hours=1)]
+        metadata["planned_hours"] = 1
+        metadata["state"], metadata["state_reason"] = model.derive_state(metadata["tasks"])
+        self.write_draft(SPRINT, DEVELOPER, metadata)
+        self.ok(
+            "capacity", "compute", "--sprint", SPRINT, "--developer", DEVELOPER,
+            "--actor", DEVELOPER, env=self.env(),
+        )
+        capacity = self.draft()["capacity_hours"]
+        metadata = self.draft()
+        metadata["tasks"] = [ready_task(DEVELOPER, number=1, hours=capacity)]
+        metadata["planned_hours"] = capacity
+        metadata["state"], metadata["state_reason"] = model.derive_state(metadata["tasks"])
+        self.write_draft(SPRINT, DEVELOPER, metadata)
+        self.ok(
+            "capacity", "compute", "--sprint", SPRINT, "--developer", DEVELOPER,
+            "--actor", DEVELOPER, env=self.env(),
+        )
+        self.open_ok("--no-send", now=BEFORE_START)
+        self.payload(self.accept(), 0)
+        self.adhoc_ok("--no-send")
+
+        sweep = self.payload(
+            self.vault_cli("scheduler", "sweep", "--now", "2026-12-09T09:00:00+03:30", env=self.env()),
+            0,
+        )
+
+        self.assertIs(sweep["ok"], True, sweep)
+        history = json.loads(
+            self.mattermost_fixture.with_suffix(".sent.json").read_text(encoding="utf-8")
+        )
+        warnings = [
+            item
+            for item in history
+            if item.get("recipient") == DEVELOPER
+            and "آخرین روز کاری" in item.get("message", "")
+        ]
+        self.assertEqual(len(warnings), 1, history)
+        self.assertIn("consent overload", warnings[0]["message"])
+        self.assertIn("2026-12-10", warnings[0]["message"])
+
+
 class ExpireTest(AdhocHarness):
     def test_undecided_adhoc_task_expires_at_close(self):
         self.adhoc_ok("--no-send")
@@ -638,6 +1016,21 @@ class ExpireTest(AdhocHarness):
         self.assertEqual(self.batch(kind="adhoc")["decision"], "expired")
         self.assertEqual(self.batch(kind="adhoc")["notes"], "consent expired at sprint close")
         self.assertEqual(self.calls(), [])
+        ledger = yaml.safe_load(
+            (
+                self.sprint_root / SPRINT / "planning" / "notifications.yaml"
+            ).read_text(encoding="utf-8")
+        )
+        notices = [
+            entry
+            for entry in ledger["entries"]
+            if entry["kind"] == "review_decision"
+            and str(entry["key"]).endswith(":expired")
+        ]
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0]["recipient"], DEVELOPER)
+        self.assertEqual(notices[0]["state"], "pending")
+        self.assertEqual(notices[0]["body"], "")
         self.assertEqual(
             [entry["action"] for entry in self.draft()["audit"] if entry["task_id"] == f"{DEVELOPER}-T1"][-1],
             "review.expired",

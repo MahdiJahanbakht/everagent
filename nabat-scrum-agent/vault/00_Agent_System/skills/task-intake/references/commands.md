@@ -7,6 +7,12 @@ Always pass `--vault /workspace/vault` unless the container provides
 logs are on stderr. Every `<sender>` below is `whoami.data.sender` from Step 0,
 never a name recalled from the conversation or copied from configuration.
 
+`<date>` accepts Gregorian ISO (`2026-12-06`), slashed Gregorian
+(`2026/12/06`), Jalali numeric (`1405/09/15`), or a month-name date (`۱۵ آذر`,
+`۱۵ آذر ۱۴۰۵`). A year-less month name resolves inside the sprint window; the
+helper stores ISO and renders the Jalali parenthetical. A two-digit year is
+refused with one clarifying question.
+
 | Intent | Command |
 |---|---|
 | Confirm who is speaking | `whoami` |
@@ -35,8 +41,9 @@ never a name recalled from the conversation or copied from configuration.
 | Discard a collecting buffer (admin) | `template reset --sprint "<Sprint name>" --admin <sender>` |
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
-| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD [--hours 4.5] [--kind full\|partial] --actor <sender>` |
-| Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date YYYY-MM-DD --actor <sender>` |
+| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date <date> [--hours 4.5\|نیم روز] [--kind full\|partial] --actor <sender>` — a day form converts at the capacity day, so نیم روز leave is 4.5h |
+| Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date <date> --actor <sender>` |
+| Declare a team off day (admin) | `capacity holiday add --sprint "<Sprint name>" --actor <admin> --date <date> --hours <9\|4.5\|نیم روز> --reason "<why>" [--today <date>]` — today or later inside the sprint; a day form converts at the capacity day |
 | Show my plan version and review gate | `plan show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Check whether review can open | `plan check --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Consent to overload | `consent overload --sprint "<Sprint name>" --developer <sender> [--note "<why>"] --actor <sender>` |
@@ -44,7 +51,8 @@ never a name recalled from the conversation or copied from configuration.
 | Accept a peer request | `request accept --sprint "<Sprint name>" --request-id <creator-Rn> --actor <sender>` |
 | Counter a peer request once | `request counter --sprint "<Sprint name>" --request-id <id> [--hours <n>] [--scope-note "<note>"] --actor <sender>` |
 | Accept the counter | `request accept-counter --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
-| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --actor <sender>` |
+| Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --reason-code capacity\|conflict\|skills\|scope_unclear\|other [--note "<private note>"] --actor <sender>` |
+| Contest a decline (creator or admin) | `request contest --sprint "<Sprint name>" --request-id <id> --reason "<why>" --actor <sender>` |
 | Ask the creator a question | `request question --sprint "<Sprint name>" --request-id <id> --question "<text>" --actor <sender>` |
 | Withdraw my request | `request withdraw --sprint "<Sprint name>" --request-id <id> [--reason "<why>"] --actor <sender>` |
 | Read one request | `request status --sprint "<Sprint name>" --request-id <id> --actor <sender>` |

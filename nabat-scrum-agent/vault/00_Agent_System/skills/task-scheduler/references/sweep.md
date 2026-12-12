@@ -32,9 +32,18 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
   reminds on Tuesday, Wednesday, and Saturday. Team holidays are skipped, not
   reminded.
 - **Pending expiry re-ask** when the Draft's one open question expired.
-- **Awaiting-consent nudges** to admins at 00:05 and 09:00 while a review batch
-  is open. The 00:05 nudge is the only message allowed outside a preferred
-  window.
+- **Awaiting-consent nudges** to admins while a review batch is decidable. A
+  sprint-start (primary) batch keeps 00:05 and 09:00; the 00:05 nudge is the
+  only message allowed outside a preferred window. A mid-sprint proposal is
+  nudged at **09:00 and 17:00 on working days only** — never at 00:05 — and a
+  batch paused on the developer's overload consent is not nudged at all. One
+  ledger row per slot means a repeated sweep never sends twice.
+- **Last-working-day expiry warning** at 09:00 (window-adjusted), one private DM
+  per developer with an undecided batch or overload-gated proposal: the items,
+  the close date, and `consent overload` when the proposal still waits on it.
+- **Deferred first notices.** A proposal notice a command wrote outside the
+  window is a `pending` ledger row carrying its exact text; the sweep delivers
+  it at the first in-window slot, and never repeats the same slot as a nudge.
 - **Day-2 escalation** at 09:00 on the second sprint day: one private DM to each
   admin separating "no submission" from "awaiting consent".
 - **Provisional-sprint nudge** to admins while Drafts target a sprint that is not
@@ -59,27 +68,51 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
   one private DM with the request and the target's current capacity snapshot.
   It is not a decision; the admin chooses override, extend once, or cancel in
   `task-approval`. A closed sprint is not escalated.
+- **Contested decline** at the first sweep after a contest: the request is
+  already `escalated` with `escalation_source: declined`, and every admin gets
+  one private DM with the request, the target's capacity snapshot, the exact
+  decline code and note (read from the target's own Draft), and the contest
+  deadline. The target is never told; nothing reaches a team channel. The
+  manager replies with `request override` (only in the `not_now` band) or
+  `request uphold`; `request extend` is refused.
+- **Contest expiry at close** as part of the close tick: a contest still open at
+  sprint close becomes `contest.outcome: expired` and the request returns to
+  `target_declined`; the creator is told and the decline keeps its band. The
+  decline's reason code and note are never rewritten.
 
 The carry-over kinds are named in the helper catalogue (`notify.CARRY_KINDS`);
 the lifecycle tick that triggers them, and the carry decision, are later
-tickets. Ad-hoc reminders are a later ticket too: the sweep must not invent a
-kind, a decision, or a carry write.
+tickets. The ad-hoc proposal kinds are `adhoc_consent` (first notice and the
+"ready to decide" notice), `awaiting_consent` (the scheduled nudge), and
+`review_expiry_warning`; the sweep must not invent a kind, a decision, or a
+carry write.
 
 ### Ad-hoc consent expiry at close
 
 An ad-hoc (mid-sprint) task that is still undecided at close is **not** written
 and **not** carried. The close tick runs `review expire --sprint <name>`, which
 cancels every undecided batch task with `consent_expired`, records the expiry,
-and leaves `jira.pending_action` empty and `carry.apply_status: none`. Expiry is
-not an approval and this skill never approves in its place. `review expire` is
-declared in `task-approval`; the 00:05 tick that calls it is a later ticket, so
-until it lands an operator runs the same command at close. `review expire` is
-idempotent: a second run returns `expired: []` and writes nothing.
+and leaves `jira.pending_action` empty and `carry.apply_status: none`. It also
+sends **one** plain private DM per developer, covering both undecided batches
+and overload-gated proposals: nothing was written to Jira and nothing was
+carried, with no blame and no reason. A close-time notice that falls outside the
+window is queued to the next working-day slot; the sweep keeps a just-closed
+sprint for a few days only to deliver it. Expiry is not an approval and this
+skill never approves in its place. `review expire` is idempotent: a second run
+returns `expired: []` and writes nothing.
+
+### The write clock
+
+The one Jira writer is retried on **every sweep** (09:00, 12:00, 17:00) as well
+as at the 00:05 tick. An accepted mid-sprint task therefore lands minutes after
+the decision, not at the next midnight. The write is idempotent; a gated sprint
+stays queued with its warning.
 
 ### Delivery rules the helper enforces
 
 - **Window-first.** A reminder is delivered at the first sweep at/after its
-  logical due time, inside `preferred_dm_hours`, on a working day. Non-working
+  logical due time, inside `preferred_dm_hours` (default 07:00–20:00), on a
+  working day. Non-working
   due dates roll to 09:00 the next working day.
 - **Never late.** A reminder whose own deadline passed is recorded as
   `skipped: deadline_passed` and is not sent.

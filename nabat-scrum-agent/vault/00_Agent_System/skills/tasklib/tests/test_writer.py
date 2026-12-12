@@ -63,7 +63,10 @@ class WriterHarness(CliTestCase):
         if cancel_status:
             jira["cancel_status"] = cancel_status
         (self.root / "config.yaml").write_text(
-            yaml.safe_dump({"jira": jira}, sort_keys=False), encoding="utf-8"
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"jira": jira}}, sort_keys=False
+            ),
+            encoding="utf-8",
         )
 
     def fixture(self, issues=None, sprints=None, **overrides):
@@ -998,7 +1001,7 @@ class PartialDeliverableTest(WriterHarness):
         task = self.draft()["tasks"][0]
         self.assertEqual(task["state"], "written")
         self.assertEqual(task["jira"]["overview_sync"], "pending")
-        self.assertTrue(any("overview" in warning for warning in payload["warnings"]))
+        self.assertTrue(any("نمای کلی" in warning for warning in payload["warnings"]))
 
 
 class TransportShapeTest(unittest.TestCase):

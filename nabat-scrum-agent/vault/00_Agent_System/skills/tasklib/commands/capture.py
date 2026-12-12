@@ -42,7 +42,8 @@ def assert_scrum(vault: Path, name: str) -> None:
     method = _sprint_method(vault, name)
     if method is not None and method != "scrum":
         raise TaskError(
-            f"sprint {name!r} uses the {method} method; the task flow only plans Scrum sprints",
+            f"اسپرینت `{name}` به روش `{method}` است؛ جریان تسک فقط اسپرینت Scrum را "
+            "برنامه ریزی می کند",
             code="SPRINT_NOT_SCRUM",
             details={"sprint": name, "method": method},
         )
@@ -61,8 +62,8 @@ def sprint_for_capture(
                 number = sprint.get("number")
                 if method != "scrum":
                     raise TaskError(
-                        f"sprint {value!r} uses the {method} method; the task flow only "
-                        "plans Scrum sprints",
+                        f"اسپرینت `{value}` به روش `{method}` است؛ جریان تسک فقط "
+                        "اسپرینت Scrum را برنامه ریزی می کند",
                         code="SPRINT_NOT_SCRUM",
                         details={"sprint": value, "method": method},
                     )
@@ -79,8 +80,8 @@ def sprint_for_capture(
         if not provisional:
             candidates = [str(sprint.get("name")) for sprint in sprints if sprint.get("name")]
             raise TaskError(
-                f"sprint {value!r} is not in the registry; choose one of the candidates "
-                "or pass --provisional",
+                f"اسپرینت `{value}` در رجیستری نیست؛ یکی از گزینه ها را بفرستید یا "
+                "`--provisional` را اضافه کنید",
                 code="UNKNOWN_SPRINT",
                 details={"sprint": value, "candidates": candidates},
             )
@@ -112,8 +113,8 @@ def resolve_assignee(
         if not name:
             candidates = draft_commands._candidate_names(mapping, str(raw))
             raise TaskError(
-                f"I can't find {raw!r} in the team mapping"
-                + (f"; did you mean {', '.join(candidates)}?" if candidates else ""),
+                f"`{raw}` در `team-mapping.yaml` نیست"
+                + (f"؛ منظورتان {', '.join(candidates)} بود؟" if candidates else "؛ نام کاربری را بررسی کنید"),
                 code="UNKNOWN_ASSIGNEE",
                 details={
                     "assignee": str(raw),
@@ -123,8 +124,8 @@ def resolve_assignee(
             )
     if name != developer:
         raise TaskError(
-            f"{name!r} is another developer; this Draft can only hold tasks assigned to "
-            f"{developer!r}. Cross-developer work arrives as a peer request in a later ticket.",
+            f"`{name}` توسعه دهنده دیگری است؛ این پیش نویس فقط تسک های سپرده شده به "
+            f"`{developer}` را نگه می دارد. کار بین توسعه دهندگان با درخواست همتا می آید.",
             code="INVALID_VALUE",
             details={
                 "field": "assignee",
@@ -337,7 +338,7 @@ def validate_and_save(path: Path, metadata: dict[str, Any]) -> None:
     if not report.valid:
         first = report.errors[0]
         raise TaskError(
-            f"the intake command would write an invalid Draft: {first.message}",
+            f"این تغییر پیش نویس را نامعتبر می ساخت و چیزی نوشته نشد؛ {first.message}",
             code="DRAFT_INVALID",
             details={"path": str(path), **report.to_data()},
         )
@@ -350,7 +351,7 @@ def check_base_revision(
     current = metadata.get("revision")
     if base_revision is not None and base_revision != current:
         raise TaskError(
-            "the Draft changed since you read it; re-read it and retry",
+            "پیش نویس پس از خواندن شما تغییر کرده است؛ آن را دوباره بخوانید و تکرار کنید",
             code="STALE_REVISION",
             details={
                 "path": str(path),

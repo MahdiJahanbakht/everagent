@@ -14,8 +14,11 @@ Read with:
 The flow is behind `01_Sprints/.task-feature.yaml` with `mode: off | dry_run |
 live`. The switch is **fail-closed**: missing, unreadable, or unknown reads as
 `off`. Only an admin in `MM_ADMIN_USERS` may change it, and every change is
-audited. Removing the two cron jobs remains the emergency stop independent of
-the switch.
+audited. Removing every managed cron job (four today, all declared in
+`nabat.schedules`) remains the emergency stop independent of the switch.
+
+The collaboration policy v2 slices (S0–S18, spec #66) are in this runbook's
+§12 (command and config inventory) and §13 (rollout status).
 
 ---
 
@@ -48,6 +51,10 @@ applies: no admin approves their own review batch, peer request, or fault.
    contracts).
 5. `./verify.sh --section tasks` reports **0 failed** in the worktree and,
    after deploy, inside the container.
+6. `./verify.sh --section config` and `./verify.sh --section policy` report
+   **0 failed**: `config check` is clean, `cron reconcile --dry-run` plans zero
+   changes, `TZ` equals `nabat.sprint.timezone`, and the v2 structural tests
+   are green.
 
 ---
 
@@ -111,7 +118,9 @@ Check before announcing: `feature guard --sprint "<Sprint>"` must report
 - [ ] Confirm the image build ran both unit discover targets (tasklib and
       sprint-lifecycle) after copying the vault.
 - [ ] Confirm `01_Sprints/.task-feature.yaml` reads `mode: off` (or is absent).
-- [ ] Confirm both cron jobs are registered and are no-ops while `off`.
+- [ ] Confirm every managed cron job (`nabat.schedules`: nightly audit, daily
+      report, lifecycle tick, reminder sweep) is registered and a no-op while
+      `off`; `cron reconcile --dry-run` plans zero changes.
 - [ ] Run `docker compose exec -T nabat-scrum-agent /app/verify.sh` and record
       `Results: … 0 failed`. The `tasks` section must include green unit suites,
       `templates verify --all --strict`, the single-writer check, the
@@ -215,7 +224,7 @@ Unknown or unreadable switch contents must also read `off` (the `verify.sh`
 tasks section probes this in a temp vault).
 
 The emergency stop that does not depend on the switch is still: remove or
-disable both cron jobs, then set `off`.
+disable every managed cron job, then set `off`.
 
 ---
 
@@ -261,7 +270,9 @@ explicit admin decision to keep retrying.
        python3 …/task-approval/helper.py feature mode --mode off \
          --actor <admin> --reason "<trigger>"
 
-   Then remove or disable both cron jobs so no tick or sweep is attempted.
+   Then remove or disable every managed cron job so no tick or sweep is
+   attempted. A later container start runs `cron reconcile` again, so keep the
+   switch `off` until the fix is ready.
 2. **Freeze the vault.** Commit whatever the helper already wrote and push it,
    then tag: `git tag rollback-<date>-<trigger> && git push origin <tag>`.
    The tag is the restore point.
@@ -398,9 +409,125 @@ These are recorded so they are not silently ignored; none blocks the rollout.
   set); the internal modules are now `template_ingest.py` and
   `template_verify.py` so the code is unambiguous. The CLI verbs were not
   renamed because they are the documented user surface.
-- **Duplicated cron strings.** The 09/12/17 sweep string appears in
-  `config.yaml`, `capabilities.md`, and the manifest as documentation pointers;
-  the runtime entry point is the only executor. Centralising it is a follow-up.
-- **Inert documentation-only config.** The `schedules.task-sweep` block and the
-  RBAC allowlists are marked `documentation_only`; they never grant authority.
-  Replacing them with generated docs is a follow-up.
+- **Cron strings are centralised (closed in v2).** `nabat.schedules` is the only
+  definition, skill frontmatter carries `schedule: config`, and
+  `cron reconcile` owns the jobs. `verify.sh --section config` fails on drift,
+  so the follow-up to deduplicate the 09/12/17 string is retired.
+- **Documentation-only config is deleted (closed in v2).** The inert
+  `gateway.mattermost` block and the five documentation-only keys are gone;
+  `config check` validates the one `nabat:` schema and the README reference is
+  generated. No config list grants authority; `MM_ADMIN_USERS` does.
+
+---
+
+## 12. Command and config inventory (collaboration policy v2)
+
+The authoritative flags are in the owning skill's reference; this table is the
+operator's map of what v2 added or re-aimed. Every command returns one JSON
+envelope with `reader` beside `code`.
+
+| Command | Owner | Mode | What it does |
+|---|---|---|---|
+| `config check [--json]` | `task-approval` | read-only | Validate the deployed `config.yaml` against the one schema and print every effective value, source and reload class. `--json` adds the raw `nabat:` document. Unknown, mistyped, out-of-range or embedded-placeholder keys fail closed and name the key; a v1 file is read with a deprecation warning. |
+| `cron reconcile [--dry-run]` | `task-scheduler` / entrypoint | mutating unless `--dry-run` | Make the managed Hermes jobs match `nabat.schedules`: create, edit in place, or remove only what a previous reconcile recorded. `--dry-run` prints the plan and writes nothing. Runs on container start; a schedule change needs a recreate. |
+| `request decline --reason-code <capacity\|conflict\|skills\|scope_unclear\|other> [--note "<private>"]` | `task-intake` (target) | mutating | Terminal decline. The exact code and note go only to the target's `peer_declines[]`; the creator sees the coarse band and a one-working-day `contest_deadline`. A missing catalogue code is `REQUEST_DECLINE_REASON_REQUIRED`. |
+| `request contest --reason "<why>"` | `task-intake` (creator or admin) | mutating | Inside the one-day window, reopen the decline as an escalation with `escalation_source: declined`; outside it, `REQUEST_CONTEST_WINDOW_CLOSED`. |
+| `request uphold --admin <admin> --reason "<why>"` | `task-approval` | mutating | Finalise the contested decline. `request override` remains available only in the allowed bands (never `wrong_ask`) and marks `override_after_decline`. |
+| `metrics digest [--sprint <name>] [--actor scheduler] [--now <ISO>] [--dry-run]` | `task-scheduler` | mutating (posts) | Render and post the totals-only town-square digest from a fixed Persian template. Skips a non-working day, an empty or unchanged sprint, and a team below three active developers. A channel failure writes a ledger row, DMs the admins, and is retried; `TEAM_CHANNEL_UNAVAILABLE` is operator text, never a team post. |
+
+### Config keys
+
+| Key | Value | Read by / reload | Note |
+|---|---|---|---|
+| `config_version: 2` | `2` | artifact schema gate | Not a knob. A v1 file is read with a warning; a conflicting `nabat` twin is refused. |
+| `nabat.schedules.<job>.{job,cron,skill,prompt}` | four jobs | `tasklib.cron` / restart | The only cron definition. Jobs: `nightly-audit` (`0 20 * * *`), `daily-report` (`0 12 * * *`), `sprint-lifecycle-tick` (`5 0 * * *`), `task-sweep` (`0 9,12,17 * * *`). |
+| `nabat.capacity.estimate_hours_per_day` | `8` | `tasklib.intake` / next sprint | Hours a day unit means at intake; a positive 0.5 multiple no greater than `hours_per_day`. Day and half-day are input units only; no artifact stores a day. |
+| `nabat.metrics.digest_hour` | `12` | `tasklib.metrics` / live | Local hour (0–23) at or after which the daily team digest may fire. |
+| `nabat.sprint.timezone` | `Asia/Tehran` | `tasklib.tick` / restart | Must equal the container `TZ`; `verify.sh --section config` fails otherwise. |
+
+The full key list, types, defaults and reload classes are generated in the
+README's configuration reference from `tasklib/config_schema.py`.
+
+Team off days are not a config key: they live in
+`01_Sprints/<sprint>/planning/calendar.yaml`. An admin declares one with
+`capacity holiday add` (today or later, a working day inside the sprint window,
+hours up to the capacity day, and a reason); a developer's own leave still uses
+`capacity declare` / `capacity remove` (ADR 0003). A duplicate date is a no-op
+warning, and the next `capacity compute` reads the calendar so no estimate is
+rewritten.
+
+### Records, envelope and ledger
+
+- **Envelope:** `reader` (`person` | `operator` | `agent`) beside `code`, plus
+  `data.notice` / `data.notices` / `data.developer_message` where a command
+  returns copy.
+- **Records:** the self-consent mark, the self-decision mark plus
+  `conflict_roles`, the decline block (`reason_band`, `contest_deadline`,
+  `appealable`), `peer_declines[]` in the target's Draft only, and
+  `override_after_decline`.
+- **Ledger kinds:** `review_decision`, `review_expiry_warning`, `adhoc_consent`,
+  alongside the existing reminder and carry kinds. One ledger row per notice;
+  a deferred or crash-recovered row is rebuilt from the record, never re-sent
+  blind.
+
+---
+
+## 13. Rollout status — collaboration policy v2 (S18 close-out)
+
+What shipped on the integration branch (S0–S18, spec #66):
+
+| Slice | Shipped |
+|---|---|
+| S0 | ADR 0002/0003, glossary terms (estimate day, capacity day, half day, sprint calendar, team off day, decline, contest, self-decision, decision notice, town square, team digest, series point) |
+| S1+S2 | One `nabat:` schema, `config check`, generated reference with a drift test, `nabat.schedules`, `cron reconcile`, `verify.sh --section config` (TZ equality + zero cron drift) |
+| S3 | `reader` on every concrete failure and in the envelope; ADR 0004 |
+| S4 | `language.failure` voice helper, four person exemplars, Jalali input and display |
+| S5 | Estimate day and half day converted to hours at intake |
+| S6 | Self-consent on own work and self-decision on a peer request; ADR 0005 |
+| S7+S8 | Banded decline, private `peer_declines[]`, contest, uphold and the refusal ledger |
+| S9+S10 | Mid-sprint first notice at commit; ledgered nudges and review-expiry DMs |
+| S11 | One ledgered Persian DM per review decision (accept, edit, send-back, cancel) |
+| S12+S13 | Town-square team totals above the floor, leadership digest, append-only per-person series |
+| S14–S17 | Persian sweep of intake, review, peer/carry/reminders, metrics/faults; one vault-commit helper; Persian artifact templates |
+| S18 | This close-out: regenerated config reference, runbook inventory, `verify.sh --section policy`, backlog status, rollout record. The person-reader AST test now covers every runtime module; the 34 literals the sweep allowlist had left in `capture`, `consent`, `dedup`, `pending`, `submit`, `template_ingest` and `write` are Persian. Copy only — no command, code, record or config changed |
+
+Proof used for this record: `run_offline_gate.sh` green (tasklib and
+sprint-lifecycle suites, `templates verify --all --strict`), `verify.sh
+--self-test` green, `test_cutover_docs::BacklogTest` green, and the five D9
+structural tests runnable as `verify.sh --section policy`.
+
+### Known gaps filed as #87
+
+1. **Merged-MR source.** The leadership digest and the series carry a
+   `merged_mrs` field, but production never supplies a count: no GitLab MR read
+   exists outside tests. The field renders `—` until a source and window are
+   decided (#87, question 1).
+2. **Two deployment-level vault commits are outside the D9 helper.** The vault
+   auto-scaffold in `entrypoint.sh` and the Keycloak team-mapping sync in
+   `sync_keycloak_team.py` compose English operational subjects, and the fixed
+   five-subject vocabulary has no matching kind. They stay as they are until
+   #87 (question 2) decides a sixth subject or declares them out of D9's scope.
+
+Neither gap blocks the rollout; both are recorded rather than decided in code,
+per the backlog's "when a slice is wrong" rule.
+
+### Deployment step that follows the PR merge
+
+This slice changes `verify.sh`, `vault/` content and repo docs, so the image and
+the live vault both move:
+
+1. Squash-merge the PR to `main` and push; confirm `main` matches `origin/main`.
+2. Commit the vault content as `hermes` and push `nabat/nabat-knowledge`
+   (`GLOSSARY.md`, `backlog.md`, `capabilities.md`, the changed `SKILL.md`
+   files). The commit subject is Persian; no fixed helper kind covers a
+   close-out, which is gap 2 above. Mirror the tracked files back into
+   `nabat-scrum-agent/vault/` and confirm the diff shows only runtime-only files.
+3. Rebuild the image (`docker compose build`) and recreate the container
+   (`docker compose up -d --force-recreate`), at least a minute after any prior
+   recreate. A schedule or config change is not live until this recreate.
+4. Run `docker compose exec -T nabat-scrum-agent /app/verify.sh` and record
+   `0 failed`. Then run, in the container: `config check --json`, `cron
+   reconcile --dry-run` (zero planned changes), and `verify.sh --section config`
+   / `--section policy`.
+5. Keep `mode: live` and the cutover number unchanged. Do not backfill, rewrite
+   history, or translate closed artifacts. The two #87 gaps stay open.

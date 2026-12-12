@@ -59,7 +59,7 @@ class CarryHarness(CliTestCase):
     # ── Fixtures ────────────────────────────────────────────────────────────
 
     def write_root_config(self):
-        data = {"sprint": {"timezone": "Asia/Tehran"}}
+        data = {"config_version": 2, "nabat": {"sprint": {"timezone": "Asia/Tehran"}}}
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
         )
@@ -316,9 +316,9 @@ class CarryHarness(CliTestCase):
 class CarryOpenTest(CarryHarness):
     def test_carry_reminder_kinds_are_catalogued(self):
         for kind, due, audience in (
-            ("carry_open", "09:00 on the second-to-last working day", "developer"),
-            ("carry_reply", "09:00 on the last working day", "developer"),
-            ("carry_decision_open", "09:00 on the last working day", "admin"),
+            ("carry_open", "09:00 در دومین روز کاری مانده به پایان", "developer"),
+            ("carry_reply", "09:00 در آخرین روز کاری", "developer"),
+            ("carry_decision_open", "09:00 در آخرین روز کاری", "admin"),
         ):
             self.assertIn(kind, notify.CATALOGUE)
             self.assertEqual(notify.CATALOGUE[kind]["flow"], "carry")
@@ -661,7 +661,7 @@ class CarryProposalTest(CarryHarness):
     def test_ambiguity_and_invalid_values_are_refused(self):
         payload = self.payload(self.collect(DEVELOPER, "remain 3 reduced"), 2)
         self.assertEqual(payload["code"], "CARRY_REPLY_INVALID")
-        self.assertIn("task", " ".join(payload["details"].get("errors") or []).lower())
+        self.assertIn("تسک", " ".join(payload["details"].get("errors") or []))
 
         no_task = self.payload(
             self.collect(DEVELOPER, "jane.doe-T9: remain 3 reduced"), 2
@@ -920,7 +920,7 @@ class CarrySweepTest(CarryHarness):
             admin_messages,
         )
 
-    def test_a_deferred_window_writes_no_ledger_entry_and_sends_no_dm(self):
+    def test_a_deferred_window_writes_a_pending_row_and_sends_no_dm_yet(self):
         self.write_team_mapping(
             [
                 {
@@ -954,10 +954,15 @@ class CarrySweepTest(CarryHarness):
         ]
         self.assertEqual(len(admin_entries), 1)
         self.assertEqual(admin_entries[0]["state"], "sent")
-        self.assertEqual(
-            [entry for entry in self.ledger_entries("carry_open") if entry["recipient"] == DEVELOPER],
-            [],
-        )
+        developer_entries = [
+            entry
+            for entry in self.ledger_entries("carry_open")
+            if entry["recipient"] == DEVELOPER
+        ]
+        self.assertEqual(len(developer_entries), 1)
+        self.assertEqual(developer_entries[0]["state"], "pending")
+        self.assertTrue(developer_entries[0]["body"])
+        self.assertTrue(developer_entries[0]["due_at"])
 
         self.sweep_ok("2026-12-01T10:00:00+03:30")
         developer_dms = self.dms()

@@ -55,6 +55,14 @@ class Manifest:
     def exit_code(self, name: str) -> int:
         return int(self.code(name)["exit_code"])
 
+    def readers(self) -> tuple[str, ...]:
+        """The declared reader vocabulary, in the manifest's order."""
+        return tuple(self.raw.get("readers") or ())
+
+    def reader(self, name: str) -> str | None:
+        """The audience a code is for: ``person``, ``operator`` or ``agent``."""
+        return self.code(name).get("reader")
+
     def is_ok(self, name: str) -> bool:
         return bool(self.code(name)["ok"])
 

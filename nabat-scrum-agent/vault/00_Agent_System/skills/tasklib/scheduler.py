@@ -19,12 +19,17 @@ from typing import Any, Iterable, Mapping, Sequence
 from . import capacity as capacity_module
 
 WEEKDAYS = capacity_module.WEEKDAYS
-DEFAULT_WINDOW = "09:00-17:00"
+DEFAULT_WINDOW = "07:00-20:00"
 INTAKE_TIME = time(9, 0)
 NEXT_DAY_TIME = time(9, 0)
 MORNING_SLOT = time(9, 0)
+NOON_SLOT = time(12, 0)
+EVENING_SLOT = time(17, 0)
 MIDNIGHT_SLOT = time(0, 5)
 DEFAULT_DEADLINE_TIME = time(23, 59, 59)
+# The moments the scheduler sweep actually runs. A deferred message is due at
+# the first of these that falls inside the recipient's window on a working day.
+SEND_SLOTS = (MORNING_SLOT, NOON_SLOT, EVENING_SLOT)
 
 _DATE_FORMAT = "%Y-%m-%d"
 
@@ -117,7 +122,7 @@ def parse_window(value: Any) -> tuple[time, time] | None:
 
 
 def preferred_window(entry: Mapping[str, Any] | None) -> str:
-    """The recipient's window, falling back to 09:00–17:00 when unusable."""
+    """The recipient's window, falling back to 07:00–20:00 when unusable."""
     if isinstance(entry, Mapping):
         text = str(entry.get("preferred_dm_hours") or "").strip()
         if parse_window(text) is not None:
@@ -145,6 +150,68 @@ def window_contains(window: str, moment: datetime) -> bool:
 def delivery_day(day: date, *, workdays: Sequence[str], holidays: Iterable[date] = ()) -> date:
     """A due date on a non-working day rolls to the next working day."""
     return next_working_date(day, workdays=workdays, holidays=holidays)
+
+
+def next_delivery_moment(
+    now: datetime,
+    window: str,
+    *,
+    workdays: Sequence[str],
+    holidays: Iterable[date] = (),
+    slots: Sequence[time] = SEND_SLOTS,
+) -> datetime:
+    """The first sweep moment inside ``window`` on a working day after ``now``.
+
+    A deferred message is never dropped: it is due at the next moment the sweep
+    can deliver it, so the envelope can name a real slot instead of a guess.
+    """
+    parsed = parse_window(window) or parse_window(DEFAULT_WINDOW)
+    assert parsed is not None
+    start, end = parsed
+    holiday_set = set(holidays)
+    day = now.date()
+    for _ in range(370):
+        if is_working_day(day, workdays=workdays, holidays=holiday_set):
+            for slot in sorted(slots):
+                if not (start <= slot <= end):
+                    continue
+                moment = datetime.combine(day, slot, tzinfo=now.tzinfo)
+                if moment > now:
+                    return moment
+        day += timedelta(days=1)
+    raise ValueError("no delivery slot found within a year; check capacity.workdays")
+
+
+def working_days_elapsed(
+    opened: datetime,
+    now: datetime,
+    *,
+    workdays: Sequence[str],
+    holidays: Iterable[date] = (),
+) -> int:
+    """Working dates strictly after ``opened``'s date up to ``now``'s date."""
+    count = 0
+    holiday_set = set(holidays)
+    day = opened.date() + timedelta(days=1)
+    while day <= now.date():
+        if is_working_day(day, workdays=workdays, holidays=holiday_set):
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
+def previous_working_date(
+    day: date, *, workdays: Sequence[str], holidays: Iterable[date] = ()
+) -> date:
+    """``day`` when it is a working day, else the last working day before it."""
+    holiday_set = set(holidays)
+    names = {str(name).lower() for name in workdays} or set(WEEKDAYS)
+    current = day
+    for _ in range(370):
+        if WEEKDAYS[current.weekday()] in names and current not in holiday_set:
+            return current
+        current -= timedelta(days=1)
+    raise ValueError("no working day found within a year; check capacity.workdays")
 
 
 def parse_now(value: str | None, timezone: Any) -> datetime:

@@ -26,7 +26,10 @@ class InvalidConfigTest(CliTestCase):
         self.write_registry()
         self.make_live()
         (self.root / "config.yaml").write_text(
-            yaml.safe_dump({"capacity": "not-a-mapping"}, sort_keys=False),
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"capacity": "not-a-mapping"}},
+                sort_keys=False,
+            ),
             encoding="utf-8",
         )
         self.ok("draft", "init", "--sprint", SPRINT, "--actor", DEVELOPER)

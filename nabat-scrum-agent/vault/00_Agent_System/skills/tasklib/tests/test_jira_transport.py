@@ -325,6 +325,7 @@ class CliTestCase(unittest.TestCase):
         self.assertEqual(list(payload), ENVELOPE_FIELDS)
         self.assertIs(payload["ok"], True)
         self.assertIsNone(payload["code"])
+        self.assertIsNone(payload["reader"])
         self.assertEqual(payload["data"]["total"], 1)
         self.assertEqual(payload["data"]["issues"][0]["key"], "NAB-42")
         self.assertEqual(session.calls[-1]["json"]["params"]["arguments"]["limit"], 5)
@@ -353,6 +354,8 @@ class CliTestCase(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIs(payload["ok"], False)
         self.assertEqual(payload["code"], "search_unavailable")
+        # A provider sentinel, not a manifest code: the class declares the reader.
+        self.assertEqual(payload["reader"], "operator")
         self.assertNotIn(TOKEN, json.dumps(payload))
 
 

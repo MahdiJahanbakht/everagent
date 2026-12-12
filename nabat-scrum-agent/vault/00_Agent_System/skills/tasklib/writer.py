@@ -263,19 +263,12 @@ class SprintContext:
 
 
 def load_config(vault: Path, config_path: str | Path | None = None) -> WriterConfig:
-    """Read only the Jira block and the Jira logins; absent means unconfigured."""
+    """Read ``nabat.jira`` plus the Jira logins; absent means unconfigured."""
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault), config_path)
-
-    jira = raw.get("jira") if isinstance(raw.get("jira"), Mapping) else {}
-    keys_value = jira.get("project_keys")
-    if isinstance(keys_value, str):
-        keys = tuple(part.strip() for part in keys_value.split(",") if part.strip())
-    elif isinstance(keys_value, (list, tuple)):
-        keys = tuple(str(part).strip() for part in keys_value if str(part).strip())
-    else:
-        keys = ()
+    effective = configfile.load_effective(Path(vault), config_path)
+    keys = tuple(str(part).strip() for part in (effective.get("jira.project_keys") or ())
+                 if str(part).strip())
 
     def _text(value: Any) -> str | None:
         if not isinstance(value, str):
@@ -285,11 +278,11 @@ def load_config(vault: Path, config_path: str | Path | None = None) -> WriterCon
 
     return WriterConfig(
         project_keys=keys,
-        service_username=_text(jira.get("service_username")),
-        board_id=_text(jira.get("board_id") or jira.get("board")),
-        board_name=_text(jira.get("board_name")),
-        board_aliases=_text(jira.get("board_aliases")),
-        cancel_status=_text(jira.get("cancel_status")),
+        service_username=_text(effective.get("jira.service_username")),
+        board_id=_text(effective.get("jira.board_id")),
+        board_name=_text(effective.get("jira.board_name")),
+        board_aliases=_text(effective.get("jira.board_aliases")),
+        cancel_status=_text(effective.get("jira.cancel_status")),
         jira_logins=_team_logins(Path(vault)),
     )
 
@@ -332,7 +325,10 @@ def sprint_context(vault: Path, sprint: str) -> SprintContext:
     sprints = draft_commands._registry_sprints(Path(vault))
     if sprints is None:
         raise WriterError(
-            "the sprint registry does not exist; the writer needs a registered sprint",
+            language.failure(
+                "دفتر رجیستری اسپرینت وجود ندارد؛ نویسنده به اسپرینت ثبت‌شده نیاز دارد",
+                "از ادمین بخواهید اسپرینت را ثبت کند و دوباره بزنید",
+            ),
             code="UNKNOWN_SPRINT",
             details={"sprint": wanted, "reason": "registry_missing"},
         )
@@ -347,7 +343,10 @@ def sprint_context(vault: Path, sprint: str) -> SprintContext:
             break
     if match is None:
         raise WriterError(
-            f"sprint {wanted!r} is not in the registry",
+            language.failure(
+                f"اسپرینت `{wanted}` در رجیستری نیست",
+                "نام اسپرینت را بررسی کنید یا از ادمین بخواهید آن را ثبت کند",
+            ),
             code="UNKNOWN_SPRINT",
             details={
                 "sprint": wanted,
@@ -377,6 +376,8 @@ def sprint_context(vault: Path, sprint: str) -> SprintContext:
 
 class WriterError(TaskError):
     """A handled writer refusal that the command may relay as an envelope."""
+
+    reader = "person"
 
     def __init__(
         self,
@@ -2100,22 +2101,27 @@ def _finish_failure(
         stuck=stuck,
         notifications=notifications,
         deliverables=dict(deliverables),
-        warnings=[f"the Jira {work.action or 'write'} failed ({error_class}); {_retry_hint(error_class)}"],
+        warnings=[
+            language.failure(
+                f"نوشتن `{work.action or 'write'}` در Jira انجام نشد (`{error_class}`)",
+                _retry_hint(error_class),
+            )
+        ],
     )
 
 
 def _retry_hint(error_class: str) -> str:
     if error_class == PERMISSION:
-        return "the endpoint is gated until the permission is fixed; the next run probes it"
+        return "دسترسی Jira تا رفع مشکل مسدود است؛ اجرای بعدی دوباره بررسی می‌کند"
     if error_class in RETRYABLE_CLASSES:
-        return "the task stays approved for the next tick"
+        return "تسک برای تیک بعدی در وضعیت تأییدشده می‌ماند"
     if error_class == VALIDATION:
-        return "fix the content or the Jira configuration; it is not retried automatically"
+        return "محتوا یا پیکربندی Jira را اصلاح کنید؛ خودکار دوباره تلاش نمی‌شود"
     if error_class == NOT_FOUND:
-        return "the update target is missing; no replacement is ever created"
+        return "هدف به‌روزرسانی وجود ندارد؛ جایگزینی ساخته نمی‌شود"
     if error_class == CONFLICT:
-        return "escalate the conflict; no write was made"
-    return "retry only the missing part"
+        return "تضاد را به ادمین بگویید؛ هیچ نوشتنی انجام نشد"
+    return "فقط بخش ناموفق را دوباره تلاش کنید"
 
 
 def _create_with_retry(
@@ -2901,7 +2907,7 @@ def write_task(
             error_class=TRANSIENT,
             notifications=notifications,
             deliverables=deliverables,
-            warnings=["the Jira read-back was unavailable; verification is pending"],
+            warnings=["خواندن دوباره Jira ممکن نشد؛ بررسی در اجرای بعدی انجام می‌شود"],
         )
 
     if mismatched:
@@ -2963,7 +2969,7 @@ def write_task(
                 ),
                 deliverables=deliverables,
                 warnings=[
-                    "the read-back mismatched and could not be corrected: "
+                    "خواندن دوباره Jira با مقدار نوشته‌شده نمی‌خواند و اصلاح نشد: "
                     + ", ".join(remaining)
                 ],
             )
@@ -3040,21 +3046,23 @@ def write_task(
                 kind="jira_write_recovered",
                 task=task,
                 deliverables=deliverables,
-                detail="a previous failure recovered",
+                detail="خطای قبلی برطرف شد",
             )
         ]
     else:
         notifications = []
     if not draft_saved:
         jira["draft_sync"] = "failed"
-        warnings.append("Jira succeeded but the Draft write failed; the next run recovers by marker")
+        warnings.append(
+            "نوشتن در Jira انجام شد اما پیش‌نویس ذخیره نشد؛ اجرای بعدی با نشانگر بازیابی می‌کند"
+        )
 
     try:
         update_overview(vault, sprint_name=sprint.name, task=task, key=str(key))
     except OSError:
         jira["overview_sync"] = "pending"
         deliverables["overview"] = "pending"
-        warnings.append("Jira succeeded but the sprint overview update failed")
+        warnings.append("نوشتن در Jira انجام شد اما به‌روزرسانی نمای کلی اسپرینت انجام نشد")
         _persist_safe(persist)
         notifications.extend(
             _failure_notifications(

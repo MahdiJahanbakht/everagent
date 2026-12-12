@@ -29,8 +29,8 @@ import yaml
 
 from . import (
     atomic,
-    capacity as capacity_engine,
     carry as carry_engine,
+    configfile,
     feature,
     language,
     locking,
@@ -40,8 +40,8 @@ from . import (
     writer,
 )
 from .model import iso_moment as _iso
-from .commands import capacity as capacity_commands
 from .commands import carry as carry_commands
+from .commands import peer as peer_commands
 from .commands import review as review_commands
 from .commands import write as write_commands
 from .errors import LockTimeout, TaskError
@@ -139,37 +139,11 @@ def is_stale(state: Mapping[str, Any], now: datetime) -> bool:
 def sprint_timezone(vault: Path, config_path: str | None) -> Any:
     from zoneinfo import ZoneInfo
 
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    name = capacity_commands._timezone(Path(vault), None, config_file)
-    return ZoneInfo(name)
+    return ZoneInfo(timezone_name(vault, config_path))
 
 
 def timezone_name(vault: Path, config_path: str | None) -> str:
-    from zoneinfo import ZoneInfo
-
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    name = capacity_commands._timezone(Path(vault), None, config_file)
-    ZoneInfo(name)  # fail early on an unknown zone, like the registry helper
-    return name
-
-
-def registry_path(vault: Path, config_path: str | None = None, override: str | None = None) -> Path:
-    if override:
-        return Path(override)
-    config_file = capacity_engine.resolve_config_path(Path(vault), config_path)
-    configured = None
-    if config_file is not None and Path(config_file).is_file():
-        try:
-            raw = yaml.safe_load(Path(config_file).read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            raw = {}
-        sprint = raw.get("sprint") if isinstance(raw, Mapping) else {}
-        if isinstance(sprint, Mapping):
-            configured = str(sprint.get("registry") or "").strip() or None
-    if configured:
-        candidate = Path(configured)
-        return candidate if candidate.is_absolute() else Path(vault) / candidate
-    return Path(vault) / "01_Sprints" / "sprint-registry.yaml"
+    return configfile.sprint_timezone_name(Path(vault), None, config_path)
 
 
 def _sprint_state_script() -> Path:
@@ -191,7 +165,13 @@ def _registry_cli(args: Sequence[str], registry: Path, *, timezone_name_value: s
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise TaskError(
-            f"the sprint registry tick failed: {result.stderr.strip() or result.stdout.strip()}",
+            language.failure(
+                "the sprint registry tick failed: "
+                f"{result.stderr.strip() or result.stdout.strip()}",
+                "رجیستری اسپرینت و اسکریپت `sprint_state.py` را بررسی کنید؛ "
+                "این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="REGISTRY_TICK_FAILED",
             details={"registry": str(registry), "returncode": result.returncode},
         )
@@ -199,7 +179,11 @@ def _registry_cli(args: Sequence[str], registry: Path, *, timezone_name_value: s
         payload = json.loads(result.stdout)
     except ValueError as exc:
         raise TaskError(
-            "the sprint registry tick returned no JSON",
+            language.failure(
+                "the sprint registry tick returned no JSON",
+                "خروجی `sprint_state.py` را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="REGISTRY_TICK_FAILED",
             details={"registry": str(registry)},
         ) from exc
@@ -323,7 +307,11 @@ def _jira_board_module() -> Any:
     spec = importlib.util.spec_from_file_location("nabat_sprint_jira_board", path)
     if spec is None or spec.loader is None:
         raise TaskError(
-            "the Jira board helper is missing",
+            language.failure(
+                "the Jira board helper is missing",
+                "نصب ایمیج را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="JIRA_MIGRATION_FAILED",
             details={"path": str(path)},
         )
@@ -349,7 +337,11 @@ def _jira_date(day: Any, zone: Any) -> str:
     value = _sprint_date(day)
     if value is None:
         raise TaskError(
-            "the sprint has an invalid date for the Jira sprint",
+            language.failure(
+                "the sprint has an invalid date for the Jira sprint",
+                "تاریخ‌های رجیستری اسپرینت را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            ),
             code="JIRA_MIGRATION_FAILED",
             details={"date": day},
         )
@@ -525,7 +517,11 @@ def migrate_sprint(
             sprint_id = _document_id(created)
             if not sprint_id:
                 raise TaskError(
-                    "Jira created no sprint id",
+                    language.failure(
+                        "Jira created no sprint id",
+                        "اتصال و دسترسی Jira را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                        reader="operator",
+                    ),
                     code="JIRA_MIGRATION_FAILED",
                     details={"sprint": name},
                 )
@@ -732,6 +728,63 @@ def expire_reviews(
     }
 
 
+def retry_writes(
+    vault: Path,
+    *,
+    registry: Path,
+    now: datetime,
+    dry_run: bool,
+    config_path: str | None,
+    env: Mapping[str, str] | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Retry the one Jira writer on every sweep, not only the 00:05 tick.
+
+    An accepted mid-sprint task must land in minutes, not wait for the next
+    midnight. The writer is idempotent, so this is the same run the tick makes;
+    a sprint that cannot write stays queued with its warning.
+    """
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for sprint in all_sprints(registry):
+        name = str(sprint.get("name"))
+        if str(sprint.get("status")) != "active":
+            continue
+        if str(sprint.get("method") or "scrum").lower() != "scrum":
+            continue
+        if not sprint.get("jira_sprint_id"):
+            continue
+        guard = feature.guard(vault, name)
+        if not guard["new_flow_owns"]:
+            continue
+        try:
+            result = write_commands.write(
+                vault,
+                sprint=name,
+                dry_run=dry_run,
+                config_path=config_path,
+                env=dict(env) if env is not None else None,
+                checkpoint_commit=False,
+            )
+            data = dict(result.data)
+            results.append(
+                {
+                    "sprint": name,
+                    "now": _iso(now),
+                    "counts": data.get("counts") or {},
+                    "results": data.get("results") or [],
+                }
+            )
+        except TaskError as exc:
+            warnings.append(
+                language.failure(
+                    f"{name}: writer retry failed ({exc.message})",
+                    "نوشتن Jira را در تیک بعدی دوباره بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+                    reader="operator",
+                )
+            )
+    return results, warnings
+
+
 def carry_import(
     vault: Path,
     *,
@@ -833,11 +886,19 @@ def render_start(
     return text
 
 
-def render_end(sprint: Mapping[str, Any]) -> str:
-    return (
+def render_end(sprint: Mapping[str, Any], totals: Mapping[str, Any] | None = None) -> str:
+    text = (
         f"✅ **اسپرینت {sprint.get('number')} — {sprint.get('name')}** پایان یافت\n"
         f"بازه برنامه‌ریزی‌شده: {_display_range(sprint.get('start_date'), sprint.get('end_date'))}"
     )
+    if totals is not None:
+        try:
+            summary = metrics_engine.render_team_summary(totals)
+        except TaskError:
+            summary = ""
+        if summary:
+            text += f"\n{summary}"
+    return text
 
 
 def render_rollover(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
@@ -881,6 +942,82 @@ def _mark_announced(registry: Path, number: Any, event: str, tz_name: str) -> No
         registry,
         timezone_name_value=tz_name,
     )
+
+
+def _end_totals(vault: Path, sprint: str, now: datetime) -> Mapping[str, Any] | None:
+    """Aggregate totals for the end post; below the floor renders nothing."""
+    # Broad on purpose: a close announcement is already committed to its own
+    # flow, and any read failure (config, log, floor) only means this optional
+    # end summary is omitted; it must never fail the tick that posts the rest.
+    try:
+        return metrics_engine.digest_totals(vault, sprint, now=now)
+    except Exception:  # noqa: BLE001 - the announcement never fails on metrics
+        return None
+
+
+def _team_failure_text(what: str, channel: str, error: str) -> str:
+    return language.failure(
+        f"the team post for {what} failed on channel {channel!r}: {error}",
+        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+        "تیک بعدی دوباره تلاش می‌کند و جای دیگری ارسال نمی‌شود",
+        reader="operator",
+    )
+
+
+def _dm_admins_about_team(
+    transport: Any,
+    admins: Sequence[str],
+    *,
+    what: str,
+    error: str,
+    env: Mapping[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Tell every admin a team post failed; a failed DM is reported, not hidden."""
+    channel = str((env or {}).get("MM_TEAM_CHANNEL") or "team")
+    text = _team_failure_text(what, channel, error)
+    results: list[dict[str, Any]] = []
+    for admin in admins:
+        dm: dict[str, Any] = {"recipient": admin, "status": "sent"}
+        try:
+            post = transport.send_dm(admin, text)
+            dm["message_id"] = post.get("id")
+        except mattermost.MattermostUnavailable as exc:
+            dm.update(status="failed", error=str(exc))
+        results.append(dm)
+    return results
+
+
+def _scope_state(env: Mapping[str, str] | None) -> dict[str, Any]:
+    """Read the entrypoint's persisted Mattermost scope state, best-effort."""
+    source = env or {}
+    home = str(source.get("HERMES_HOME") or "/home/hermes/.hermes")
+    path = Path(
+        str(source.get("NABAT_SCOPE_STATE_PATH") or os.path.join(home, "mattermost_scope.json"))
+    )
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _join_failure_anomalies(env: Mapping[str, str] | None) -> list[dict[str, Any]]:
+    """A startup auto-join failure surfaces in this tick, never only in stderr."""
+    failures = _scope_state(env).get("join_failures") or []
+    anomalies: list[dict[str, Any]] = []
+    for failure in failures:
+        if not isinstance(failure, Mapping):
+            continue
+        channel = str(failure.get("channel") or "")
+        anomalies.append(
+            {
+                "type": "team_channel_unavailable",
+                "sprint": None,
+                "message": f"کانال تیم «{channel}» در دسترس نیست ({failure.get('error') or 'پیوستن ناموفق بود'})",
+                "next": "ادمین باید عضویت ربات و `MM_TEAM_CHANNEL` را بررسی کند؛ هیچ پستی جایگزین نمی‌شود",
+            }
+        )
+    return anomalies
 
 
 def announce(
@@ -934,7 +1071,21 @@ def announce(
                 handled.add((str(new_live.get("name")), "start"))
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
-                warnings.append(f"rollover announcement failed: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"the rollover announcement failed: {exc}",
+                        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+                        "تیک بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
+                )
+                item["admins_notified"] = _dm_admins_about_team(
+                    transport,
+                    rbac.admins(dict(env) if env is not None else None),
+                    what=f"rollover {old_live.get('name')} → {new_live.get('name')}",
+                    error=str(exc),
+                    env=env,
+                )
         admins = rbac.admins(dict(env) if env is not None else None)
         dms: list[dict[str, Any]] = []
         for admin in admins:
@@ -947,7 +1098,14 @@ def announce(
                     dm["message_id"] = post.get("id")
                 except mattermost.MattermostUnavailable as exc:
                     dm.update(status="failed", error=str(exc))
-                    warnings.append(f"rollover DM to {admin} failed: {exc}")
+                    warnings.append(
+                        language.failure(
+                            f"rollover DM to {admin} failed: {exc}",
+                            "پنجره پیام خصوصی و اتصال Mattermost را بررسی کنید؛ "
+                            "این خطا را به مدیر سیستم بگویید",
+                            reader="operator",
+                        )
+                    )
             dms.append(dm)
         item["admins"] = dms
         plan.append(item)
@@ -975,7 +1133,7 @@ def announce(
         elif event == "start":
             text = render_start(live, _start_summary(vault, name))
         else:
-            text = render_end(live)
+            text = render_end(live, _end_totals(vault, name, now))
         if not dry_run:
             try:
                 post = transport.send_team(text)
@@ -983,7 +1141,21 @@ def announce(
                 _mark_announced(registry, live.get("number"), event, tz_name)
             except mattermost.MattermostUnavailable as exc:
                 item.update(status="failed", error=str(exc))
-                warnings.append(f"{event} announcement for {name} failed: {exc}")
+                warnings.append(
+                    language.failure(
+                        f"{event} announcement for {name} failed: {exc}",
+                        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+                        "تیک بعدی دوباره تلاش می‌کند",
+                        reader="operator",
+                    )
+                )
+                item["admins_notified"] = _dm_admins_about_team(
+                    transport,
+                    rbac.admins(dict(env) if env is not None else None),
+                    what=f"{event} {name}",
+                    error=str(exc),
+                    env=env,
+                )
         plan.append(item)
     return plan, warnings
 
@@ -1134,7 +1306,9 @@ def commit_tick(vault: Path, *, now: datetime) -> dict[str, Any]:
         return result
     status = _git(vault, "status", "--porcelain")
     if status.stdout.strip():
-        message = f"چرخه اسپرینت: تیک {language.format_date(now.date())}"
+        message = language.vault_commit(
+            "lifecycle", action="تیک", day=now.date()
+        )
         committed = _git(vault, "commit", "-m", message)
         if committed.returncode != 0:
             result.update(status="failed", error=committed.stderr.strip())
@@ -1184,7 +1358,9 @@ def run(
     tz_name = timezone_name(vault, config_path)
     zone = sprint_timezone(vault, config_path)
     local_now = now.astimezone(zone)
-    reg = registry_path(vault, config_path, str(registry) if registry else None)
+    reg = configfile.sprint_registry_path(
+        Path(vault), config_path, str(registry) if registry else None
+    )
     config = writer.load_config(vault, config_path)
     bridge = mattermost.transport_for(source)
     jira = writer.transport_for(source)
@@ -1237,7 +1413,7 @@ def _run_locked(
     previous: Mapping[str, Any],
 ) -> dict[str, Any]:
     warnings: list[str] = []
-    extra_anomalies: list[dict[str, Any]] = []
+    extra_anomalies: list[dict[str, Any]] = _join_failure_anomalies(env)
 
     # 1. Registry transition (the one rule owner).
     try:
@@ -1263,6 +1439,7 @@ def _run_locked(
             "registry": {"transitions": [], "anomalies": []},
             "carry_close": [],
             "review_expire": [],
+            "contest_expire": [],
             "migration": [],
             "writer": [],
             "awaiting_consent": [],
@@ -1293,6 +1470,7 @@ def _run_locked(
     #    one a previous tick crashed before closing (idempotent).
     carry_closed: list[dict[str, Any]] = []
     reviews_expired: list[dict[str, Any]] = []
+    contests_expired: list[dict[str, Any]] = []
     for sprint in entries:
         if str(sprint.get("status")) != "completed":
             continue
@@ -1308,7 +1486,7 @@ def _run_locked(
             if closed is not None:
                 carry_closed.append(closed)
         except TaskError as exc:
-            warnings.append(f"{name}: carry close failed ({exc.message})")
+            warnings.append(f"{name}: بستن بازبینی انتقال ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "carry_close_failed",
@@ -1328,10 +1506,34 @@ def _run_locked(
             if expired is not None:
                 reviews_expired.append(expired)
         except TaskError as exc:
-            warnings.append(f"{name}: review expiry failed ({exc.message})")
+            warnings.append(f"{name}: بستن بازبینی منقضی ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "review_expire_failed",
+                    "sprint": name,
+                    "message": exc.message,
+                    "next": "تیک بعدی دوباره تلاش می‌کند",
+                }
+            )
+
+        # A contest left open at sprint close expires; the decline stands.
+        try:
+            contests_expired.append(
+                peer_commands.expire_contests(
+                    vault,
+                    sprint=name,
+                    now_value=_iso(now),
+                    dry_run=dry_run,
+                    notify=not dry_run,
+                    config_path=config_path,
+                    env=env,
+                )
+            )
+        except TaskError as exc:
+            warnings.append(f"{name}: انقضای اعتراض ناموفق ماند؛ {exc.message}")
+            extra_anomalies.append(
+                {
+                    "type": "contest_expire_failed",
                     "sprint": name,
                     "message": exc.message,
                     "next": "تیک بعدی دوباره تلاش می‌کند",
@@ -1413,7 +1615,7 @@ def _run_locked(
                     }
                 )
             except TaskError as exc:
-                warnings.append(f"{name}: writer failed ({exc.message})")
+                warnings.append(f"{name}: نوشتن تسک ناموفق ماند؛ {exc.message}")
                 extra_anomalies.append(
                     {
                         "type": "writer_failed",
@@ -1423,8 +1625,9 @@ def _run_locked(
                     }
                 )
 
-    # 4b. The 00:05 awaiting-consent nudge. It is the only message allowed
-    #     outside preferred windows; the sweep owns every other reminder.
+    # 4b. The 00:05 awaiting-consent nudge for sprint-start (primary) batches.
+    #     It is the only message allowed outside preferred windows; mid-sprint
+    #     proposals are nudged at 09:00/17:00 by the sweep, never at 00:05.
     awaiting_consent: list[dict[str, Any]] = []
     try:
         from .commands import scheduler as scheduler_commands
@@ -1439,7 +1642,7 @@ def _run_locked(
         )
         warnings.extend(nudge_warnings)
     except TaskError as exc:
-        warnings.append(f"awaiting-consent nudge failed ({exc.message})")
+        warnings.append(f"یادآوری تأیید مسئول ناموفق ماند؛ {exc.message}")
         extra_anomalies.append(
             {
                 "type": "awaiting_consent_failed",
@@ -1466,7 +1669,7 @@ def _run_locked(
             if imported is not None:
                 carry_imports.append(imported)
         except TaskError as exc:
-            warnings.append(f"{name}: carry import failed ({exc.message})")
+            warnings.append(f"{name}: ورود تسک‌های منتقل‌شده ناموفق ماند؛ {exc.message}")
             _mark_import_failure(vault, name, exc.message)
             extra_anomalies.append(
                 {
@@ -1493,7 +1696,7 @@ def _run_locked(
             )
             warnings.extend(announce_warnings)
         except TaskError as exc:
-            warnings.append(f"announcements failed: {exc.message}")
+            warnings.append(f"ارسال اعلان‌ها ناموفق ماند: {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "announcement_failed",
@@ -1522,7 +1725,7 @@ def _run_locked(
         except TaskError as exc:
             if exc.code == "SNAPSHOT_ALREADY_WRITTEN":
                 continue
-            warnings.append(f"{name}: metrics snapshot failed ({exc.message})")
+            warnings.append(f"{name}: ثبت تصویر متریک ناموفق ماند؛ {exc.message}")
             extra_anomalies.append(
                 {
                     "type": "metrics_snapshot_failed",
@@ -1554,8 +1757,23 @@ def _run_locked(
         anomaly_post = post_anomalies(
             transport, anomalies, now=now, dry_run=dry_run
         )
+        join_failures = [
+            item
+            for item in anomalies
+            if str(item.get("type")) == "team_channel_unavailable"
+        ]
+        if join_failures and not dry_run:
+            join_dms = _dm_admins_about_team(
+                transport,
+                rbac.admins(dict(env) if env is not None else None),
+                what="startup channel join",
+                error="; ".join(str(item.get("message")) for item in join_failures),
+                env=env,
+            )
+            if any(dm.get("status") == "failed" for dm in join_dms):
+                warnings.append("پیام خصوصی خطای کانال تیم ارسال نشد")
         if anomaly_post.get("status") == "failed":
-            warnings.append(f"anomaly post failed: {anomaly_post.get('error')}")
+            warnings.append(f"ارسال اعلان ایرادها ناموفق ماند: {anomaly_post.get('error')}")
             extra_anomalies.append(
                 {
                     "type": "anomaly_post_failed",
@@ -1599,6 +1817,7 @@ def _run_locked(
         },
         "carry_close": carry_closed,
         "review_expire": reviews_expired,
+        "contest_expire": contests_expired,
         "migration": migrations,
         "writer": writer_results,
         "awaiting_consent": awaiting_consent,
@@ -1637,12 +1856,12 @@ def _run_locked(
     try:
         write_state(vault, state)
     except OSError as exc:
-        warnings.append(f"the scheduler state file was not written ({exc})")
+        warnings.append(f"پرونده وضعیت زمان‌بند نوشته نشد ({exc})")
     data["state"] = state
     data["commit"] = commit_tick(vault, now=now)
     if data["commit"].get("status") == "failed" or data["commit"].get("push") == "failed":
         warnings.append(
-            "the tick commit/push failed; the vault change is local and the next tick retries"
+            "کامیت یا پوش تیک ناموفق ماند؛ تغییر vault محلی است و تیک بعدی دوباره تلاش می‌کند"
         )
     return data
 
@@ -1716,8 +1935,8 @@ __all__ = (
     "lock_path",
     "migrate_sprint",
     "read_state",
-    "registry_path",
     "registry_tick",
+    "retry_writes",
     "run",
     "state_path",
     "sprint_timezone",

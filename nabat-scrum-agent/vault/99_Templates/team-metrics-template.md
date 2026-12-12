@@ -5,6 +5,7 @@ schema_version: 1
 applies_to:
   - "02_Daily_Reports/team-metrics/<mattermost_username>.yaml"
   - "01_Sprints/<Sprint_Name>/planning/metrics-snapshot.yaml"
+  - "01_Sprints/<Sprint_Name>/planning/team-digest.yaml"
   - "02_Daily_Reports/team-metrics/fault-proposals.yaml"
 canonical: yaml
 writer: metrics helper
@@ -14,9 +15,10 @@ audience: admin, agent
 # Artifact contract — Team Metrics
 
 > **This is an artifact contract, not a fill-in form.** The deterministic metrics helper owns
-> all three files. Developers never write here; managers read through queries and reports,
-> never through a team channel. Every value is an enum, a number, a boolean, an ISO timestamp,
-> or a list of ids — never free text.
+> all three files. Developers never write here; managers read through queries and reports.
+> Town-square receives a fixed, totals-only digest from the same read — never a row, a name,
+> or a vault reference. Every value is an enum, a number, a boolean, an ISO timestamp, or a
+> list of ids — never free text.
 
 ## Purpose
 
@@ -29,8 +31,9 @@ performance score, a ranking, or a surveillance log.
 
 | Artifact | Path | Canonical? | Written |
 |---|---|---|---|
-| Per-user metrics log | `02_Daily_Reports/team-metrics/<user>.yaml` | yes, semantically append-only | at each workflow transition, same lock/commit as the draft audit |
+| Per-user metrics log | `02_Daily_Reports/team-metrics/<user>.yaml` | yes, semantically append-only | at each workflow transition, same lock/commit as the draft audit; the series section once per close |
 | Sprint snapshot | `01_Sprints/<Sprint>/planning/metrics-snapshot.yaml` | yes, immutable once written | once by the 00:05 close tick |
+| Team-digest ledger | `01_Sprints/<Sprint>/planning/team-digest.yaml` | yes, append-only deliveries | once per 12:00 digest attempt: sent, failed or adopted; a dry run writes nothing |
 | Fault proposal ledger | `02_Daily_Reports/team-metrics/fault-proposals.yaml` | yes, append-only history | at proposal, decision, correction, or retraction |
 
 Related live files: `drafts/<developer>.md` (audit is the replay source), `planning/manager-review.md`,
@@ -81,6 +84,42 @@ Rules:
 - `payload` values are enums, integers, booleans, ISO timestamps, or lists of ids.
 - No titles, notes, blocker reasons, scope notes, or error strings.
 
+## Per-person series
+
+Path: the same per-user log, in the optional top-level `series` list.
+
+```yaml
+series:
+  - point_id: "Sprint-12:jane.doe:12"   # deterministic: <sprint>:<developer>:<number>
+    sprint: "Sprint-12"
+    sprint_number: 12
+    closed_at: "2026-12-08T00:07:12+03:30"
+    tasks_planned: 7
+    tasks_done: 4
+    committed_hours: 58
+    delivered_hours: 32.5
+    merged_mrs: 2                       # null when no close-time GitLab read exists
+    self_decisions: 1
+    refusals: 0
+```
+
+Rules:
+
+- One point per person per sprint, written at close right after the snapshot. The id is
+  deterministic, so a re-run is a silent no-op; a duplicate `point_id` is refused.
+- Counts and sums only. Never a ratio, a percentage, an average, a trend or a comparison;
+  ratios are computed at render time from the counts.
+- `merged_mrs` is `null` until a close-time GitLab read supplies it; the row renders `—`.
+  `tasks_done` and `delivered_hours` are `null` when the close-time Jira read failed, exactly
+  like the snapshot's `tasks_done_from_jira`.
+- `prune` removes events but never a point. The series is **not** subject to
+  `metrics.retention_sprints`: the growth ladder must be derivable after the 12-sprint
+  event retention has rolled over.
+- Optional on read: a log written before the series existed reads as `series: []` and gains
+  the section on its next write. Nothing is recalculated and no historical point is
+  backfilled. The additive section does not bump `template_version`, because an absent
+  section is a valid empty state rather than a migration.
+
 ## Sprint snapshot
 
 Path: `01_Sprints/<Sprint_Name>/planning/metrics-snapshot.yaml`
@@ -108,6 +147,9 @@ team:
   tasks_carried_in: 7
   tasks_carried_out: 9
   tasks_done_from_jira: 18
+  delivered_hours: 118
+  merged_mrs: 6
+  self_decisions: 1
   intake_late: 1
   intake_deadline_missed: 1
   intake_reminders: 12
@@ -158,6 +200,9 @@ developers:
     tasks_carried_in: 1
     tasks_carried_out: 1
     tasks_done_from_jira: 4
+    delivered_hours: 26
+    merged_mrs: 2
+    self_decisions: 0
     intake_submitted_at: "2026-11-27T14:10:00+03:30"
     intake_lead_hours: 33.8
     intake_late: false
@@ -205,6 +250,8 @@ Rules:
   tick's single commit. Immutable once written; a second write returns
   `SNAPSHOT_ALREADY_WRITTEN`. A sprint with zero events writes no snapshot.
 - Stores counts and sums only; ratios (utilization, averages) are computed at render time.
+- `delivered_hours` is the sum of the estimates of the tasks the close-time Jira read marked
+  done; `merged_mrs` is the close-time GitLab read and is `null` when none ran.
 - `tasks_done_from_jira` is the single Jira read at close. If Jira is unavailable,
   `jira_read: failed`, the field is `null`, no `task.done` events are emitted, and the
   snapshot is still written.
@@ -264,16 +311,67 @@ fixed by the owning ticket; this template adds none.
 
 | Artifact | Captures | Read by |
 |---|---|---|
-| Per-user log | every transition listed in the event catalogue: `intake.*`, `review.*`, `task.*`, `peer.*`, `adhoc.*`, `carry.*`, `jira.write.*`, `notify.*`, `fault.recorded/corrected/retracted`, `system.*` | manager queries, daily report, self-view |
+| Per-user log | every transition listed in the event catalogue: `intake.*`, `review.*`, `task.*`, `peer.*`, `adhoc.*`, `carry.*`, `jira.write.*`, `notify.*`, `fault.recorded/corrected/retracted`, `system.*`; plus one series point per closed sprint | manager queries, daily report, self-view, the growth ladder |
 | Sprint snapshot | per-developer and team roll-ups of the above, once per closed sprint | historical reports, trend counts |
 | Fault ledger | proposals, decisions, corrections, retractions, evidence | admins only |
 
 Rendering rules:
 
 - Manager review primary report: counter table plus an admin-only pending-proposals section.
-- Daily management report: team totals and only threshold-crossed developer rows; no ranking.
+- Leadership digest (`metrics daily`): team totals, the full per-developer table ordered by
+  username (planned, done, committed hours, delivered hours, merged MRs), crossed signals,
+  and count-level self-consent/refusal lines. No delta, ranking, trend or "who improved".
+- Town-square digest (`metrics digest`): aggregate team totals only, above a floor of three
+  active developers (anyone with a Draft or a metrics event in the sprint), with no name,
+  per-person count, ranking, average, adjective, sub-group count or vault reference; skipped
+  on a non-working day, when empty, or below the floor. The team renderer is never handed the
+  per-person rows.
 - `my metrics`: the caller's own counters and recorded faults; dismissed proposals never appear.
-- Manager queries: DM only. Team channel: nothing, ever.
+- Manager queries: DM only.
+- A failed team post is a ledgered failure, DMed to the admins with the channel and the fix,
+  and retried. There is no management-channel fallback.
+
+## Rendered bodies (Persian)
+
+The person-facing renders are fixed Persian templates owned by the helper; the
+model composes none of them. Names, numbers and enum values stay Latin inside
+them, and the team renderer is never handed a per-person row.
+
+Town-square (`metrics digest`) — aggregate totals only, above the floor:
+
+```text
+🌱 **{sprint} · روز {day} از {days} · {days_remaining} روز باقی‌مانده**
+تعهد: {committed_tasks} تسک · انجام‌شده: {done_tasks} تسک
+ساعت تعهد: {committed_hours} · ساعت تحویل‌شده: {delivered_hours} · ساعت باقی‌مانده: {remaining_hours}
+افزوده‌شده: {added_tasks} · منتقل‌شده: {carried_tasks}
+جمع تیمی برای {active_developers} توسعه‌دهنده فعال؛ هیچ عدد فردی در این کانال منتشر نمی‌شود.
+```
+
+Leadership digest (`metrics daily`) — the full per-developer table, unranked:
+
+```text
+## متریک‌های تیم (مدیریتی)
+
+اسپرینت {sprint} · {active_developers} توسعه‌دهنده · مرتب بر اساس نام کاربری؛ بدون رتبه‌بندی، بدون مقایسه و بدون روند.
+
+| نام کاربری | برنامه‌ریزی‌شده | انجام‌شده | ساعت تعهد | ساعت تحویل | MR ادغام‌شده |
+|---|---|---|---|---|---|
+جمع تیم: {committed_tasks} تسک تعهد · {done_tasks} تسک انجام‌شده · ساعت باقی‌مانده {remaining_hours}
+```
+
+Pending fault proposals (manager review, admin-only):
+
+```text
+## پیشنهادهای ایراد در انتظار
+
+_فقط ادمین._
+
+| پیشنهاد | موضوع | نوع | شدت | شواهد | مهلت |
+|---|---|---|---|---|---|
+```
+
+An empty section renders `—`; human prose writes «هیچ». The renderer, not this
+document, owns the words; this block records only the shape the team sees.
 
 ## Update and append rules
 
@@ -284,11 +382,13 @@ Rendering rules:
    a duplicate is a no-op.
 3. **Snapshot once**: the close tick writes the snapshot after all close events; a second
    write is refused. No edits after close.
-4. **Ledger append**: proposal, decision, correction, and retraction append `history` rows;
+4. **Series once**: the same close appends one point per developer row. The deterministic
+   `point_id` makes a re-run a no-op; the series is never rewritten and never backfilled.
+5. **Ledger append**: proposal, decision, correction, and retraction append `history` rows;
    `current_*` fields move forward. The ledger is never pruned.
-5. **Prune**: `metrics prune` keeps the current sprint plus the last 12 closed sprints of
-   events. It never touches snapshots or the ledger, and never backfills history.
-6. **Corrections** are new events with `corrects_event_id`; the latest correction wins at
+6. **Prune**: `metrics prune` keeps the current sprint plus the last 12 closed sprints of
+   events. It never touches snapshots, the series or the ledger, and never backfills history.
+7. **Corrections** are new events with `corrects_event_id`; the latest correction wins at
    render time. A recorded fault is disclosed once to the subject with its correction path.
 
 ## Validation
@@ -304,17 +404,25 @@ The helper validates before and after every write:
 5. Snapshot: every developer row exists in the roll-up, every counter is a non-negative
    integer or a sum, `jira_read: failed` implies `tasks_done_from_jira: null`, and the snapshot
    is byte-identical on a re-read.
-6. Ledger: `current_state`/`current_severity` equal the latest history row; evidence ids
+6. Series: exactly the series fields, deterministic `point_id`, an ISO `closed_at`, counts and
+   sums only (no ratio key), nullable `delivered_hours`/`merged_mrs`, one point per
+   sprint/developer, and its `sprint` resolves.
+7. Ledger: `current_state`/`current_severity` equal the latest history row; evidence ids
    resolve in the metrics logs and drafts; no proposal about the sole admin is `recorded`.
-7. Cross-file: every `review.*` event resolves to a batch in `manager-review.md`; every
+8. Cross-file: every `review.*` event resolves to a batch in `manager-review.md`; every
    `carry.*` event resolves to a proposal; every `task.*` event resolves to a draft audit;
    every `fault.recorded` has one ledger row and one DM.
-8. `template_version` equals the installed template; older files migrate through `templates
+9. `template_version` equals the installed template; older files migrate through `templates
    migrate` before any append.
 
 ## Template change rules
 
-- Bump `template_version` for any field, enum, event family, or heading change.
+- Bump `template_version` for any field, enum, event family, or heading change that an older
+  reader could misread.
+- An **additive optional section** that an absent file reads as empty (like `series`) does not
+  bump the version: requiring a migration for a section the helper fills on the next write
+  would break the slice contract's "no mandatory vault migration". The reader and the strict
+  verifier accept both shapes.
 - Bump `schema_version` only for an incompatible meaning change, with a migration note.
 - A snapshot's `template_version` is frozen with it: never migrate a closed snapshot, render
   it with its recorded version.

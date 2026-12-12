@@ -8,6 +8,7 @@ command per turn.
 
 from __future__ import annotations
 
+import re
 import subprocess
 
 import yaml
@@ -16,6 +17,17 @@ from .support import CliTestCase
 
 DEVELOPER = "jane.doe"
 SPRINT = "Sprint-12"
+PERSIAN = re.compile(r"[\u0600-\u06FF]")
+
+
+def assert_intake_commit(case: CliTestCase, message: str, *details: str) -> None:
+    """An intake checkpoint: the fixed Persian subject, Latin ids after it."""
+    subject, separator, rest = message.partition(": ")
+    case.assertEqual(separator, ": ", message)
+    case.assertEqual(subject, "دریافت برنامه", message)
+    case.assertTrue(PERSIAN.search(rest), message)
+    for detail in details:
+        case.assertIn(detail, rest, message)
 GOOD = {
     "title": "Add SSO callback validation",
     "cause": "The SSO callback accepts unsigned state and can be replayed.",
@@ -396,9 +408,9 @@ class PendingAnswerTest(IntakeTestCase):
         self.assertEqual(self.metadata()["pending"]["field"], "hours_needed")
         payload = self.answer_fail("INVALID_HOURS", "3.3", confirm=True)
 
-        self.assertIn("multiple of 0.5", payload["message"])
+        self.assertIn("0.5", payload["message"])
         self.assertIn("پذیرفته‌شده:", payload["message"])
-        self.assertIn("قدم بعدی:", payload["message"])
+        self.assertIn("دوباره پاسخ را بفرستید", payload["message"])
         details = payload["details"]
         self.assertEqual(details["field"], "hours_needed")
         self.assertEqual(details["attempts"], 1)
@@ -415,7 +427,7 @@ class PendingAnswerTest(IntakeTestCase):
     def test_empty_criteria_are_rejected_and_the_question_stays_open(self):
         self.add_ok("--title", GOOD["title"], "--cause", GOOD["cause"], "--proposed-solution", GOOD["solution"])
         payload = self.answer_fail("INVALID_CRITERIA", "   ;  ", confirm=True)
-        self.assertIn("criterion", payload["message"])
+        self.assertIn("معیار پذیرش", payload["message"])
         self.assertEqual(self.metadata()["pending"]["field"], "acceptance_criteria")
         self.assertEqual(self.metadata()["pending"]["attempts"], 1)
 
@@ -786,7 +798,8 @@ class SubmitTest(IntakeTestCase):
         before, _body = self.read_draft("Sprint-16", self.DEVELOPER)
 
         payload = self.submit_fail("REVIEW_BLOCKED", "--sprint", "Sprint-16")
-        self.assertIn("zero capacity", payload["message"])
+        self.assertIn("ظرفیت", payload["message"])
+        self.assertIn("صفر", payload["message"])
         self.assertIn("zero_capacity_with_tasks", payload["details"]["reasons"])
 
         after, _body = self.read_draft("Sprint-16", self.DEVELOPER)
@@ -878,7 +891,8 @@ class GuardTest(IntakeTestCase):
     def test_an_unknown_assignee_lists_up_to_three_candidates(self):
         payload = self.add_fail("UNKNOWN_ASSIGNEE", "--assignee", "jane")
         self.assertEqual(payload["details"]["candidates"][:3], ["jane.doe"])
-        self.assertIn("team mapping", payload["message"])
+        self.assertIn("team-mapping.yaml", payload["message"])
+        self.assertIn("jane.doe", payload["message"])
 
     def test_another_developer_cannot_be_the_assignee_of_this_draft(self):
         payload = self.add_fail("INVALID_VALUE", "--assignee", "john.smith")
@@ -998,8 +1012,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 task ready")
-
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "تسک آماده"
+        )
         self.ok(
             "capacity",
             "compute",
@@ -1015,7 +1030,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 submitted")
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "پیش‌نویس ارسال شد"
+        )
 
     def test_a_task_cancelled_checkpoint_uses_its_own_event(self):
         import subprocess
@@ -1047,7 +1064,9 @@ class CheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(log.stdout.strip(), "Intake: jane.doe Sprint-12 task cancelled")
+        assert_intake_commit(
+            self, log.stdout.strip(), "jane.doe", "Sprint-12", "تسک لغو شد"
+        )
 
 
     def test_a_checkpoint_never_stages_an_unrelated_vault_file(self):
@@ -1190,6 +1209,10 @@ class DeclarationCheckpointTest(IntakeTestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(
-            log.stdout.strip(), "Intake: jane.doe Sprint-12 declarations confirmed"
+        assert_intake_commit(
+            self,
+            log.stdout.strip(),
+            "jane.doe",
+            "Sprint-12",
+            "اعلام ظرفیت تأیید شد",
         )

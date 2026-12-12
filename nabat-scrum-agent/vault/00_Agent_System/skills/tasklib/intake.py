@@ -11,10 +11,12 @@ The command layer owns identity, locking, persistence, audit, and checkpoints.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
-from . import model
+from . import config_schema, language, model
 
 # The question order from D6. ``assignee`` is skipped for self intake: the
 # Draft owner is the assignee and is never asked who they are.
@@ -44,10 +46,16 @@ QUESTION = {
         "هر کدام در یک خط یا جداشده با `;`."
     ),
     "hours_needed": (
-        "این کار چند ساعت طول می‌کشد؟ یک عدد مثبت با گام 0.5 بفرستید، "
-        "مثلاً 4 یا 4.5."
+        "این کار چند ساعت یا چند روز طول می‌کشد؟ یک عدد ساعت با گام 0.5 بفرستید، "
+        "مثلاً 4 یا 4.5، یا روز: «۲ روز»، «نیم‌روز»، «۱.۵ روز» یا «یک روز و نیم»."
     ),
 }
+
+# The accepted estimate forms, named in every rejection. Day and half-day are
+# input units only: they are converted here and never stored or re-rendered.
+ACCEPTED_HOURS = (
+    "عدد ساعت مثل 4 یا 4.5، یا روز: «۲ روز»، «نیم‌روز»، «۱.۵ روز» یا «یک روز و نیم»"
+)
 
 ACCEPTED = {
     "title": "یک خط با 1 تا 255 نویسه",
@@ -55,7 +63,7 @@ ACCEPTED = {
     "cause": "یک یا چند جمله غیرخالی",
     "proposed_solution": "یک یا چند جمله غیرخالی",
     "acceptance_criteria": "یک یا چند معیار غیرخالی",
-    "hours_needed": "یک عدد مثبت با گام 0.5",
+    "hours_needed": ACCEPTED_HOURS,
 }
 
 _AUDIT_RESET_ACTIONS = (
@@ -275,6 +283,204 @@ def find_task(metadata: Mapping[str, Any], task_id: str) -> Mapping[str, Any] | 
     return None
 
 
+# ── Estimate units: the one day/half-day converter ──────────────────────────
+#
+# Day and half-day are input units only. This section converts a developer's
+# phrase into hours at ``capacity.estimate_hours_per_day`` (8 by default) and
+# stops there: nothing below stores or renders a day unit. A capacity day stays
+# nine hours, so a leave half-day (4.5h) is converted in ``tasklib.capacity``,
+# never here.
+
+DEFAULT_ESTIMATE_HOURS_PER_DAY = config_schema.DEFAULT_ESTIMATE_HOURS_PER_DAY
+
+# Persian and Arabic keyboard variants fold before matching; ZWNJ and the
+# Arabic decimal separator are part of what people actually type.
+_ESTIMATE_FOLD = str.maketrans(
+    {
+        "ي": "ی",
+        "ك": "ک",
+        "\u200c": "",
+        "\u200d": "",
+        "\u200e": "",
+        "\u200f": "",
+        "\u066b": ".",
+        "\u066c": "",
+    }
+)
+
+_PERSIAN_CARDINALS = {
+    "یک": 1,
+    "دو": 2,
+    "سه": 3,
+    "چهار": 4,
+    "پنج": 5,
+    "شش": 6,
+    "شیش": 6,
+    "هفت": 7,
+    "هشت": 8,
+    "نه": 9,
+    "ده": 10,
+    "یازده": 11,
+    "دوازده": 12,
+}
+
+_NUMBER_TOKEN = r"(?:\d+(?:\.\d+)?|" + "|".join(_PERSIAN_CARDINALS) + ")"
+
+_HALF_DAY = re.compile(r"^(?:نیم\s*روز|half\s*(?:a\s+)?day|halfday)$")
+_QUARTER_DAY = re.compile(
+    r"^(?:ربع\s*روز|یک\s*چهارم\s*روز|quarter\s*(?:of\s*(?:a\s+)?)?day)$"
+)
+_ONE_DAY = re.compile(r"^(?:روز|day|d)$")
+_DAY_FORM = re.compile(
+    rf"^(?P<num>{_NUMBER_TOKEN})\s*(?:روز|days?|d)"
+    r"(?:\s*(?:و\s*نیم|and\s*(?:a\s+)?half))?$"
+)
+_HOURS_FORM = re.compile(
+    rf"^(?P<num>-?{_NUMBER_TOKEN})\s*(?:h|hours?|ساعت)?$"
+)
+
+
+class EstimateError(ValueError):
+    """One estimate phrase that is not a positive 0.5-step amount of hours."""
+
+    def __init__(self, what_failed: str, *, raw: Any) -> None:
+        super().__init__(what_failed)
+        self.what_failed = what_failed
+        self.raw = raw
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """Hours plus the developer's original phrase when a day unit was used."""
+
+    hours: float
+    phrase: str | None = None
+
+    @property
+    def value(self) -> int | float:
+        return int(self.hours) if self.hours.is_integer() else self.hours
+
+    @property
+    def is_day_unit(self) -> bool:
+        return self.phrase is not None
+
+
+def _estimate_text(raw: Any) -> str:
+    normalised = language.en_digits(str(raw or "")).translate(_ESTIMATE_FOLD)
+    return re.sub(r"\s+", " ", normalised).strip().lower()
+
+
+def _estimate_rate(hours_per_day: Any) -> float:
+    if isinstance(hours_per_day, bool) or not isinstance(hours_per_day, (int, float)):
+        raise ValueError("estimate hours per day must be a number")
+    rate = float(hours_per_day)
+    if rate <= 0 or not _is_half_step(rate):
+        raise ValueError("estimate hours per day must be a positive multiple of 0.5")
+    return rate
+
+
+def _is_half_step(value: float) -> bool:
+    return abs(round(float(value) * 2) - float(value) * 2) <= 1e-9
+
+
+def _cardinal(token: str) -> float:
+    if token in _PERSIAN_CARDINALS:
+        return float(_PERSIAN_CARDINALS[token])
+    return float(token)
+
+
+def _day_days(text: str) -> float | None:
+    """Days named by a recognised phrase, or ``None`` when it is not a day form."""
+    if _HALF_DAY.match(text):
+        return 0.5
+    if _QUARTER_DAY.match(text):
+        return 0.25
+    if _ONE_DAY.match(text):
+        return 1.0
+    match = _DAY_FORM.match(text)
+    if not match:
+        return None
+    days = _cardinal(match.group("num"))
+    if "نیم" in text or "half" in text:
+        days += 0.5
+    return days
+
+
+def is_day_estimate(raw: Any) -> bool:
+    """Whether the phrase names a day unit (so it never belongs in storage)."""
+    if not isinstance(raw, str):
+        return False
+    return _day_days(_estimate_text(raw)) is not None
+
+
+def _hours_text(value: float) -> str:
+    number = float(value)
+    return f"{int(number)}" if number.is_integer() else f"{number:g}"
+
+
+def _checked_estimate(
+    hours: float, *, raw: Any, phrase: str | None = None
+) -> Estimate:
+    if hours <= 0:
+        raise EstimateError("ساعت برآوردشده باید بزرگ‌تر از صفر باشد", raw=raw)
+    if not _is_half_step(hours):
+        if phrase is None:
+            raise EstimateError("ساعت برآوردشده باید مضربی از 0.5 باشد", raw=raw)
+        raise EstimateError(
+            f"«{phrase}» معادل {language.fa_digits(_hours_text(hours))} ساعت است "
+            "که روی گام 0.5 نمی‌افتد",
+            raw=raw,
+        )
+    return Estimate(hours=hours, phrase=phrase)
+
+
+def parse_estimate(
+    raw: Any,
+    *,
+    hours_per_day: float = DEFAULT_ESTIMATE_HOURS_PER_DAY,
+) -> Estimate:
+    """Convert one estimate phrase into hours at the configured estimate day.
+
+    A bare number means hours; ``8h`` and ``8 ساعت`` work. Day forms are
+    ``روز`` / ``day`` / ``d``, ``نیم‌روز`` / ``half day``, ``quarter day``, and
+    a number with a half suffix (``1.5 روز``, «یک روز و نیم»). A day fraction
+    whose hours do not land on the 0.5 step is refused instead of rounded.
+    """
+    rate = _estimate_rate(hours_per_day)
+    if isinstance(raw, bool):
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
+    if isinstance(raw, (int, float)):
+        return _checked_estimate(float(raw), raw=raw)
+
+    text = _estimate_text(raw)
+    if not text:
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
+
+    days = _day_days(text)
+    if days is not None:
+        phrase = " ".join(str(raw).split())
+        return _checked_estimate(days * rate, raw=raw, phrase=phrase)
+
+    match = _HOURS_FORM.match(text)
+    if not match:
+        raise EstimateError(f"مقدار `{raw}` عدد ساعت نیست", raw=raw)
+    return _checked_estimate(_cardinal(match.group("num")), raw=raw)
+
+
+def estimate_confirmation(raw: Any, value: Any) -> str | None:
+    """The one echo of a day phrase, or ``None`` when the input was hours.
+
+    «نیم‌روز ≈ ۴ ساعت ثبت شد» — the developer's own phrase, once, followed by
+    the recorded hours. The day unit never returns as a rendered value.
+    """
+    if not is_day_estimate(raw):
+        return None
+    phrase = " ".join(str(raw).split())
+    return (
+        f"{phrase} ≈ {language.fa_digits(_hours_text(float(value)))} ساعت ثبت شد"
+    )
+
+
 # ── Value parsing ───────────────────────────────────────────────────────────
 
 _CRITERIA_SPLIT = ("\n", ";")
@@ -291,28 +497,38 @@ def _split_criteria(raw: Any) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
-def parse_field(field: str, raw: Any) -> Any:
-    """Parse and validate one answer, raising :class:`FieldValueError`."""
+def parse_field(
+    field: str,
+    raw: Any,
+    *,
+    hours_per_day: float | None = None,
+) -> Any:
+    """Parse and validate one answer, raising :class:`FieldValueError`.
+
+    ``hours_per_day`` is the configured estimate day and applies only to
+    ``hours_needed``; ``None`` means the shipped 8-hour default. Callers that
+    can read the config pass it only when the phrase names a day unit.
+    """
     if field == "title":
         value = str(raw or "").strip()
         if not value:
             raise FieldValueError(
-                "INVALID_TITLE", field, "the title cannot be empty", value=raw
+                "INVALID_TITLE", field, "عنوان تسک خالی است", value=raw
             )
         if len(value) > model.MAX_TITLE_LENGTH:
             raise FieldValueError(
                 "INVALID_TITLE",
                 field,
-                f"the title is {len(value)} characters; the limit is "
-                f"{model.MAX_TITLE_LENGTH}",
+                f"عنوان تسک {len(value)} نویسه است و از سقف "
+                f"{model.MAX_TITLE_LENGTH} نویسه می‌گذرد",
                 value=raw,
             )
         return value
     if field in ("cause", "proposed_solution"):
         value = str(raw or "").strip()
         if not value:
-            label = "the cause" if field == "cause" else "the proposed solution"
-            raise FieldValueError("INVALID_VALUE", field, f"{label} cannot be empty", value=raw)
+            label = "علت تسک" if field == "cause" else "راه‌حل پیشنهادی"
+            raise FieldValueError("INVALID_VALUE", field, f"{label} خالی است", value=raw)
         return value
     if field == "acceptance_criteria":
         criteria = _split_criteria(raw)
@@ -320,52 +536,42 @@ def parse_field(field: str, raw: Any) -> Any:
             raise FieldValueError(
                 "INVALID_CRITERIA",
                 field,
-                "at least one non-empty acceptance criterion is required",
+                "دست‌کم یک معیار پذیرش غیرخالی لازم است",
                 value=raw,
             )
         return criteria
     if field == "hours_needed":
-        if isinstance(raw, bool) or isinstance(raw, (int, float)):
-            number = float(raw)
-            text = str(raw)
-        else:
-            text = str(raw or "").strip().lower()
-            if text.endswith("hours"):
-                text = text[: -len("hours")].strip()
-            elif text.endswith("h"):
-                text = text[:-1].strip()
-            try:
-                number = float(text)
-            except (TypeError, ValueError):
-                raise FieldValueError(
-                    "INVALID_HOURS",
-                    field,
-                    f"hours_needed must be a number; {raw!r} is not",
-                    value=raw,
-                ) from None
-        if number <= 0:
-            raise FieldValueError(
-                "INVALID_HOURS", field, "hours_needed must be positive", value=raw
+        try:
+            estimate = parse_estimate(
+                raw,
+                hours_per_day=(
+                    DEFAULT_ESTIMATE_HOURS_PER_DAY
+                    if hours_per_day is None
+                    else hours_per_day
+                ),
             )
-        if abs(round(number * 2) - number * 2) > 1e-9:
+        except EstimateError as error:
             raise FieldValueError(
                 "INVALID_HOURS",
                 field,
-                "hours_needed must be a multiple of 0.5",
+                error.what_failed,
+                accepted=ACCEPTED_HOURS,
                 value=raw,
-            )
-        return int(number) if number.is_integer() else number
+            ) from None
+        return estimate.value
     raise FieldValueError(
-        "INVALID_VALUE", field, f"{field!r} is not an intake field", value=raw
+        "INVALID_VALUE", field, f"فیلد `{field}` از فیلدهای دریافت برنامه نیست", value=raw
     )
 
 
-def proposal_value(field: str, value: Any) -> Any:
+def proposal_value(
+    field: str, value: Any, *, hours_per_day: float | None = None
+) -> Any:
     """The unconfirmed form stored in ``pending.proposal``."""
     if field == "acceptance_criteria":
         return _split_criteria(value)
     try:
-        return parse_field(field, value)
+        return parse_field(field, value, hours_per_day=hours_per_day)
     except FieldValueError:
         return value
 
@@ -384,7 +590,10 @@ def failure_message(error: FieldValueError, *, task_id: str | None) -> str:
         if task_id
         else "دوباره پاسخ را بفرستید"
     )
-    return f"{error.what_failed}؛ پذیرفته‌شده: {error.accepted}؛ قدم بعدی: {next_action}"
+    return language.failure(
+        f"{error.what_failed}؛ پذیرفته‌شده: {error.accepted}",
+        next_action,
+    )
 
 
 # ── Pending view, expiry, and refresh ───────────────────────────────────────
@@ -527,6 +736,10 @@ def last_submission(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 __all__ = (
+    "ACCEPTED_HOURS",
+    "DEFAULT_ESTIMATE_HOURS_PER_DAY",
+    "Estimate",
+    "EstimateError",
     "FIELD_ORDER",
     "EDITABLE_FIELDS",
     "QUESTION",
@@ -534,6 +747,9 @@ __all__ = (
     "EXPIRY_HOURS",
     "MAX_ATTEMPTS",
     "FieldValueError",
+    "estimate_confirmation",
+    "is_day_estimate",
+    "parse_estimate",
     "empty_pending",
     "new_pending",
     "missing_fields",

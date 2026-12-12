@@ -46,12 +46,22 @@ _Persian_: پیشنهاد متقابل
 _Avoid_: negotiation, haggling
 
 **Peer escalation**:
-The point where a peer request gets no response by its deadline and a manager must override, extend, or cancel it.
+The point where a peer request gets no response by its deadline, or where a decline is contested, and a manager must decide it.
 _Persian_: ارجاع همتا
 _Avoid_: timeout, expiry
 
+**Decline**:
+A target's terminal refusal of a peer request, carrying a catalogued reason code whose coarse band the creator can see; final unless contested inside one working day.
+_Persian_: رد درخواست
+_Avoid_: rejection, refusal
+
+**Contest**:
+A creator's or an admin's one-working-day reopening of a decline as an escalation, so a manager decides with the capacity snapshot, the exact reason code, the note, and the deadline.
+_Persian_: اعتراض
+_Avoid_: appeal, re-open
+
 **Manager override**:
-A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent.
+A manager's decision to assign an escalated peer request anyway, bypassing peer acceptance but not the assignee's overload consent; after a decline it is band-gated (never `wrong_ask`) and marked; an admin who is the creator or target may make it, marked as a self-decision.
 _Persian_: تصمیم جایگزین مدیر
 _Avoid_: forced assignment, auto-assign
 
@@ -61,9 +71,29 @@ _Persian_: تسک موردی
 _Avoid_: unplanned work, extra task
 
 **Ad-hoc review**:
-A per-developer manager-consent batch for work added during an active sprint, separate from the sprint-start review.
+One manager-consent batch per mid-sprint proposal, holding only that proposal's task and separate from both the sprint-start review and any other proposal.
 _Persian_: بازبینی موردی
 _Avoid_: re-review, second report
+
+**Ad-hoc proposal**:
+An ad-hoc task from the developer's request until an admin's decision, whether or not its batch exists yet; an overload-gated proposal exists before its batch is decidable.
+_Persian_: پیشنهاد میان‌اسپرینت
+_Avoid_: request, submission
+
+**Proposal notice**:
+The immediately posted management-channel message that starts the latency clock; distinct from a reminder, which is a scheduled private DM.
+_Persian_: اعلان پیشنهاد
+_Avoid_: report, announcement
+
+**Attention DM**:
+The per-admin private delivery of a proposal notice, window-bound and working-day-only.
+_Persian_: پیام خصوصی توجه
+_Avoid_: alert, page
+
+**DM window**:
+A recipient's preferred DM hours (default 07:00-20:00), applied on working days for the mid-sprint flow.
+_Persian_: پنجره پیام خصوصی
+_Avoid_: quiet hours, send time
 
 **Assignee confirmation**:
 A manager-assigned task's target explicitly confirming its content and estimate; distinct from peer acceptance because the manager, not a peer, created the task.
@@ -123,6 +153,31 @@ The immutable record of a developer's available hours and the inputs that produc
 _Persian_: تصویر ظرفیت
 _Avoid_: capacity estimate, availability
 
+**Estimate day**:
+The unit a developer plans in, fixed at eight hours and converted to hours at the boundary, so no artifact stores or re-renders a day; it is shorter than the capacity day because the last hour is overhead, not planned task time.
+_Persian_: روز برآورد
+_Avoid_: work day, capacity day, person-day
+
+**Capacity day**:
+The nine-hour working day capacity is computed from, one hour longer than the estimate day, because admin and meeting overhead is not planned task time.
+_Persian_: روز ظرفیت
+_Avoid_: workday, estimate day
+
+**Half day**:
+Half of the estimate day (4 hours) when a developer plans work, but half of the capacity day (4.5 hours) when an admin declares leave; the two differ on purpose.
+_Persian_: نیم‌روز
+_Avoid_: 4.5-hour day, partial day
+
+**Sprint calendar**:
+The per-sprint record of declared exceptions to baseline capacity — team off days and workday or ceremony overrides — and the only channel through which capacity may change while a sprint is active.
+_Persian_: تقویم اسپرینت
+_Avoid_: schedule, config (baseline capacity lives in config, not here)
+
+**Team off day**:
+A whole or part of a working day that the whole team loses after the sprint has started, declared by an admin into that sprint's calendar and deducted from everyone's remaining capacity; it never rewrites an estimate or rebalances a plan on its own.
+_Persian_: تعطیلی تیمی
+_Avoid_: holiday, outage (a personal day off is capacity leave, not this)
+
 **Send-back**:
 A manager decision returning a developer's whole open batch for refinement, with notes.
 _Persian_: بازگشت برای اصلاح
@@ -139,9 +194,14 @@ _Persian_: تأیید دیرهنگام
 _Avoid_: retroactive approval
 
 **Self-consent**:
-Manager consent implied by an admin creating or owning a task; it skips manager review but not the assignee's content confirmation.
-_Persian_: تأیید ضمنی
-_Avoid_: auto-approval
+An admin's explicit consent to their own work — the batch they develop, a task assigned to them, their dedup question, their carry estimate or a post-approval edit — marked `self_consented` and recorded with a distinct audit entry and one digest line; it still needs the assignee's content confirmation on a manager-assigned task.
+_Persian_: تأیید شخصی
+_Avoid_: implied consent, auto-approval
+
+**Self-decision**:
+An admin's decision on a peer request they created or are the target of, marked `self_decided` with `conflict_roles` and recorded with a distinct audit entry and one digest line; the deciding admin is never asked for a second admin.
+_Persian_: تصمیم شخصی
+_Avoid_: self-approval, bypass
 
 **Consent record**:
 The append-only record binding a manager decision to one developer, one round, one plan version, and one capacity snapshot.
@@ -203,6 +263,16 @@ The single global cron job that collects every due reminder, groups them by flow
 _Persian_: پویش یادآورها
 _Avoid_: reminder job, cron fan-out
 
+**Decision notice**:
+The one private Persian DM that tells a developer an admin accepted, edited, sent back, or cancelled their batch; it is ledgered like a reminder but triggered by a decision.
+_Persian_: اعلان تصمیم
+_Avoid_: notification, alert
+
+**Review expiry warning**:
+The last-working-day reminder to a developer listing the undecided batches that sprint close will expire.
+_Persian_: هشدار پایان مهلت
+_Avoid_: countdown, final call
+
 **Feature switch**:
 The vault file that sets `off`, `dry_run`, or `live`, read by every mutation and fail-closed on a missing or unreadable value.
 _Persian_: کلید ویژگی
@@ -233,12 +303,22 @@ The private per-developer append-only event log at `02_Daily_Reports/team-metric
 _Persian_: دفتر متریک
 _Avoid_: analytics, dashboard
 
+**Series point**:
+One append-only row per person per closed sprint, holding planned and done counts, committed and delivered hours, merged MRs and two process counts; it survives event pruning so the growth ladder can be derived later.
+_Persian_: نقطه سری
+_Avoid_: score, history
+
+**Team digest**:
+The town-square message carrying sprint identity and aggregate team totals only, above a floor of three active developers, with no name, ranking, sub-group count or vault reference.
+_Persian_: خلاصه تیمی
+_Avoid_: scoreboard, report card
+
+**Leadership digest**:
+The admin-only metrics section: team totals and the full per-developer table ordered by username, with no delta, ranking or "who improved" line.
+_Persian_: خلاصه مدیریتی
+_Avoid_: leaderboard, performance review
+
 **Fault**:
 A repeated process pattern proposed privately to managers and recorded only with their decision; never a public call-out.
 _Persian_: ایراد
 _Avoid_: warning, strike
-
-**Deadlock**:
-The reported outcome when self-decision exclusion leaves no eligible admin; nothing is approved automatically.
-_Persian_: بن‌بست
-_Avoid_: impasse, timeout

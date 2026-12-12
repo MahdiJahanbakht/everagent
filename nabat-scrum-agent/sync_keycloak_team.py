@@ -26,7 +26,7 @@ TEAM_MAPPING_HEADER = """# =====================================================
 # Auto-synced from Keycloak when KEYCLOAK_URL is configured; manual edits to
 # preferred_dm_hours and role are preserved across syncs.
 #
-# Preferred DM window defaults to 09:00-17:00 for everyone; add the field only
+# Preferred DM window defaults to 07:00-20:00 for everyone; add the field only
 # to override it for one person.
 # =============================================================================
 """
@@ -160,7 +160,7 @@ def build_team_mapping(
     kc_users: list[dict[str, Any]],
     existing_data: dict[str, Any],
     admin_usernames: set[str],
-    default_dm_hours: str = "09:00-17:00",
+    default_dm_hours: str = "07:00-20:00",
 ) -> dict[str, Any]:
     """Merge Keycloak users with existing team-mapping.yaml preferences."""
     existing_by_user: dict[str, dict[str, Any]] = {}
@@ -203,7 +203,7 @@ def sync(commit: bool = False) -> bool:
     mapping_path = vault_path / "00_Agent_System" / "team-mapping.yaml"
     group_name = os.environ.get("KEYCLOAK_GROUP", "").strip()
     admin_group = os.environ.get("KEYCLOAK_ADMIN_GROUP", "").strip()
-    default_dm_hours = os.environ.get("KEYCLOAK_DEFAULT_DM_HOURS", "09:00-17:00").strip()
+    default_dm_hours = os.environ.get("KEYCLOAK_DEFAULT_DM_HOURS", "07:00-20:00").strip()
 
     session = requests.Session()
     session.verify = _verify_tls()

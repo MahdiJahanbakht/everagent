@@ -1427,6 +1427,66 @@ def _validate_metrics_log(
         )
         return issues
     seen: set[str] = set()
+    series = record.get("series")
+    if series is not None:
+        if not isinstance(series, list):
+            issues.append(
+                _issue(
+                    "error",
+                    "INVALID_TYPE",
+                    "series",
+                    "series must be a list",
+                    kind="metrics-log",
+                    path=path,
+                )
+            )
+        else:
+            point_ids: set[str] = set()
+            for index, point in enumerate(series):
+                prefix = f"series[{index}]"
+                try:
+                    validated = metrics_engine.validate_series_point(point)
+                except Exception as exc:  # noqa: BLE001 - every failure is an issue
+                    issues.append(
+                        _issue(
+                            "error",
+                            getattr(exc, "code", "METRICS_INVALID"),
+                            prefix,
+                            str(exc),
+                            kind="metrics-log",
+                            path=path,
+                        )
+                    )
+                    continue
+                point_id = str(validated.get("point_id"))
+                if point_id in point_ids:
+                    issues.append(
+                        _issue(
+                            "error",
+                            "DUPLICATE_EVENT",
+                            f"{prefix}.point_id",
+                            f"duplicate series point id {point_id!r}",
+                            kind="metrics-log",
+                            path=path,
+                        )
+                    )
+                point_ids.add(point_id)
+                if str(validated.get("sprint")) and str(
+                    validated.get("sprint")
+                ) not in sprints and not any(
+                    draft.sprint == str(validated.get("sprint"))
+                    for draft in drafts.values()
+                ):
+                    issues.append(
+                        _issue(
+                            "error",
+                            "CROSS_FILE_UNRESOLVED",
+                            f"{prefix}.sprint",
+                            f"sprint {validated.get('sprint')!r} does not exist",
+                            kind="metrics-log",
+                            path=path,
+                        )
+                    )
     task_index = {
         str(task.get("id"))
         for draft in drafts.values()

@@ -33,7 +33,7 @@ class TestSyncKeycloakTeam(unittest.TestCase):
             kc_users=kc_users,
             existing_data=existing,
             admin_usernames={"reza.lead"},
-            default_dm_hours="09:00-17:00",
+            default_dm_hours="07:00-20:00",
         )
         devs = {d["username"]: d for d in result["developers"]}
 
@@ -44,7 +44,7 @@ class TestSyncKeycloakTeam(unittest.TestCase):
 
         self.assertEqual(devs["reza.lead"]["role"], "admin")
         self.assertEqual(devs["sara.dev"]["name"], "sara.dev")
-        self.assertEqual(devs["sara.dev"]["preferred_dm_hours"], "09:00-17:00")
+        self.assertEqual(devs["sara.dev"]["preferred_dm_hours"], "07:00-20:00")
 
     def test_fetch_users_skips_service_accounts_and_disabled(self):
         session = MagicMock()
