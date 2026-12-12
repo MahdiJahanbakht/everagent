@@ -93,7 +93,7 @@ developer: "jane.doe"               # Mattermost username, stable key
 display_name: "Jane Doe"
 
 state: "drafting"                   # derived; see Derived draft state
-state_reason: "no tasks yet"
+state_reason: "هنوز تسکی نیست"
 
 capacity_hours: null                # null while capacity_status: pending
 capacity_status: "pending"          # pending | computed | stale

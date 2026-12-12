@@ -453,7 +453,7 @@ class DraftStateTest(DraftTestCase):
         )
         codes = [error["code"] for error in payload["details"]["errors"]]
         self.assertIn("STATE_MISMATCH", codes)
-        self.assertIn("derived state", payload["message"])
+        self.assertIn("وضعیت ذخیره‌شده", payload["message"])
 
     def test_validate_accepts_the_derived_ready_state(self):
         self.init()
@@ -506,7 +506,7 @@ class DraftBodyTest(DraftTestCase):
         self.assertIn(
             f"> نسخه 1 · آخرین به‌روزرسانی {metadata['updated_at']} توسط jane.doe.", body
         )
-        self.assertIn("| وضعیت | drafting — no tasks yet |", body)
+        self.assertIn("| وضعیت | drafting — هنوز تسکی نیست |", body)
         self.assertIn("| اسپرینت | Sprint-12 (12) |", body)
         self.assertIn("| ثبت‌شده | true |", body)
         self.assertIn("| تسک‌ها | 0 (0 نوشته‌شده، 0 لغوشده) |", body)
