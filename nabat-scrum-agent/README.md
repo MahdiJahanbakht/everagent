@@ -155,7 +155,7 @@ unknown key inside `nabat:` fails closed and names the key.
 | `schedules.daily-report.job` | string | daily-management-report | restart | `tasklib.cron` | Hermes cron job name (managed by `cron reconcile`). |
 | `schedules.daily-report.cron` | 5-field cron | 0 12 * * * | restart | `tasklib.cron` | Five-field cron expression. |
 | `schedules.daily-report.skill` | string | daily-management-report | restart | `tasklib.cron` | Skill the job runs. |
-| `schedules.daily-report.prompt` | text | Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, and post to Mattermost. | restart | `tasklib.cron` | Self-contained prompt handed to Hermes. |
+| `schedules.daily-report.prompt` | text | Run the daily-management-report skill: generate the 48-hour management report with Mermaid diagrams, archive in 02_Daily_Reports/, commit/push, post to the management channel, then run `metrics digest` so the helper posts the totals-only team digest to the team channel. | restart | `tasklib.cron` | Self-contained prompt handed to Hermes. |
 | `schedules.sprint-lifecycle-tick.job` | string | sprint-lifecycle-tick | restart | `tasklib.cron` | Hermes cron job name (managed by `cron reconcile`). |
 | `schedules.sprint-lifecycle-tick.cron` | 5-field cron | 5 0 * * * | restart | `tasklib.cron` | Five-field cron expression. |
 | `schedules.sprint-lifecycle-tick.skill` | string | sprint-lifecycle | restart | `tasklib.cron` | Skill the job runs. |

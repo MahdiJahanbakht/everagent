@@ -61,7 +61,31 @@ LOG_FIELDS = (
     "created_at",
     "updated_at",
     "events",
+    # The append-only per-person series, one point per closed sprint. Optional
+    # on read: a log written before the deploy has no section and gains it on
+    # the next write. `prune` never filters it, so the ladder's data outlives
+    # the 12-sprint event retention.
+    "series",
 )
+
+# One series point: enum-only counts and sums, no ratio. The id is
+# deterministic (``<sprint>:<developer>:<sprint_number>``), so a re-run is a
+# silent no-op.
+SERIES_FIELDS = (
+    "point_id",
+    "sprint",
+    "sprint_number",
+    "closed_at",
+    "tasks_planned",
+    "tasks_done",
+    "committed_hours",
+    "delivered_hours",
+    "merged_mrs",
+    "self_decisions",
+    "refusals",
+)
+SERIES_NULLABLE = ("tasks_done", "delivered_hours", "merged_mrs")
+_RATIO_KEY = re.compile(r"(pct|percent|ratio|average|avg|utilization|rate|trend)$")
 EVENT_FIELDS = (
     "schema_version",
     "event_id",
@@ -541,6 +565,7 @@ def _empty_log(username: str, display_name: str | None, at: str) -> dict[str, An
         "created_at": at,
         "updated_at": at,
         "events": [],
+        "series": [],
     }
 
 
@@ -583,6 +608,19 @@ def load_log(path: Path, *, developer: str | None = None) -> dict[str, Any]:
             details={"path": str(path)},
         )
     document["events"] = [dict(item) for item in events]
+    series = document.get("series")
+    if series is None:
+        document["series"] = []
+    elif not isinstance(series, list) or any(
+        not isinstance(item, Mapping) for item in series
+    ):
+        raise MetricsError(
+            f"the metrics log {path} has a malformed series list",
+            code="METRICS_LOG_INVALID",
+            details={"path": str(path)},
+        )
+    else:
+        document["series"] = [dict(item) for item in series]
     return document
 
 
@@ -661,6 +699,232 @@ def existing_event_ids(vault: Path, username: str) -> set[str]:
             details={"path": str(path)},
         )
     return {str(item.get("event_id")) for item in load_log(path, developer=username)["events"]}
+
+
+# ── The per-person series that outlives retention (D5, second half) ─────────
+
+
+def series_point_id(sprint: str, developer: str, sprint_number: int) -> str:
+    """The deterministic id; a re-run reuses it and a duplicate is a no-op."""
+    return f"{sprint}:{_safe_user(developer)}:{int(sprint_number)}"
+
+
+def validate_series_point(point: Mapping[str, Any]) -> dict[str, Any]:
+    """Enum-only counts and sums; a ratio or a free-text value is refused."""
+    if not isinstance(point, Mapping):
+        raise MetricsError(
+            "a series point must be a mapping",
+            code="METRICS_INVALID",
+        )
+    keys = tuple(point)
+    missing = [field for field in SERIES_FIELDS if field not in keys]
+    extra = [field for field in keys if field not in SERIES_FIELDS]
+    if missing or extra:
+        raise MetricsError(
+            "a series point must carry exactly the series fields",
+            code="METRICS_INVALID",
+            details={"missing": missing, "extra": extra},
+        )
+    if any(_RATIO_KEY.search(str(field)) for field in keys):
+        raise MetricsError(
+            "a series point never stores a ratio",
+            code="METRICS_INVALID",
+            details={"fields": list(keys)},
+        )
+    sprint = str(point.get("sprint") or "")
+    parts = str(point.get("point_id") or "").split(":")
+    if len(parts) != 3 or not parts[1]:
+        raise MetricsError(
+            "a series point id is not the deterministic sprint:developer:number",
+            code="METRICS_INVALID",
+            details={"point_id": point.get("point_id")},
+        )
+    developer = _safe_user(parts[1])
+    number = point.get("sprint_number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise MetricsError(
+            "a series point needs an integer sprint_number",
+            code="METRICS_INVALID",
+            details={"sprint_number": number},
+        )
+    expected = series_point_id(sprint, developer, number)
+    if str(point.get("point_id") or "") != expected:
+        raise MetricsError(
+            "a series point id is not the deterministic sprint:developer:number",
+            code="METRICS_INVALID",
+            details={"point_id": point.get("point_id"), "expected": expected},
+        )
+    closed_at = str(point.get("closed_at") or "")
+    try:
+        datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise MetricsError(
+            "a series point needs an ISO closed_at",
+            code="METRICS_INVALID",
+            details={"closed_at": closed_at},
+        ) from exc
+    result: dict[str, Any] = {
+        "point_id": expected,
+        "sprint": sprint,
+        "sprint_number": number,
+        "closed_at": closed_at,
+    }
+    for field in SERIES_FIELDS[4:]:
+        value = point.get(field)
+        if value is None:
+            if field not in SERIES_NULLABLE:
+                raise MetricsError(
+                    f"a series point needs a count for {field}",
+                    code="METRICS_INVALID",
+                    details={"field": field},
+                )
+            result[field] = None
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise MetricsError(
+                f"a series point stores only counts and sums ({field})",
+                code="METRICS_INVALID",
+                details={"field": field, "value": value},
+            )
+        if float(value) < 0:
+            raise MetricsError(
+                f"a series point cannot store a negative {field}",
+                code="METRICS_INVALID",
+                details={"field": field, "value": value},
+            )
+        result[field] = _clean_number(value)
+    return result
+
+
+def series_point(
+    row: Mapping[str, Any],
+    *,
+    sprint: str,
+    sprint_number: int,
+    at: str,
+) -> dict[str, Any]:
+    """One point from one snapshot row: planned/done, hours, merged MRs, counts."""
+    developer = normalize_user(row.get("developer"))
+    if not developer:
+        raise MetricsError(
+            "a series point needs a developer",
+            code="METRICS_INVALID",
+        )
+    return validate_series_point(
+        {
+            "point_id": series_point_id(sprint, developer, sprint_number),
+            "sprint": sprint,
+            "sprint_number": int(sprint_number),
+            "closed_at": at,
+            "tasks_planned": _as_int(row.get("tasks_planned")),
+            "tasks_done": row.get("tasks_done_from_jira"),
+            "committed_hours": _clean_number(row.get("planned_hours")) or 0,
+            "delivered_hours": row.get("delivered_hours"),
+            "merged_mrs": row.get("merged_mrs"),
+            "self_decisions": _as_int(row.get("self_decisions")),
+            "refusals": _as_int(row.get("peer_declined")),
+        }
+    )
+
+
+def _append_series_locked(
+    vault: Path, username: str, points: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    subject = _safe_user(username)
+    path = log_path(vault, subject)
+    with locking.FileLock(path, path=lock_path(vault, subject)):
+        if path.is_file():
+            document = load_log(path, developer=subject)
+        else:
+            document = _empty_log(subject, None, _now())
+        known = {str(item.get("point_id")) for item in document["series"]}
+        appended: list[str] = []
+        for raw in points:
+            point = validate_series_point(raw)
+            if str(point["point_id"]) in known:
+                continue
+            document["series"].append(point)
+            known.add(str(point["point_id"]))
+            appended.append(str(point["point_id"]))
+        if not appended:
+            return []
+        document["updated_at"] = _now()
+        _save_log(vault, subject, document)
+        return appended
+
+
+def write_series(vault: Path, snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """Append one point per developer row from a close snapshot; idempotent."""
+    sprint = str(snapshot.get("sprint") or "")
+    number = snapshot.get("sprint_number")
+    at = str(snapshot.get("generated_at") or _now())
+    if not sprint or not isinstance(number, int) or isinstance(number, bool):
+        raise MetricsError(
+            "a series write needs the snapshot's sprint and number",
+            code="METRICS_INVALID",
+        )
+    appended: dict[str, list[str]] = {}
+    for row in snapshot.get("developers") or []:
+        if not isinstance(row, Mapping):
+            continue
+        developer = normalize_user(row.get("developer"))
+        if not developer:
+            continue
+        try:
+            points = [
+                series_point(
+                    row, sprint=sprint, sprint_number=int(number), at=at
+                )
+            ]
+            added = _append_series_locked(vault, developer, points)
+        except MetricsError:
+            # A series failure never blocks the close or the snapshot.
+            continue
+        if added:
+            appended[developer] = added
+    return {"sprint": sprint, "appended": appended}
+
+
+def series_points(vault: Path, sprint: str | None = None) -> list[dict[str, Any]]:
+    """Every stored point, ordered by sprint number then developer."""
+    points: list[dict[str, Any]] = []
+    root = root_path(vault)
+    if not root.is_dir():
+        return points
+    for path in sorted(root.glob("*.yaml")):
+        if path.name.startswith(".") or path.name == "fault-proposals.yaml":
+            continue
+        try:
+            document = load_log(path)
+        except MetricsError:
+            continue
+        for point in document.get("series") or []:
+            if not isinstance(point, Mapping):
+                continue
+            if sprint is not None and str(point.get("sprint")) != sprint:
+                continue
+            points.append(dict(point))
+    points.sort(
+        key=lambda item: (
+            int(item.get("sprint_number") or 0),
+            str(item.get("point_id") or ""),
+        )
+    )
+    return points
+
+
+def series_for_sprint(
+    vault: Path, sprint: str | None
+) -> dict[str, dict[str, Any]]:
+    """Points keyed by developer for one sprint; empty when none are written."""
+    if not sprint:
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    for point in series_points(vault, sprint):
+        parts = str(point.get("point_id") or "").split(":")
+        if len(parts) == 3 and parts[1]:
+            found[parts[1]] = point
+    return found
 
 
 # ── Failure queue ───────────────────────────────────────────────────────────
@@ -1475,6 +1739,7 @@ def prune(
             "events": len(events),
             "kept": len(kept),
             "removed": dropped,
+            "series_points": len(document.get("series") or []),
             "sprints": sorted(allowed),
         }
         if not dropped:
@@ -1483,7 +1748,10 @@ def prune(
         kept_sprints.update(allowed)
         if not apply:
             continue
+        # Events are pruned; the per-person series is not. It is the ladder's
+        # append-only data and outlives `metrics.retention_sprints`.
         document["events"] = [dict(event) for event in kept]
+        document["series"] = [dict(point) for point in document.get("series") or []]
         if current is not None and current_number is not None:
             document["events"].append(
                 make_event(
@@ -1831,6 +2099,9 @@ COUNTER_FIELDS = (
     "tasks_carried_in",
     "tasks_carried_out",
     "tasks_done_from_jira",
+    "delivered_hours",
+    "merged_mrs",
+    "self_decisions",
     "intake_late",
     "intake_deadline_missed",
     "intake_reminders",
@@ -2023,6 +2294,8 @@ def _developer_counters(
     carry_proposals: Sequence[Mapping[str, Any]],
     carry_audit: Sequence[Mapping[str, Any]],
     done_tasks: int | None,
+    done_task_ids: set[str] | None = None,
+    merged_mrs: int | None = None,
     start_date: Any,
 ) -> dict[str, Any]:
     summary = summarize(events)["summary"]
@@ -2060,6 +2333,23 @@ def _developer_counters(
         # A reminder with no submission is a missed deadline; a developer with
         # no intake activity at all is not on this exception surface.
         deadline_missed = reminders > 0
+    delivered_hours: int | float | None = None
+    if done_task_ids is not None:
+        delivered = 0.0
+        for task in non_cancelled:
+            if str(task.get("id")) not in done_task_ids:
+                continue
+            value = task.get("hours_needed")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                delivered += float(value)
+        delivered_hours = _clean_number(delivered)
+    self_decisions = sum(
+        1
+        for entry in metadata.get("audit") or []
+        if isinstance(entry, Mapping)
+        and str(entry.get("action") or "") in SELF_DECISION_ACTIONS
+        and normalize_user(entry.get("by")) == normalize_user(metadata.get("developer"))
+    )
     return {
         "capacity_hours": _clean_number(metadata.get("capacity_hours")) or 0,
         "planned_hours": _clean_number(metadata.get("planned_hours")) or 0,
@@ -2069,6 +2359,9 @@ def _developer_counters(
         "tasks_carried_in": sum(1 for task in non_cancelled if task.get("origin") == "carried"),
         "tasks_carried_out": approved,
         "tasks_done_from_jira": done_tasks,
+        "delivered_hours": delivered_hours,
+        "merged_mrs": merged_mrs,
+        "self_decisions": self_decisions,
         "intake_submitted_at": submitted_at,
         "intake_lead_hours": _intake_lead_hours(submitted_at, start_date),
         "intake_late": bool(summary.get("intake_late")),
@@ -2243,11 +2536,11 @@ def _team_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         values = [row.get(field) for row in rows]
         if field in ("intake_late", "intake_deadline_missed", "carry_review_missed"):
             team[field] = _bool_count(values)
-        elif field == "tasks_done_from_jira":
+        elif field in ("tasks_done_from_jira", "delivered_hours", "merged_mrs"):
             if any(value is None for value in values) and values:
                 team[field] = None
             else:
-                team[field] = _as_int(_sum(values))
+                team[field] = _sum(values)
         else:
             team[field] = _sum(values)
     team["system"] = {
@@ -2275,6 +2568,7 @@ def _build_snapshot(
     entry: Mapping[str, Any] | None,
     jira_read: str,
     done_found: Sequence[Mapping[str, Any]],
+    merged_mrs: Mapping[str, int] | None = None,
 ) -> dict[str, Any] | None:
     drafts, events = _gather(vault, sprint)
     total = sum(len(items) for items in events.values())
@@ -2282,10 +2576,13 @@ def _build_snapshot(
         return None
     carry_candidates, carry_proposals, carry_audit = _carry_rows(vault, sprint)
     done_by_dev: dict[str, int] | None = None
+    done_ids_by_dev: dict[str, set[str]] | None = None
     if jira_read == "ok":
         done_by_dev = defaultdict(int)
+        done_ids_by_dev = defaultdict(set)
         for item in done_found:
             done_by_dev[str(item["developer"])] += 1
+            done_ids_by_dev[str(item["developer"])].add(str(item["task_id"]))
     start_date = (entry or {}).get("start_date")
     number = int((entry or {}).get("number") or _sprint_number(vault, sprint))
     rows: list[dict[str, Any]] = []
@@ -2315,6 +2612,14 @@ def _build_snapshot(
             ],
             done_tasks=(
                 int(done_by_dev.get(name, 0)) if jira_read == "ok" and done_by_dev is not None else None
+            ),
+            done_task_ids=(
+                set(done_ids_by_dev.get(name, set()))
+                if done_ids_by_dev is not None
+                else None
+            ),
+            merged_mrs=(
+                int(merged_mrs.get(name, 0)) if merged_mrs is not None else None
             ),
             start_date=start_date,
         )
@@ -2363,11 +2668,21 @@ def write_snapshot(
     sprint: str,
     now: str,
     transport: Any = None,
+    merged_mrs: Mapping[str, int] | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Write the immutable close snapshot once; zero events writes nothing."""
     path = snapshot_path(vault, sprint)
     if path.is_file():
+        # A crash between the snapshot and the series leaves the series short.
+        # Completing it from the stored snapshot is idempotent and is not a
+        # historical recalculation: the close is finished, nothing is replayed.
+        try:
+            stored = load_snapshot(vault, sprint)
+            if stored is not None:
+                write_series(vault, stored)
+        except Exception:  # noqa: BLE001 - a series failure never blocks the close
+            pass
         raise MetricsError(
             f"the sprint snapshot for {sprint} is already written",
             code="SNAPSHOT_ALREADY_WRITTEN",
@@ -2394,6 +2709,7 @@ def write_snapshot(
         entry=entry,
         jira_read=jira_read,
         done_found=done_found,
+        merged_mrs=merged_mrs,
     )
     if snapshot is None:
         return {
@@ -2432,6 +2748,7 @@ def write_snapshot(
                 entry=entry,
                 jira_read=jira_read,
                 done_found=done_found,
+                merged_mrs=merged_mrs,
             )
             if refreshed is not None:
                 snapshot = refreshed
@@ -2451,12 +2768,19 @@ def write_snapshot(
                 snapshot, sort_keys=False, allow_unicode=True, default_flow_style=False
             ),
         )
+    # The per-person series is written at the same close and never pruned.
+    series_written: dict[str, Any] = {"sprint": sprint, "appended": {}}
+    try:
+        series_written = write_series(vault, snapshot)
+    except Exception:  # noqa: BLE001 - a series failure never fails the close
+        series_written["appended"] = {}
     return {
         "sprint": sprint,
         "written": True,
         "path": str(path),
         "event_count": snapshot.get("event_count"),
         "jira_read": snapshot.get("jira_read"),
+        "series": series_written.get("appended") or {},
         "dry_run": False,
     }
 
@@ -2557,9 +2881,640 @@ def sprint_metrics(vault: Path, sprint: str, *, now: str | None = None) -> dict[
             continue
         item = dict(row)
         item["ratios"] = _ratios(item.get("capacity_hours"), item.get("planned_hours"))
+        item["series"] = None
         data["developers"].append(item)
+    # Leadership rows read the append-only series when the sprint has one; the
+    # snapshot/log counters stay in the row for a sprint closed before the
+    # series existed. Nothing is recalculated.
+    points = series_for_sprint(vault, str(data["sprint"]))
+    if points:
+        for item in data["developers"]:
+            point = points.get(normalize_user(item.get("developer")))
+            if point is not None:
+                item["series"] = point
     data["pending_proposals"] = pending_proposals(vault)
     return data
+
+
+# ── Two audiences: totals to town-square, rows to leadership (D5) ───────────
+#
+# One read feeds two renderers. ``render_team_digest(totals)`` is never handed
+# the per-person rows and refuses any key outside the aggregate whitelist;
+# ``render_lead_digest(totals, rows)`` is the admin-only table. All copy is a
+# fixed Persian template rendered from code — the model picks nothing.
+
+TEAM_FLOOR = 3
+DIGEST_SNAPSHOT = "team-digest.yaml"
+DIGEST_RELATIVE = "01_Sprints/{sprint}/planning/" + DIGEST_SNAPSHOT
+DIGEST_LOCK_RELATIVE = "01_Sprints/{sprint}/planning/.locks/team-digest.lock"
+
+TEAM_TOTALS_FIELDS = (
+    "sprint",
+    "sprint_number",
+    "day",
+    "days",
+    "days_remaining",
+    "active_developers",
+    "committed_tasks",
+    "done_tasks",
+    "committed_hours",
+    "delivered_hours",
+    "remaining_hours",
+    "added_tasks",
+    "carried_tasks",
+    "focus",
+)
+
+# A totals mapping is aggregates only. Any of these keys means a caller tried
+# to hand the team renderer something person-shaped, so it fails closed.
+TEAM_FORBIDDEN_FIELDS = frozenset(
+    {
+        "rows",
+        "developers",
+        "developer",
+        "display_name",
+        "username",
+        "usernames",
+        "names",
+        "people",
+        "subject",
+        "ranking",
+        "rank",
+        "average",
+        "avg",
+        "trend",
+        "delta",
+        "per_developer",
+    }
+)
+
+# A team post may not point into the vault or name a runtime record.
+_TEAM_LEAK = re.compile(
+    r"(01_Sprints/|02_Daily_Reports/|https?://|\b\w[\w.-]*-T\d+\b|:R\d+\b|\.md\b)"
+)
+
+TEAM_DIGEST_FOCUS = {
+    "first_day": "امروز روز نخست اسپرینت است.",
+    "close_soon": "کمتر از دو روز کاری تا پایان اسپرینت مانده است.",
+    "last_day": "امروز آخرین روز اسپرینت است.",
+}
+
+TEAM_DIGEST_HEADER = "🌱 **{sprint} · روز {day} از {days} · {days_remaining} روز باقی‌مانده**"
+TEAM_DIGEST_COMMITMENT = "تعهد: {committed_tasks} تسک · انجام‌شده: {done_tasks} تسک"
+TEAM_DIGEST_HOURS = (
+    "ساعت تعهد: {committed_hours} · ساعت تحویل‌شده: {delivered_hours} · "
+    "ساعت باقی‌مانده: {remaining_hours}"
+)
+TEAM_DIGEST_MOVEMENT = "افزوده‌شده: {added_tasks} · منتقل‌شده: {carried_tasks}"
+TEAM_DIGEST_FLOOR_NOTE = (
+    "جمع تیمی برای {active_developers} توسعه‌دهنده فعال؛ "
+    "هیچ عدد فردی در این کانال منتشر نمی‌شود."
+)
+TEAM_END_SUMMARY = (
+    "جمع تیمی: {committed_tasks} تسک تعهد · {done_tasks} تسک انجام‌شده · "
+    "{remaining_hours} باقی‌مانده"
+)
+
+LEAD_HEADING = "## متریک‌های تیم (مدیریتی)"
+LEAD_NOTE = (
+    "اسپرینت {sprint} · {active_developers} توسعه‌دهنده · "
+    "مرتب بر اساس نام کاربری؛ بدون رتبه‌بندی، بدون مقایسه و بدون روند."
+)
+LEAD_TABLE_HEADER = (
+    "| نام کاربری | برنامه‌ریزی‌شده | انجام‌شده | ساعت تعهد | ساعت تحویل | MR ادغام‌شده |"
+)
+LEAD_TABLE_RULE = "|---|---|---|---|---|---|"
+LEAD_TOTALS_NOTE = "جمع تیم: {committed_tasks} تسک تعهد · {done_tasks} تسک انجام‌شده · ساعت باقی‌مانده {remaining_hours}"
+
+
+def _fa_hours(value: Any) -> str:
+    number = _clean_number(value)
+    if number is None:
+        return "—"
+    if float(number).is_integer():
+        return f"{int(number)} ساعت"
+    return f"{number} ساعت"
+
+
+def _check_team_totals(totals: Mapping[str, Any]) -> None:
+    """Fail closed on a non-aggregate or unknown key, before any rendering."""
+    if not isinstance(totals, Mapping):
+        raise MetricsError(
+            "the team digest needs an aggregate totals mapping",
+            code="METRICS_INVALID",
+        )
+    forbidden = sorted(str(key) for key in totals if key in TEAM_FORBIDDEN_FIELDS)
+    if forbidden:
+        raise MetricsError(
+            "the team digest never receives per-person rows",
+            code="METRICS_INVALID",
+            details={"forbidden": forbidden},
+        )
+    unknown = sorted(str(key) for key in totals if key not in TEAM_TOTALS_FIELDS)
+    if unknown:
+        raise MetricsError(
+            "the team digest accepts only the aggregate totals whitelist",
+            code="METRICS_INVALID",
+            details={"unknown": unknown},
+        )
+    if _as_int(totals.get("active_developers")) < TEAM_FLOOR:
+        raise MetricsError(
+            "no numeric team figure is published below three active developers",
+            code="TEAM_DIGEST_BELOW_FLOOR",
+            details={"active_developers": totals.get("active_developers")},
+        )
+
+
+def _team_leak_check(text: str) -> None:
+    match = _TEAM_LEAK.search(str(text or ""))
+    if match:
+        raise MetricsError(
+            "the team digest may not carry a vault path or a record id",
+            code="METRICS_INVALID",
+            details={"match": match.group(0)},
+        )
+
+
+def render_team_digest(totals: Mapping[str, Any]) -> str:
+    """The town-square digest: aggregate totals only, fixed Persian template.
+
+    The signature takes the totals mapping alone. It is never handed the rows,
+    refuses a person-shaped key, refuses to render below the floor, and scans
+    its own output for a vault reference.
+    """
+    _check_team_totals(totals)
+    done = totals.get("done_tasks")
+    lines = [
+        TEAM_DIGEST_HEADER.format(
+            sprint=totals.get("sprint"),
+            day=_as_int(totals.get("day")),
+            days=_as_int(totals.get("days")),
+            days_remaining=_as_int(totals.get("days_remaining")),
+        ),
+        TEAM_DIGEST_COMMITMENT.format(
+            committed_tasks=_as_int(totals.get("committed_tasks")),
+            done_tasks="—" if done is None else str(_as_int(done)),
+        ),
+        TEAM_DIGEST_HOURS.format(
+            committed_hours=_fa_hours(totals.get("committed_hours")),
+            delivered_hours=_fa_hours(totals.get("delivered_hours")),
+            remaining_hours=_fa_hours(totals.get("remaining_hours")),
+        ),
+        TEAM_DIGEST_MOVEMENT.format(
+            added_tasks=_as_int(totals.get("added_tasks")),
+            carried_tasks=_as_int(totals.get("carried_tasks")),
+        ),
+        TEAM_DIGEST_FLOOR_NOTE.format(
+            active_developers=_as_int(totals.get("active_developers"))
+        ),
+    ]
+    focus = TEAM_DIGEST_FOCUS.get(str(totals.get("focus") or ""))
+    if focus:
+        lines.append(focus)
+    text = "\n".join(lines)
+    _team_leak_check(text)
+    return text
+
+
+def render_team_summary(totals: Mapping[str, Any]) -> str:
+    """One aggregate line for an end-of-sprint post; same guards, same floor."""
+    _check_team_totals(totals)
+    done = totals.get("done_tasks")
+    text = TEAM_END_SUMMARY.format(
+        committed_tasks=_as_int(totals.get("committed_tasks")),
+        done_tasks="—" if done is None else str(_as_int(done)),
+        remaining_hours=_fa_hours(totals.get("remaining_hours")),
+    )
+    _team_leak_check(text)
+    return text
+
+
+def render_lead_digest(
+    totals: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]
+) -> str:
+    """The leadership digest: the full per-developer table, unranked.
+
+    The series supplies planned, done, committed hours, delivered hours and
+    merged MRs when the sprint has a point; otherwise the row's own counters.
+    Rows are ordered by username. No delta, no ranking, no ``who improved``.
+    """
+    items = [row for row in rows if isinstance(row, Mapping)]
+    items.sort(key=lambda item: normalize_user(item.get("developer")) or "")
+    lines = [
+        LEAD_HEADING,
+        "",
+        LEAD_NOTE.format(
+            sprint=totals.get("sprint"),
+            active_developers=_as_int(totals.get("active_developers")),
+        ),
+        "",
+        LEAD_TABLE_HEADER,
+        LEAD_TABLE_RULE,
+    ]
+    for row in items:
+        point = row.get("series") if isinstance(row.get("series"), Mapping) else {}
+        planned = point.get("tasks_planned", row.get("tasks_planned"))
+        done = point.get("tasks_done", row.get("tasks_done_from_jira"))
+        committed = point.get("committed_hours", row.get("planned_hours"))
+        delivered = point.get("delivered_hours", row.get("delivered_hours"))
+        merged = point.get("merged_mrs", row.get("merged_mrs"))
+        lines.append(
+            "| "
+            + " | ".join(
+                (
+                    str(normalize_user(row.get("developer")) or "—"),
+                    str(_as_int(planned)),
+                    "—" if done is None else str(_as_int(done)),
+                    _hours_text(committed),
+                    "—" if delivered is None else _hours_text(delivered),
+                    "—" if merged is None else str(_as_int(merged)),
+                )
+            )
+            + " |"
+        )
+    lines.extend(
+        [
+            "",
+            LEAD_TOTALS_NOTE.format(
+                committed_tasks=_as_int(totals.get("committed_tasks")),
+                done_tasks=_as_int(totals.get("done_tasks")),
+                remaining_hours=_fa_hours(totals.get("remaining_hours")),
+            ),
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _date_or_none(value: Any) -> Any:
+    from datetime import date
+
+    try:
+        return date.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_working_day(vault: Path, sprint: str, day: Any) -> bool:
+    from . import capacity
+
+    config = capacity.load_config(capacity.resolve_config_path(Path(vault)))
+    calendar = capacity.load_calendar(Path(vault), sprint)
+    names = tuple(calendar.workdays or config.workdays)
+    if capacity._weekday_name(day) not in names:
+        return False
+    for holiday in calendar.team_holidays:
+        if _date_or_none(holiday.get("date")) != day:
+            continue
+        hours = holiday.get("hours")
+        if hours is None or float(hours) > 0:
+            return False
+    return True
+
+
+def _digest_focus(day: int, days: int) -> str:
+    if days and day == 1:
+        return "first_day"
+    if days and day >= days:
+        return "last_day"
+    if days and days - day <= 2:
+        return "close_soon"
+    return ""
+
+
+def digest_totals(
+    vault: Path, sprint: str, *, now: datetime
+) -> dict[str, Any]:
+    """Build the whitelisted aggregate totals from the one metrics read."""
+    resolved = resolve_sprint(vault, sprint) or str(sprint)
+    view = sprint_metrics(vault, resolved, now=now.isoformat())
+    return _totals_from_view(vault, view, now)
+
+
+def _totals_from_view(
+    vault: Path, view: Mapping[str, Any], now: datetime
+) -> dict[str, Any]:
+    resolved = str(view.get("sprint") or "")
+    team = dict(view.get("team") or {})
+    entry = _registry_entry(vault, resolved) or {}
+    start = _date_or_none(entry.get("start_date") or view.get("start_date"))
+    end = _date_or_none(entry.get("end_date") or view.get("end_date"))
+    today = now.date()
+    days = (end - start).days + 1 if start is not None and end is not None else 0
+    day = 0
+    days_remaining = 0
+    if start is not None and days > 0:
+        day = max(1, min(days, (today - start).days + 1))
+        days_remaining = max(0, days - day)
+    rows = [row for row in view.get("developers") or [] if isinstance(row, Mapping)]
+    committed_tasks = _as_int(team.get("tasks_planned"))
+    carried_tasks = _as_int(team.get("tasks_carried_in"))
+    committed_hours = _clean_number(team.get("planned_hours")) or 0
+    delivered = _clean_number(team.get("delivered_hours"))
+    remaining = (
+        _clean_number(max(0.0, float(committed_hours) - float(delivered)))
+        if delivered is not None
+        else None
+    )
+    return {
+        "sprint": str(view.get("sprint") or resolved),
+        "sprint_number": view.get("sprint_number"),
+        "day": day,
+        "days": days,
+        "days_remaining": days_remaining,
+        "active_developers": len(rows),
+        "committed_tasks": committed_tasks,
+        "done_tasks": team.get("tasks_done_from_jira"),
+        "committed_hours": committed_hours,
+        "delivered_hours": delivered,
+        "remaining_hours": remaining,
+        "added_tasks": max(0, committed_tasks - carried_tasks),
+        "carried_tasks": carried_tasks,
+        "focus": _digest_focus(day, days),
+    }
+
+
+def _digest_signature(totals: Mapping[str, Any]) -> str:
+    """What changed since the last digest — deliberately not the day counter."""
+    payload = json.dumps(
+        [
+            totals.get("sprint_number"),
+            totals.get("committed_tasks"),
+            totals.get("done_tasks"),
+            totals.get("committed_hours"),
+            totals.get("delivered_hours"),
+            totals.get("remaining_hours"),
+            totals.get("added_tasks"),
+            totals.get("carried_tasks"),
+            totals.get("active_developers"),
+        ],
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def team_digest(
+    vault: Path, *, sprint: str | None = None, now: datetime
+) -> dict[str, Any]:
+    """Decide whether the 12:00 digest fires, then render it from totals only."""
+    name = resolve_sprint(vault, sprint) if sprint else default_sprint(vault)
+    if not name:
+        return {"render": False, "reason": "no_sprint", "sprint": None, "text": ""}
+    try:
+        view = sprint_metrics(vault, name, now=now.isoformat())
+    except MetricsError as exc:
+        if exc.code == "METRICS_NOT_FOUND":
+            return {"render": False, "reason": "empty", "sprint": name, "text": ""}
+        raise
+    rows = [row for row in view.get("developers") or [] if isinstance(row, Mapping)]
+    if not rows or not _as_int(view.get("event_count")):
+        return {"render": False, "reason": "empty", "sprint": name, "text": ""}
+    if not _is_working_day(vault, name, now.date()):
+        return {
+            "render": False,
+            "reason": "non_working_day",
+            "sprint": name,
+            "text": "",
+        }
+    totals = digest_totals(vault, name, now=now)
+    if _as_int(totals.get("active_developers")) < TEAM_FLOOR:
+        return {
+            "render": False,
+            "reason": "below_floor",
+            "sprint": name,
+            "totals": totals,
+            "text": "",
+        }
+    text = render_team_digest(totals)
+    return {
+        "render": True,
+        "reason": "ready",
+        "sprint": name,
+        "totals": totals,
+        "signature": _digest_signature(totals),
+        "text": text,
+    }
+
+
+# ── The digest delivery ledger: loud failure, retry, adopt, no fallback ─────
+
+
+def digest_path(vault: Path, sprint: str) -> Path:
+    return Path(vault) / DIGEST_RELATIVE.format(sprint=sprint)
+
+
+def load_digest(vault: Path, sprint: str) -> dict[str, Any]:
+    path = digest_path(vault, sprint)
+    if not path.is_file():
+        return {"schema_version": 1, "sprint": sprint, "deliveries": []}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise MetricsError(
+            f"cannot read the team-digest ledger {path}: {exc}",
+            code="METRICS_LOG_INVALID",
+            details={"path": str(path)},
+        ) from exc
+    if not isinstance(raw, Mapping):
+        raise MetricsError(
+            f"the team-digest ledger {path} must be a mapping",
+            code="METRICS_LOG_INVALID",
+            details={"path": str(path)},
+        )
+    document = dict(raw)
+    document.setdefault("schema_version", 1)
+    document.setdefault("sprint", sprint)
+    deliveries = document.get("deliveries")
+    if deliveries is None:
+        document["deliveries"] = []
+    elif not isinstance(deliveries, list):
+        raise MetricsError(
+            f"the team-digest ledger {path} has a malformed deliveries list",
+            code="METRICS_LOG_INVALID",
+            details={"path": str(path)},
+        )
+    return document
+
+
+def _save_digest(vault: Path, sprint: str, document: Mapping[str, Any]) -> None:
+    path = digest_path(vault, sprint)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic.atomic_write_text(
+        path,
+        yaml.safe_dump(
+            dict(document), sort_keys=False, allow_unicode=True, default_flow_style=False
+        ),
+    )
+
+
+def _digest_key(sprint: str, day: Any) -> str:
+    return f"{sprint}:{day.isoformat()}"
+
+
+def _digest_failure_text(channel: str, error: str) -> str:
+    problem = f"the team digest post to channel {channel!r} failed: {error}"
+    action = (
+        "عضویت ربات در کانال تیم و مقدار `MM_TEAM_CHANNEL` را بررسی کنید؛ "
+        "ارسال بعدی دوباره تلاش می‌کند و جای دیگری ارسال نمی‌شود"
+    )
+    return language.failure(problem, action, reader="operator")
+
+
+def deliver_team_digest(
+    vault: Path,
+    *,
+    sprint: str | None = None,
+    now: datetime,
+    transport: Any,
+    env: Mapping[str, str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Post the totals digest once per day, loudly, with no silent fallback."""
+    state = team_digest(vault, sprint=sprint, now=now)
+    name = str(state.get("sprint") or "")
+    if not state.get("render"):
+        return {
+            "status": "skipped",
+            "reason": state.get("reason"),
+            "sprint": name or None,
+            "text": "",
+            "deliveries": [],
+        }
+    key = _digest_key(name, now.date())
+    signature = str(state.get("signature") or "")
+    lock_path = Path(vault) / DIGEST_LOCK_RELATIVE.format(sprint=name)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with locking.FileLock(digest_path(vault, name), path=lock_path):
+        document = load_digest(vault, name)
+        deliveries = [
+            dict(item)
+            for item in document.get("deliveries") or []
+            if isinstance(item, Mapping)
+        ]
+        entry = next((item for item in deliveries if item.get("key") == key), None)
+        if entry is not None and entry.get("state") == "sent":
+            return {
+                "status": "already_sent",
+                "reason": "sent",
+                "sprint": name,
+                "text": "",
+                "message_id": entry.get("message_id"),
+                "deliveries": deliveries,
+            }
+        last = next(
+            (item for item in reversed(deliveries) if item.get("state") == "sent"),
+            None,
+        )
+        if entry is None and last is not None and last.get("signature") == signature:
+            return {
+                "status": "skipped",
+                "reason": "no_change",
+                "sprint": name,
+                "text": "",
+                "deliveries": deliveries,
+            }
+        if entry is None:
+            entry = {
+                "key": key,
+                "at": now.replace(microsecond=0).isoformat(),
+                "state": "pending",
+                "attempts": 0,
+                "message_id": None,
+                "channel": None,
+                "channel_id": None,
+                "last_error": None,
+                "signature": signature,
+            }
+            deliveries.append(entry)
+        entry["attempts"] = int(entry.get("attempts") or 0) + 1
+        entry["last_attempt_at"] = now.replace(microsecond=0).isoformat()
+        entry["signature"] = signature
+        if dry_run:
+            # A rehearsal writes nothing, not even a ledger row.
+            return {
+                "status": "planned",
+                "reason": "dry_run",
+                "sprint": name,
+                "text": state.get("text"),
+                "deliveries": deliveries,
+            }
+        if entry.get("message_id"):
+            # A prior attempt already posted; adopt it instead of duplicating.
+            entry.update(state="sent", last_error=None)
+            document["deliveries"] = deliveries
+            _save_digest(vault, name, document)
+            return {
+                "status": "adopted",
+                "reason": "post_exists",
+                "sprint": name,
+                "text": "",
+                "message_id": entry.get("message_id"),
+                "deliveries": deliveries,
+            }
+        entry["state"] = "sending"
+        document["deliveries"] = deliveries
+        _save_digest(vault, name, document)
+        channel = ""
+        try:
+            channel = str(transport.resolve_team_channel())
+        except Exception as exc:  # noqa: BLE001 - a missing channel is the failure
+            channel = ""
+            error = str(exc)
+        else:
+            error = ""
+        if not error:
+            try:
+                post = transport.send_team(str(state.get("text") or ""))
+            except Exception as exc:  # noqa: BLE001 - the failure is the loud row
+                error = str(exc)
+            else:
+                entry.update(
+                    state="sent",
+                    message_id=str(post.get("id")),
+                    channel_id=str(post.get("channel_id") or ""),
+                    channel=channel,
+                    last_error=None,
+                    sent_at=now.replace(microsecond=0).isoformat(),
+                )
+                document["deliveries"] = deliveries
+                _save_digest(vault, name, document)
+                return {
+                    "status": "sent",
+                    "reason": "posted",
+                    "sprint": name,
+                    "text": state.get("text"),
+                    "message_id": entry.get("message_id"),
+                    "deliveries": deliveries,
+                }
+        entry.update(
+            state="failed",
+            channel=channel or None,
+            last_error=error,
+            fix="MM_TEAM_CHANNEL resolves to a channel the bot may post in",
+        )
+        document["deliveries"] = deliveries
+        _save_digest(vault, name, document)
+        dms: list[dict[str, Any]] = []
+        if transport is not None:
+            message = _digest_failure_text(channel or "team", error)
+            for admin in rbac.admins(dict(env) if env is not None else None):
+                record = {"recipient": admin, "status": "failed"}
+                try:
+                    post = transport.send_dm(admin, message)
+                except Exception as exc:  # noqa: BLE001 - a failed DM is reported
+                    record["error"] = str(exc)
+                else:
+                    record.update(status="sent", message_id=post.get("id"))
+                dms.append(record)
+        return {
+            "status": "failed",
+            "reason": "team_channel_unavailable",
+            "sprint": name,
+            "text": "",
+            "error": error,
+            "attempts": entry.get("attempts"),
+            "admins": dms,
+            "deliveries": deliveries,
+        }
 
 
 def pending_proposals(vault: Path) -> dict[str, Any]:
@@ -2980,7 +3935,7 @@ def daily_section(
     now: datetime,
     window_hours: int = DAILY_WINDOW_HOURS,
 ) -> dict[str, Any]:
-    """Team totals and 48h deltas plus crossed exceptions; never a ranking."""
+    """Team totals and 48h deltas plus the full per-developer table; never a ranking."""
     view = team_view(vault, sprint=sprint, now=now.isoformat())
     name = str(view["sprint"])
     deltas = _daily_deltas(vault, name, now=now, window_hours=window_hours)
@@ -2999,14 +3954,23 @@ def daily_section(
         )
     rows.sort(key=lambda item: str(item.get("developer")))
     team = dict(view.get("team") or {})
+    totals = _totals_from_view(vault, view, now)
     self_decisions = self_decision_rows(
         vault, sprint=name, now=now, window_hours=window_hours
     )
+    refusals = 0
+    self_count = 0
+    for row in view.get("developers") or []:
+        if not isinstance(row, Mapping):
+            continue
+        point = row.get("series") if isinstance(row.get("series"), Mapping) else {}
+        refusals += _as_int(point.get("refusals", row.get("peer_declined")))
+        self_count += _as_int(point.get("self_decisions", row.get("self_decisions")))
     lines = [
         "## متریک‌های فرایند (مدیریتی)",
         "",
         f"اسپرینت {name} · جمع‌های تیم و حرکت {window_hours} ساعت گذشته. "
-        "فقط سیگنال‌های عبورکرده فهرست شده‌اند؛ این یک رتبه‌بندی نیست.",
+        "جدول توسعه‌دهندگان بر اساس نام کاربری مرتب است و رتبه‌بندی نیست.",
         "",
         "| متریک | جمع تیم | Δ" + f"{window_hours}h |",
         "|---|---|---|",
@@ -3016,6 +3980,7 @@ def daily_section(
         if delta_key:
             delta = str(int(deltas.get(delta_key, 0)))
         lines.append(f"| {label} | {value} | {delta} |")
+    lines.extend(["", render_lead_digest(totals, view.get("developers") or [])])
     lines.extend(["", "### استثناهای عبورکرده", ""])
     if rows:
         lines.extend(["| توسعه‌دهنده | سیگنال‌ها |", "|---|---|"])
@@ -3026,14 +3991,21 @@ def daily_section(
     if self_decisions:
         lines.extend(["", "### تصمیم‌های شخصی", ""])
         lines.extend(str(item.get("line") or "") for item in self_decisions)
+    if self_count:
+        lines.extend(["", f"تصمیم شخصی: {self_count} مورد در این اسپرینت."])
+    if refusals:
+        lines.extend(["", f"خط رد درخواست: {refusals} درخواست ردشده در این اسپرینت."])
     lines.append("")
     text = "\n".join(lines).rstrip() + "\n"
     return {
         "sprint": name,
         "team": team,
+        "totals": totals,
         "deltas": deltas,
         "exceptions": rows,
         "self_decisions": self_decisions,
+        "self_decision_count": self_count,
+        "refusals": refusals,
         "section": text,
         "team_channel_posts": 0,
     }

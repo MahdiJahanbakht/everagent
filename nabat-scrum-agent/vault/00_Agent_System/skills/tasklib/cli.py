@@ -1248,6 +1248,17 @@ def build_parser(skill: str | None = None) -> Parser:
     )
     metrics_prune.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    metrics_digest = metrics_verbs.add_parser(
+        "digest", help="publish the town-square team-totals digest; loud on failure"
+    )
+    metrics_digest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_digest.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_digest.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_digest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_digest.add_argument("--dry-run", action="store_true", help="plan only; send nothing")
+
     faults_group = root.add_parser(
         "faults", help="admin-only fault proposals, consent, and correction"
     )
@@ -2213,6 +2224,15 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             apply=args.apply,
             dry_run=args.dry_run,
             retention=args.retention,
+        )
+
+    if args.group == "metrics" and args.verb == "digest":
+        return metrics_commands.digest(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
+            dry_run=args.dry_run,
         )
 
     if args.group == "faults" and args.verb == "propose":

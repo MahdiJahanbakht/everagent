@@ -17,6 +17,11 @@
   was attempted by a non-admin/non-scheduler; give one refusal and do not retry.
 - `SNAPSHOT_ALREADY_WRITTEN` — the sprint snapshot is immutable and already
   written by the close tick. Nothing changed; read it with `metrics team`.
+- `TEAM_CHANNEL_UNAVAILABLE` — the team digest or a team announcement could not
+  be posted because `MM_TEAM_CHANNEL` is missing or unreachable. The helper wrote
+  a ledger row, DMed the admins the channel and the fix, and retried on the next
+  run; it never substituted the management channel. Do not re-post team copy by
+  hand.
 - `FAULT_PROPOSAL_NOT_FOUND` — no proposal has that id. Run `faults pending`;
   do not invent one.
 - `FAULT_PROPOSAL_EXPIRED` — the deadline passed or the sprint closed. Nothing
