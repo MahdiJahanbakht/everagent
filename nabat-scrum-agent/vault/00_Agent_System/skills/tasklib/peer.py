@@ -256,7 +256,10 @@ def mark_contest_decided(
     if outcome not in CONTEST_OUTCOMES:
         raise RequestError(
             "INVALID_VALUE",
-            f"unknown contest outcome {outcome!r}",
+            language.failure(
+                f"نتیجه اعتراض `{outcome}` شناخته‌شده نیست",
+                "یکی از نتایج مجاز را بفرستید و دوباره تلاش کنید",
+            ),
             details={"outcome": outcome, "accepted": list(CONTEST_OUTCOMES)},
         )
     contest = request.get("contest")
@@ -435,7 +438,11 @@ def validate_content(fields: Mapping[str, Any]) -> None:
     if missing:
         raise RequestError(
             "TASK_INCOMPLETE",
-            "a peer request needs the same content as a task: " + ", ".join(missing),
+            language.failure(
+                "درخواست همتا باید همان محتوای یک تسک را داشته باشد",
+                "این فیلدها را کامل کنید: "
+                + "، ".join(f"`{field}`" for field in missing),
+            ),
             details={"missing_fields": missing},
         )
 
@@ -539,7 +546,11 @@ def _next_working(
         current += timedelta(days=1)
     raise RequestError(
         "INVALID_CALENDAR",
-        "no working day found within a year; check capacity.workdays",
+        language.failure(
+            "no working day found within a year; check capacity.workdays",
+            "مقدار `capacity.workdays` و تعطیلات تقویم را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+            reader="operator",
+        ),
         details={"workdays": list(workdays)},
     )
 
@@ -626,19 +637,29 @@ def counter_fields(
     if not intake.hours_accepted(hours_value):
         raise RequestError(
             "INVALID_HOURS",
-            "a counter needs hours in steps of 0.5",
+            language.failure(
+                "ساعت پیشنهاد متقابل عدد معتبری نیست",
+                "یک عدد مثبت با گام 0.5 بفرستید",
+            ),
             details={"field": "hours_needed", "value": hours},
         )
     note = str(scope_note or "").strip() or None
     if hours is None and note is None:
         raise RequestError(
             "INVALID_VALUE",
-            "a counter needs changed hours or a scope note",
+            language.failure(
+                "پیشنهاد متقابل بدون تغییر ساعت یا یادداشت دامنه ثبت نمی‌شود",
+                "`--hours` و/یا `--scope-note` را بفرستید",
+            ),
             details={"accepted": "--hours <n> and/or --scope-note <text>"},
         )
     solution = request.get("proposed_solution")
     if note:
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "hours_needed": hours_value,
         "scope_note": note,
@@ -657,7 +678,11 @@ def accepted_task_fields(
     solution = request.get("proposed_solution")
     if accepted and accepted.get("scope_note"):
         note = str(accepted.get("scope_note"))
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "title": request.get("title"),
         "assignee": target,
@@ -683,7 +708,10 @@ def dedup_fields(request: Mapping[str, Any]) -> dict[str, Any]:
     if status != "clear" or (candidates and resolution is None):
         raise RequestError(
             "DEDUP_REQUIRED",
-            "the peer request's dedup is not settled; it cannot be accepted",
+            language.failure(
+                "تکراری‌زدایی این درخواست همتا هنوز روشن نشده است",
+                "نخست تداخل را با مدیر حل کنید، بعد درخواست را بپذیرید",
+            ),
             details={"dedup_status": status, "candidates": candidates},
         )
     return {
@@ -717,7 +745,11 @@ def override_task_fields(
     solution = request.get("proposed_solution")
     if accepted and accepted.get("scope_note"):
         note = str(accepted.get("scope_note"))
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "title": request.get("title"),
         "creator": creator,
@@ -882,8 +914,11 @@ def extend_deadline(
     current = target_deadline(request, now)
     if current is None:
         raise RequestError(
-            "the peer request has no deadline to extend",
-            code="REQUEST_NOT_OPEN",
+            "REQUEST_NOT_OPEN",
+            language.failure(
+                "این درخواست همتا مهلتی برای تمدید ندارد",
+                "وضعیت آن را با `request status` ببینید و در صورت نیاز با مدیر هماهنگ کنید",
+            ),
             details={"request_id": request.get("id")},
         )
     day = _next_working(

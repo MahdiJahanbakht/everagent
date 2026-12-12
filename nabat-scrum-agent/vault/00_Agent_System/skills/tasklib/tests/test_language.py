@@ -22,7 +22,8 @@ SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import capacity, intake, language, model  # noqa: E402
+from tasklib import capacity, carry, intake, language, model, notify, peer, tick  # noqa: E402
+from tasklib import manifest as manifest_module  # noqa: E402
 from tasklib.errors import TaskError, UsageError  # noqa: E402
 
 TODAY = date(2026, 12, 8)  # 17 Azar 1405
@@ -626,6 +627,214 @@ class IntakeFlowLanguageTest(unittest.TestCase):
             intake.parse_estimate("4", hours_per_day=0)
         self.assertTrue(str(caught.exception).isascii(), str(caught.exception))
         self.assertNotIn("؛", str(caught.exception))
+
+
+class SweepCLanguageTest(unittest.TestCase):
+    """Peer, carry, task, tick and the reminder catalogue speak Persian (S16).
+
+    Structure only: a person-reader literal is Persian in ``problem؛ action``;
+    an operator diagnostic keeps its exact English and gains a Persian frame;
+    the machine values — codes, enums, ids, flows and audiences — stay Latin.
+    """
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    SWEEP_MODULES = (
+        "peer.py",
+        "carry.py",
+        "commands/peer.py",
+        "commands/carry.py",
+        "commands/task.py",
+        "tick.py",
+        "notify.py",
+    )
+
+    def message_text(self, node: ast.AST) -> str | None:
+        """The literal copy of a raise, or ``None`` when it is computed."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                part.value for part in node.values if isinstance(part, ast.Constant)
+            )
+        return None
+
+    def person_raise(self, relative: str, call: ast.Call, codes) -> ast.AST | None:
+        """The message expression when this raise speaks to a ``person``."""
+        name = getattr(call.func, "id", None)
+        if name not in ("TaskError", "Unauthorized", "RequestError"):
+            return None
+        code = None
+        for keyword in call.keywords:
+            if keyword.arg == "code" and isinstance(keyword.value, ast.Constant):
+                code = keyword.value.value
+        if code is None and len(call.args) >= 2 and isinstance(call.args[0], ast.Constant):
+            code = call.args[0].value
+        if (codes.get(code) or {}).get("reader") != "person":
+            return None
+        if not call.args:
+            return None
+        first = call.args[0]
+        if isinstance(first, ast.Constant) and first.value == code:
+            return call.args[1] if len(call.args) > 1 else None
+        return first
+
+    def test_every_person_literal_in_the_sweep_is_persian(self):
+        codes = manifest_module.api().codes
+        offenders = []
+        for relative in self.SWEEP_MODULES:
+            path = Path(language.__file__).parent / relative
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Raise) or not isinstance(node.exc, ast.Call):
+                    continue
+                message = self.person_raise(relative, node.exc, codes)
+                if message is None or isinstance(message, ast.Call):
+                    continue
+                text = self.message_text(message)
+                if text is None:
+                    continue
+                if not self.PERSIAN.search(text):
+                    offenders.append((relative, node.lineno, text[:70]))
+        self.assertEqual(offenders, [])
+
+    def test_every_reminder_kind_renders_persian_due_copy(self):
+        self.assertEqual(len(notify.CATALOGUE), 17)
+        for kind, entry in notify.CATALOGUE.items():
+            with self.subTest(kind=kind):
+                self.assertTrue(self.PERSIAN.search(entry["due"]), entry["due"])
+                self.assertTrue(str(entry["flow"]).isascii(), kind)
+                self.assertTrue(str(entry["audience"]).isascii(), kind)
+
+    def test_a_carry_reply_error_is_persian_with_the_latin_form(self):
+        parsed = carry.parse_reply(
+            "jane.doe-T1: remain 9 reduced",
+            [
+                {
+                    "task_id": "jane.doe-T1",
+                    "last_known_remaining": 4,
+                    "jira_key": "PROJ-1",
+                }
+            ],
+        )
+        self.assertFalse(parsed.ok)
+        message = " ".join(parsed.errors)
+        self.assertIn("؛", message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+        self.assertIn("jane.doe-T1", message)
+        empty = carry.parse_reply("   ", [])
+        self.assertIn(carry.REPLY_FORM, " ".join(empty.errors))
+
+    def test_a_peer_content_refusal_is_persian_and_keeps_the_code(self):
+        with self.assertRaises(peer.RequestError) as caught:
+            peer.validate_content({})
+        self.assertEqual(caught.exception.code, "TASK_INCOMPLETE")
+        message = str(caught.exception)
+        self.assertIn("؛", message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+        self.assertIn("درخواست همتا", message)
+
+    def test_the_decline_record_stays_a_band_and_a_deadline(self):
+        fields = peer.decline_fields(
+            at="2026-12-08T09:00:00+03:30",
+            reason_band="not_now",
+            contest_deadline="2026-12-09T17:00:00+03:30",
+            appealable=True,
+        )
+        self.assertEqual(fields["reason_band"], "not_now")
+        self.assertIs(fields["appealable"], True)
+        self.assertNotIn("reason_code", fields)
+
+    def test_the_notice_bodies_carry_the_glossary_terms(self):
+        notice = peer.render_decline_notice(
+            {
+                "id": "jane.doe-R1",
+                "title": "validate the callback",
+                "decline": {
+                    "reason_band": "not_now",
+                    "contest_deadline": "2026-12-09T17:00:00+03:30",
+                },
+            },
+            creator_display="Jane",
+            target="ali",
+            contest_deadline_at="2026-12-09T17:00:00+03:30",
+        )
+        self.assertIn("درخواست همتا", notice)
+        self.assertIn("باند دلیل", notice)
+        self.assertIn("not_now", notice)
+
+    def test_the_carry_dm_keeps_its_pinned_headings(self):
+        text = carry.render_dm(
+            "jane.doe",
+            [
+                {
+                    "task_id": "jane.doe-T1",
+                    "jira_key": "PROJ-1",
+                    "title": "validate the callback",
+                    "original_hours": 6,
+                    "last_known_remaining": 4,
+                    "jira_status_category": "In Progress",
+                }
+            ],
+            sprint="Sprint-12",
+            reply_deadline=None,
+        )
+        self.assertIn(language.HEADINGS["carry_review"], text)
+        self.assertIn(carry.REPLY_FORM, text)
+
+    def test_the_operator_ledger_diagnostic_is_framed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            vault = Path(temp)
+            path = notify.ledger_path(vault, "Sprint-12")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("entries: [\n", encoding="utf-8")
+            with self.assertRaises(notify.NotificationError) as caught:
+                notify.NotificationLedger(vault, "Sprint-12").load()
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("the notification ledger"), message)
+        self.assertIn("؛", message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+
+    def test_the_carry_and_draft_contracts_keep_the_pinned_headings(self):
+        carry_text = (TEMPLATES_DIR / "carry-over-review-template.md").read_text(
+            encoding="utf-8"
+        )
+        for key in (
+            "carry_review",
+            "summary",
+            "candidates",
+            "proposals",
+            "progress_notes",
+            "unmatched",
+            "imports",
+            "report_log",
+            "audit",
+            "metrics_captured",
+        ):
+            self.assertIn(language.HEADINGS[key], carry_text, key)
+        draft_text = (TEMPLATES_DIR / "task-draft-template.md").read_text(
+            encoding="utf-8"
+        )
+        for key in (
+            "draft",
+            "summary",
+            "capacity",
+            "declared_days_off",
+            "tasks",
+            "peer_requests",
+            "deferred_changes",
+            "audit",
+            "metrics_captured",
+        ):
+            self.assertIn(language.HEADINGS[key], draft_text, key)
+
+    def test_the_tick_operator_diagnostics_stay_english_and_framed(self):
+        message = tick._team_failure_text("start", "sprint-team", "timeout")
+        self.assertTrue(message.startswith("the team post for"), message)
+        self.assertIn("؛", message)
+        self.assertTrue(self.PERSIAN.search(message), message)
+        self.assertIn("MM_TEAM_CHANNEL", message)
 
 
 if __name__ == "__main__":

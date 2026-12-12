@@ -316,9 +316,9 @@ class CarryHarness(CliTestCase):
 class CarryOpenTest(CarryHarness):
     def test_carry_reminder_kinds_are_catalogued(self):
         for kind, due, audience in (
-            ("carry_open", "09:00 on the second-to-last working day", "developer"),
-            ("carry_reply", "09:00 on the last working day", "developer"),
-            ("carry_decision_open", "09:00 on the last working day", "admin"),
+            ("carry_open", "09:00 در دومین روز کاری مانده به پایان", "developer"),
+            ("carry_reply", "09:00 در آخرین روز کاری", "developer"),
+            ("carry_decision_open", "09:00 در آخرین روز کاری", "admin"),
         ):
             self.assertIn(kind, notify.CATALOGUE)
             self.assertEqual(notify.CATALOGUE[kind]["flow"], "carry")
@@ -661,7 +661,7 @@ class CarryProposalTest(CarryHarness):
     def test_ambiguity_and_invalid_values_are_refused(self):
         payload = self.payload(self.collect(DEVELOPER, "remain 3 reduced"), 2)
         self.assertEqual(payload["code"], "CARRY_REPLY_INVALID")
-        self.assertIn("task", " ".join(payload["details"].get("errors") or []).lower())
+        self.assertIn("تسک", " ".join(payload["details"].get("errors") or []))
 
         no_task = self.payload(
             self.collect(DEVELOPER, "jane.doe-T9: remain 3 reduced"), 2

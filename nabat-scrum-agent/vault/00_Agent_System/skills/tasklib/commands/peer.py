@@ -61,7 +61,10 @@ def _date(value: Any, field: str) -> date:
         return date.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
         raise TaskError(
-            f"sprint {field} must be YYYY-MM-DD, got {value!r}",
+            language.failure(
+                f"تاریخ `{field}` این اسپرینت معتبر نیست (`{value}`)",
+                "از مدیر بخواهید رجیستری اسپرینت را اصلاح کند",
+            ),
             code="SPRINT_NOT_REGISTERED",
             details={"field": field, "value": value},
         ) from exc
@@ -82,7 +85,10 @@ def sprint_context(vault: Path, sprint: str, *, config_path: str | None = None) 
             if item.get("name")
         ]
         raise TaskError(
-            f"sprint {name!r} is not registered, so it has no dates and no peer requests",
+            language.failure(
+                f"اسپرینت `{name}` در رجیستری نیست",
+                "نام اسپرینت را بررسی کنید یا از مدیر بخواهید آن را ثبت کند",
+            ),
             code="SPRINT_NOT_REGISTERED",
             details={"sprint": name, "candidates": candidates},
         )
@@ -120,8 +126,10 @@ def sprint_context(vault: Path, sprint: str, *, config_path: str | None = None) 
 def _require_scrum(context: Mapping[str, Any]) -> None:
     if context["method"] != "scrum":
         raise TaskError(
-            f"sprint {context['name']!r} uses the {context['method']} method; the peer "
-            "request flow only plans Scrum sprints",
+            language.failure(
+                f"اسپرینت `{context['name']}` به روش `{context['method']}` است",
+                "جریان درخواست همتا فقط برای اسپرینت‌های Scrum کار می‌کند",
+            ),
             code="SPRINT_NOT_SCRUM",
             details={"sprint": context["name"], "method": context["method"]},
         )
@@ -132,14 +140,16 @@ def _require_sprint_open(context: Mapping[str, Any], *, action: str) -> None:
     status = str(context.get("status") or "").strip().lower()
     if status == "completed":
         raise TaskError(
-            f"{context['name']} is completed; {action} would create or change a task "
-            "in a closed sprint. Open requests cancel at sprint close",
+            language.failure(
+                f"اسپرینت `{context['name']}` بسته شده است",
+                f"`request {action}` در اسپرینت بسته ممکن نیست؛ برای اسپرینت بعد درخواست تازه‌ای بسازید",
+            ),
             code="SPRINT_CLOSED",
             details={
                 "sprint": context["name"],
                 "status": status,
                 "action": action,
-                "next": "the request stays closed; a successor sprint needs a new request",
+                "next": "درخواست بسته می‌ماند؛ برای اسپرینت بعد درخواست تازه‌ای بسازید",
             },
         )
 
@@ -174,9 +184,14 @@ def _resolve_target(mapping: Mapping[str, Mapping[str, Any]], raw: str | None) -
         if str(entry.get("display_name") or "").strip().lower() == lowered:
             return username
     candidates = draft_commands._candidate_names(mapping, str(raw))
+    problem = f"‹{raw}› در نگاشت تیم پیدا نشد"
+    if candidates:
+        problem += f" (نزدیک‌ترین‌ها: {', '.join(candidates)})"
     raise TaskError(
-        f"I can't find {raw!r} in the team mapping"
-        + (f"; did you mean {', '.join(candidates)}?" if candidates else ""),
+        language.failure(
+            problem,
+            "نام کاربری Mattermost خود را بررسی کنید یا به ادمین بگویید",
+        ),
         code="UNKNOWN_ASSIGNEE",
         details={
             "assignee": str(raw),
@@ -204,14 +219,20 @@ def _load_request(
     creator = peer.creator_of(request_id)
     if not creator or not str(request_id).rsplit("-R", 1)[-1].isdigit():
         raise TaskError(
-            f"{request_id!r} is not a peer request id (<creator>-R<n>)",
+            language.failure(
+                f"`{request_id}` شناسه درخواست همتا نیست",
+                "شناسه به شکل `<creator>-R<n>` است، برای نمونه `jane.doe-R1`؛ شناسه درست را وارد کنید",
+            ),
             code="REQUEST_NOT_FOUND",
             details={"request_id": request_id},
         )
     path = draft_commands.draft_path(vault, sprint, creator)
     if not path.is_file():
         raise TaskError(
-            f"peer request {request_id!r} is not in this sprint",
+            language.failure(
+                f"درخواست همتا `{request_id}` در این اسپرینت نیست",
+                "نام اسپرینت و شناسه درخواست را بررسی کنید",
+            ),
             code="REQUEST_NOT_FOUND",
             details={"request_id": request_id, "path": str(path)},
         )
@@ -219,7 +240,10 @@ def _load_request(
     request = peer.find_request(metadata, request_id)
     if request is None:
         raise TaskError(
-            f"peer request {request_id!r} is not in the creator's Draft",
+            language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
             code="REQUEST_NOT_FOUND",
             details={"request_id": request_id, "path": str(path)},
         )
@@ -258,6 +282,18 @@ def _reason_unknown(code: str) -> TaskError:
         ),
         code="REQUEST_DECLINE_REASON_UNKNOWN",
         details={"accepted": list(peer.DECLINE_REASONS), "value": code},
+    )
+
+
+def _not_open(request_id: object, state: object, action: str) -> TaskError:
+    """One request state refusal: the state, then the one thing to do next."""
+    return TaskError(
+        language.failure(
+            f"درخواست همتا `{request_id}` در وضعیت `{state}` است",
+            f"{action} در این وضعیت ممکن نیست؛ وضعیت را با `request status` ببینید",
+        ),
+        code="REQUEST_NOT_OPEN",
+        details={"request_id": request_id, "state": state},
     )
 
 
@@ -356,14 +392,20 @@ def _dedup_decision(
         )
     if corpus.status == "escalated":
         raise TaskError(
-            "the peer request has a hard collision; a manager decision is needed before it can be sent",
+language.failure(
+                "این درخواست همتا با کار موجود تداخل سخت دارد",
+                "تا تصمیم مدیر درباره تداخل، ارسال ممکن نیست",
+            ),
             code="DEDUP_REQUIRED",
             details={"reason": "hard_collision", "dedup": corpus.to_data()},
         )
     if corpus.status != "clear":
         if corpus.jira_error is not None:
             raise TaskError(
-                "Jira is unavailable, so the peer request cannot be checked for duplicates",
+                language.failure(
+                "Jira در دسترس نیست و تکراری‌زدایی این درخواست انجام نشد",
+                "کمی بعد دوباره تلاش کنید یا با مدیر سیستم هماهنگ کنید",
+            ),
                 code="DEDUP_REQUIRED",
                 details={"reason": "jira_unavailable", "dedup": corpus.to_data()},
             )
@@ -372,8 +414,10 @@ def _dedup_decision(
         if choice == "cancel":
             return "cancel", True
         raise TaskError(
-            "this peer request looks like existing work; choose `--dedup new` or "
-            "`--dedup cancel` before it is sent",
+            language.failure(
+                "این درخواست همتا شبیه کار موجود است",
+                "`--dedup new` یا `--dedup cancel` را بفرستید و بعد ارسال کنید",
+            ),
             code="DEDUP_REQUIRED",
             details={"reason": "candidates", "dedup": corpus.to_data()},
         )
@@ -484,8 +528,11 @@ def _deliver_or_warn(
         return True
     except mattermost.MattermostUnavailable as exc:
         warnings.append(
-            f"the peer request was saved but the DM to {recipient} failed ({exc}); "
-            "the next sweep retries the delivery"
+            language.failure(
+                f"the peer request was saved but the DM to {recipient} failed ({exc})",
+                "پنجره پیام خصوصی و اتصال Mattermost را بررسی کنید؛ پویش بعدی دوباره تلاش می‌کند",
+                reader="operator",
+            )
         )
         path = draft_commands.draft_path(vault, sprint, peer.creator_of(request_id))
         try:
@@ -540,7 +587,10 @@ def create(
         actor_name,
         developer_name,
         "UNAUTHORIZED",
-        "only the creator may open a peer request in their own Draft",
+        language.failure(
+            "فقط سازنده می‌تواند درخواست همتا در پیش‌نویس خودش بسازد",
+            "با حساب خودتان درخواست بسازید یا با مدیر هماهنگ کنید",
+        ),
         reason="not_your_draft",
     )
     state, effective_dry_run = feature.gate(vault, dry_run)
@@ -551,19 +601,28 @@ def create(
     target_name = _resolve_target(mapping, target)
     if target_name == developer_name:
         raise TaskError(
-            "a peer request cannot target yourself; add a task instead",
+            language.failure(
+                "درخواست همتا را نمی‌توانید برای خودتان بسازید",
+                "برای کار خودتان با `task add` تسک بسازید",
+            ),
             code="REQUEST_SELF_TARGET",
             details={"target": target_name},
         )
     if target_name in _exempt_developers(vault, context["name"]):
         raise TaskError(
-            f"{target_name!r} is exempt from the task flow this sprint, so no request can target them",
+            language.failure(
+                f"`{target_name}` در این اسپرینت از جریان تسک معاف است",
+                "همکار دیگری را انتخاب کنید یا با مدیر هماهنگ کنید",
+            ),
             code="REQUEST_TARGET_EXEMPT",
             details={"target": target_name, "sprint": context["name"]},
         )
     if context["status"] == "completed" or now.date() >= context["end_date"]:
         raise TaskError(
-            f"sprint {context['name']!r} is closed; a peer request cannot be opened after its end date",
+            language.failure(
+                f"اسپرینت `{context['name']}` بسته شده است",
+                "پس از پایان اسپرینت درخواست همتا باز نمی‌شود؛ برای اسپرینت بعد درخواست تازه بسازید",
+            ),
             code="REQUEST_AFTER_SPRINT_END",
             details={
                 "sprint": context["name"],
@@ -591,7 +650,11 @@ def create(
     missing = peer.missing_content(values)
     if missing:
         raise TaskError(
-            "a peer request needs the same content as a task: " + ", ".join(missing),
+            language.failure(
+                "درخواست همتا باید همان محتوای یک تسک را داشته باشد",
+                "این فیلدها را کامل کنید: "
+                + "، ".join(f"`{field}`" for field in missing),
+            ),
             code="TASK_INCOMPLETE",
             details={"missing_fields": missing, "accepted": list(peer.CONTENT_FIELDS)},
         )
@@ -628,7 +691,10 @@ def create(
     def apply(metadata: dict[str, Any], *, write_log: bool) -> dict[str, Any]:
         if metadata.get("sprint") not in (None, context["name"]):
             raise TaskError(
-                "the Draft belongs to a different sprint; a peer request cannot cross sprints",
+                language.failure(
+                    "این پیش‌نویس به اسپرینت دیگری تعلق دارد",
+                    "اسپرینت درست را بفرستید؛ درخواست همتا بین اسپرینت‌ها جابه‌جا نمی‌شود",
+                ),
                 code="REQUEST_SPRINT_MISMATCH",
                 details={"draft_sprint": metadata.get("sprint"), "sprint": context["name"]},
             )
@@ -647,8 +713,10 @@ def create(
                 continue
             if refusals.content_key(existing) == key:
                 raise TaskError(
-                    f"{target_name!r} already declined this work this sprint; the same "
-                    "content cannot be sent to them again",
+                    language.failure(
+                        f"`{target_name}` همین محتوا را در این اسپرینت یک بار رد کرده است",
+                        "محتوای کار را واقعاً تغییر دهید یا همکار دیگری را انتخاب کنید",
+                    ),
                     code="REQUEST_DECLINED_BEFORE",
                     details={"target": target_name, "previous": existing.get("id")},
                 )
@@ -818,8 +886,10 @@ def create(
     else:
         delivered = False
         warnings.append(
-            f"{target_name!r} is outside their DM window; the request is scheduled for "
-            f"{peer._iso(outcome['delivery'])}"
+            language.failure(
+                f"`{target_name}` بیرون از پنجره پیام خصوصی است",
+                f"درخواست برای {peer._iso(outcome['delivery'])} زمان‌بندی شد",
+            )
         )
     echo = intake.estimate_confirmation(hours, values.get("hours_needed"))
     message = (
@@ -1072,18 +1142,17 @@ def _accept_outcome(
         stored = peer.find_request(creator_metadata, str(request.get("id")))
         if stored is None:
             raise TaskError(
-                f"peer request {request.get('id')!r} disappeared while it was being accepted",
+                language.failure(
+                    f"درخواست همتا `{request.get('id')}` هنگام پذیرش ناپدید شد",
+                    "وضعیت را با `request status` ببینید و در صورت نیاز دوباره تلاش کنید",
+                ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request.get("id")},
             )
         if stored.get("state") not in peer.ACCEPTED_STATES:
             expected = "target_countered" if counter_accepted else "pending_target"
             if stored.get("state") != expected:
-                raise TaskError(
-                    f"peer request {stored.get('id')} is {stored.get('state')}; it cannot be accepted now",
-                    code="REQUEST_NOT_OPEN",
-                    details={"request_id": stored.get("id"), "state": stored.get("state")},
-                )
+                raise _not_open(stored.get("id"), stored.get("state"), "پذیرش")
             stored["state"] = "target_accepted"
             stored["task_id"] = task.get("id")
             stored["phase_at_acceptance"] = task.get("phase")
@@ -1198,7 +1267,10 @@ def accept(
         identity.actor.username,
         target,
         "REQUEST_NOT_TARGET",
-        "only the target of a peer request may accept, counter, or decline it",
+        language.failure(
+            "فقط مسئول درخواست همتا می‌تواند آن را بپذیرد، پیشنهاد متقابل بدهد یا رد کند",
+            "این کار را به مسئول بسپارید یا با مدیر هماهنگ کنید",
+        ),
         reason="not_the_target",
     )
     if request.get("state") in peer.ACCEPTED_STATES:
@@ -1219,11 +1291,7 @@ def accept(
                 },
             )
     if request.get("state") != "pending_target":
-        raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; it cannot be accepted now",
-            code="REQUEST_NOT_OPEN",
-            details={"request_id": request_id, "state": request.get("state")},
-        )
+        raise _not_open(request_id, request.get("state"), "پذیرش")
     if effective_dry_run:
         return _accept_dry_run(
             vault,
@@ -1290,21 +1358,23 @@ def counter(
         identity.actor.username,
         target,
         "REQUEST_NOT_TARGET",
-        "only the target of a peer request may counter it",
+        language.failure(
+            "فقط مسئول درخواست همتا می‌تواند پیشنهاد متقابل بدهد",
+            "این کار را به مسئول بسپارید یا با مدیر هماهنگ کنید",
+        ),
         reason="not_the_target",
     )
     if request.get("counter") is not None:
         raise TaskError(
-            f"peer request {request_id} already has a counter; one counter is allowed",
+            language.failure(
+                f"درخواست همتا `{request_id}` پیش‌تر پیشنهاد متقابل داشته است",
+                "برای هر درخواست فقط یک پیشنهاد متقابل مجاز است؛ وضعیت را با `request status` ببینید",
+            ),
             code="REQUEST_ALREADY_COUNTERED",
             details={"request_id": request_id, "counter": request.get("counter")},
         )
     if request.get("state") != "pending_target":
-        raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; it cannot be countered now",
-            code="REQUEST_NOT_OPEN",
-            details={"request_id": request_id, "state": request.get("state")},
-        )
+        raise _not_open(request_id, request.get("state"), "پیشنهاد متقابل")
     parsed_hours = None
     if hours is not None and str(hours).strip():
         try:
@@ -1363,22 +1433,24 @@ def counter(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
         if stored.get("counter") is not None:
             raise TaskError(
-                f"peer request {request_id} already has a counter; one counter is allowed",
+                language.failure(
+                f"درخواست همتا `{request_id}` پیش‌تر پیشنهاد متقابل داشته است",
+                "برای هر درخواست فقط یک پیشنهاد متقابل مجاز است؛ وضعیت را با `request status` ببینید",
+            ),
                 code="REQUEST_ALREADY_COUNTERED",
                 details={"request_id": request_id, "counter": stored.get("counter")},
             )
         if stored.get("state") != "pending_target":
-            raise TaskError(
-                f"peer request {request_id} is {stored.get('state')}; it cannot be countered now",
-                code="REQUEST_NOT_OPEN",
-                details={"request_id": request_id, "state": stored.get("state")},
-            )
+            raise _not_open(request_id, stored.get("state"), "پیشنهاد متقابل")
         stored["counter"] = {
             "at": at,
             "hours_needed": fields["hours_needed"],
@@ -1420,9 +1492,20 @@ def counter(
             )
             sent = True
         except mattermost.MattermostUnavailable as exc:
-            warnings.append(f"the counter was saved but the DM to {creator} failed ({exc})")
+            warnings.append(
+                language.failure(
+                    f"the counter was saved but the DM to {creator} failed ({exc})",
+                    "پویش بعدی دوباره تلاش می‌کند؛ این خطا را به مدیر سیستم بگویید",
+                    reader="operator",
+                )
+            )
     else:
-        warnings.append(f"the counter DM is due at {peer._iso(delivery)}")
+        warnings.append(
+            language.failure(
+                "پیشنهاد متقابل ثبت شد و هنوز ارسال نشده است",
+                f"پیام خصوصی برای {peer._iso(delivery)} زمان‌بندی شد",
+            )
+        )
     message = (
         f"{target} روی {request_id} پیشنهاد متقابل {peer._hours(fields['hours_needed'])} داد؛ "
         f"{creator} باید تا {peer._iso(deadline)} بپذیرد یا انصراف دهد"
@@ -1469,13 +1552,19 @@ def accept_counter(
         identity.actor.username,
         creator,
         "REQUEST_NOT_CREATOR",
-        "only the creator of a peer request may accept a counter",
+        language.failure(
+            "فقط سازنده درخواست همتا می‌تواند پیشنهاد متقابل را بپذیرد",
+            "با سازنده هماهنگ کنید",
+        ),
         reason="not_the_creator",
     )
     target = rbac.normalize(request.get("target"))
     if request.get("counter") is None:
         raise TaskError(
-            f"peer request {request_id} has no counter to accept",
+            language.failure(
+                f"درخواست همتا `{request_id}` پیشنهاد متقابلی ندارد",
+                "پیشنهادهای متقابل را با `request status` ببینید",
+            ),
             code="REQUEST_NOT_OPEN",
             details={"request_id": request_id, "state": request.get("state")},
         )
@@ -1486,7 +1575,10 @@ def accept_counter(
         )
     if request.get("state") != "target_countered":
         raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; there is no counter to accept",
+            language.failure(
+                f"درخواست همتا `{request_id}` در وضعیت `{request.get('state')}` است و پیشنهاد متقابلی برای پذیرش ندارد",
+                "وضعیت را با `request status` ببینید",
+            ),
             code="REQUEST_NOT_OPEN",
             details={"request_id": request_id, "state": request.get("state")},
         )
@@ -1508,7 +1600,10 @@ def accept_counter(
                 capture.finish(metadata, actor=actor_name, material_change=False)
                 capture.validate_and_save(creator_path, metadata)
         raise TaskError(
-            f"the counter deadline passed; peer request {request_id} is cancelled",
+            language.failure(
+                f"مهلت پاسخ به پیشنهاد متقابل گذشته و درخواست همتا `{request_id}` لغو شد",
+                "برای ادامه کار درخواست تازه‌ای بسازید",
+            ),
             code="REQUEST_EXPIRED",
             details={"request_id": request_id, "cancellation_reason": "creator_no_response"},
         )
@@ -1581,7 +1676,10 @@ def decline(
         identity.actor.username,
         target,
         "REQUEST_NOT_TARGET",
-        "only the target of a peer request may decline it",
+        language.failure(
+            "فقط مسئول درخواست همتا می‌تواند آن را رد کند",
+            "این کار را به مسئول بسپارید یا با مدیر هماهنگ کنید",
+        ),
         reason="not_the_target",
     )
     if request.get("state") == "target_declined":
@@ -1593,8 +1691,10 @@ def decline(
         )
         if final:
             raise TaskError(
-                f"peer request {request_id} is already finally declined; "
-                "a materially revised ask is a new request",
+                language.failure(
+                    f"درخواست همتا `{request_id}` پیش‌تر نهایی رد شده است",
+                    "اگر محتوای کار واقعاً تغییر کرده، درخواست تازه‌ای بسازید",
+                ),
                 code="ALREADY_DECIDED",
                 details={
                     "request_id": request_id,
@@ -1607,11 +1707,7 @@ def decline(
             data={"request": peer.request_summary(request, reveal_decline=True)},
         )
     if request.get("state") != "pending_target":
-        raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; it cannot be declined now",
-            code="REQUEST_NOT_OPEN",
-            details={"request_id": request_id, "state": request.get("state")},
-        )
+        raise _not_open(request_id, request.get("state"), "رد")
     code = str(reason_code or "").strip().lower()
     if not code:
         raise _reason_required()
@@ -1704,16 +1800,15 @@ def decline(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
         if stored.get("state") != "pending_target":
-            raise TaskError(
-                f"peer request {request_id} is {stored.get('state')}; it cannot be declined now",
-                code="REQUEST_NOT_OPEN",
-                details={"request_id": request_id, "state": stored.get("state")},
-            )
+            raise _not_open(request_id, stored.get("state"), "رد")
         stored["decline"] = peer.decline_fields(
             at=at,
             reason_band=band,
@@ -1746,7 +1841,11 @@ def decline(
         )
     except TaskError as exc:
         warnings.append(
-            f"the decline stands but the refusal ledger was not written ({exc.message})"
+            language.failure(
+                f"the refusal ledger was not written after the decline ({exc.message})",
+                "این خطا را به مدیر سیستم بگویید تا دفتر امتناع را بررسی کند",
+                reader="operator",
+            )
         )
 
     notice = peer.render_decline_notice(
@@ -1767,8 +1866,11 @@ def decline(
     except mattermost.MattermostUnavailable as exc:
         delivered = False
         warnings.append(
-            f"the decline was saved but the DM to {creator} failed ({exc}); "
-            "the request stays declined and the creator can read it with request status"
+            language.failure(
+                f"the decline was saved but the DM to {creator} failed ({exc})",
+                "درخواست ردشده می‌ماند و سازنده می‌تواند آن را با `request status` ببیند",
+                reader="operator",
+            )
         )
     return envelope.ok(
         f"{target} {request_id} را رد کرد؛ باند دلیل {band} و مهلت اعتراض "
@@ -1795,13 +1897,19 @@ def _require_declined_escalation(
     state = str(request.get("state") or "")
     if state in peer.ACCEPTED_STATES or state in ("cancelled", "overridden"):
         raise TaskError(
-            f"peer request {request.get('id')} is {state}; {action} is no longer possible",
+            language.failure(
+                f"درخواست همتا `{request.get('id')}` در وضعیت `{state}` است",
+                f"`request {action}` در این وضعیت ممکن نیست؛ وضعیت را با `request status` ببینید",
+            ),
             code="ALREADY_DECIDED",
             details={"request_id": request.get("id"), "state": state, "winner": state},
         )
     if state != "escalated" or request.get("escalation_source") != "declined":
         raise TaskError(
-            f"peer request {request.get('id')} is {state}; {action} needs a contested decline",
+            language.failure(
+                f"درخواست همتا `{request.get('id')}` در وضعیت `{state}` است",
+                f"`request {action}` به اعتراض به یک رد نیاز دارد؛ وضعیت را با `request status` ببینید",
+            ),
             code="REQUEST_NOT_ESCALATED",
             details={"request_id": request.get("id"), "state": state},
         )
@@ -1840,7 +1948,10 @@ def contest(
         contestant == creator or rbac.is_admin(contestant, env)
     ):
         raise Unauthorized(
-            "only the creator or an admin may contest a decline; the target has no standing",
+            language.failure(
+            "فقط سازنده یا مدیر می‌تواند به این رد اعتراض کند",
+            "اگر مسئول هستید، با سازنده یا مدیر هماهنگ کنید",
+        ),
             details={
                 "reason": "not_a_participant",
                 "actor": contestant or None,
@@ -1874,7 +1985,10 @@ def contest(
         stored = peer.find_request(stored_metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -1900,7 +2014,7 @@ def contest(
             "delivery": {
                 "admins": admins,
                 "channel": "peer_escalation",
-                "note": "the next sweep DMs every admin privately with the case",
+                "note": "پویش بعدی پرونده را در پیام خصوصی برای هر ادمین می‌فرستد",
             },
         },
         warnings=warnings,
@@ -2012,7 +2126,10 @@ def uphold(
         stored = peer.find_request(stored_metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -2061,7 +2178,13 @@ def uphold(
             )
         except mattermost.MattermostUnavailable as exc:
             delivered = False
-            warnings.append(f"the uphold was saved but the DM to {creator} failed ({exc})")
+            warnings.append(
+                language.failure(
+                    f"the uphold was saved but the DM to {creator} failed ({exc})",
+                    "پویش بعدی دوباره تلاش می‌کند؛ این خطا را به مدیر سیستم بگویید",
+                    reader="operator",
+                )
+            )
     return envelope.ok(
         f"{admin_name} رد {request_id} را تأیید کرد؛ درخواست نهایی شد",
         data={
@@ -2103,7 +2226,10 @@ def withdraw(
         identity.actor.username,
         creator,
         "REQUEST_NOT_CREATOR",
-        "only the creator of a peer request may withdraw it",
+        language.failure(
+            "فقط سازنده درخواست همتا می‌تواند آن را پس بگیرد",
+            "با سازنده هماهنگ کنید",
+        ),
         reason="not_the_creator",
     )
     if request.get("state") == "cancelled":
@@ -2113,16 +2239,15 @@ def withdraw(
         )
     if request.get("state") in peer.ACCEPTED_STATES or request.get("task_id"):
         raise TaskError(
-            f"peer request {request_id} was already accepted; it cannot be withdrawn",
+            language.failure(
+                f"درخواست همتا `{request_id}` پیش‌تر پذیرفته شده است",
+                "پذیرش را نمی‌توان پس گرفت؛ با مسئول یا مدیر هماهنگ کنید",
+            ),
             code="REQUEST_ALREADY_ACCEPTED",
             details={"request_id": request_id, "task_id": request.get("task_id")},
         )
     if request.get("state") not in peer.OPEN_STATES:
-        raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; it cannot be withdrawn now",
-            code="REQUEST_NOT_OPEN",
-            details={"request_id": request_id, "state": request.get("state")},
-        )
+        raise _not_open(request_id, request.get("state"), "پس‌گرفتن")
     contest_mode = (
         request.get("state") == "escalated"
         and request.get("escalation_source") == "declined"
@@ -2157,22 +2282,24 @@ def withdraw(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
         if stored.get("state") in peer.ACCEPTED_STATES or stored.get("task_id"):
             raise TaskError(
-                f"peer request {request_id} was already accepted; it cannot be withdrawn",
+                language.failure(
+                f"درخواست همتا `{request_id}` پیش‌تر پذیرفته شده است",
+                "پذیرش را نمی‌توان پس گرفت؛ با مسئول یا مدیر هماهنگ کنید",
+            ),
                 code="REQUEST_ALREADY_ACCEPTED",
                 details={"request_id": request_id, "task_id": stored.get("task_id")},
             )
         if stored.get("state") not in peer.OPEN_STATES:
-            raise TaskError(
-                f"peer request {request_id} is {stored.get('state')}; it cannot be withdrawn now",
-                code="REQUEST_NOT_OPEN",
-                details={"request_id": request_id, "state": stored.get("state")},
-            )
+            raise _not_open(request_id, stored.get("state"), "پس‌گرفتن")
         if contest_mode:
             peer.mark_contest_decided(
                 stored,
@@ -2299,7 +2426,10 @@ def status(
     admin = rbac.is_admin(identity.actor.username, env)
     if identity.actor.username not in (creator, target) and not admin:
         raise Unauthorized(
-            "only the creator, the target, or an admin may read a peer request",
+            language.failure(
+            "فقط سازنده، مسئول یا مدیر می‌تواند این درخواست همتا را ببیند",
+            "با سازنده یا مدیر هماهنگ کنید",
+        ),
             details={"reason": "not_a_participant", "actor": identity.actor.username},
         )
     try:
@@ -2374,7 +2504,10 @@ def status(
             stored = peer.find_request(metadata, request_id)
             if stored is None:
                 raise TaskError(
-                    f"peer request {request_id!r} is not in the creator's Draft",
+                    language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                     code="REQUEST_NOT_FOUND",
                     details={"request_id": request_id},
                 )
@@ -2437,7 +2570,10 @@ def status(
             stored = peer.find_request(metadata, request_id)
             if stored is None:
                 raise TaskError(
-                    f"peer request {request_id!r} is not in the creator's Draft",
+                    language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                     code="REQUEST_NOT_FOUND",
                     details={"request_id": request_id},
                 )
@@ -2579,8 +2715,12 @@ def expire_contests(
                     )
                 except mattermost.MattermostUnavailable as exc:
                     warnings.append(
-                        f"contest {entry['request_id']} expired but the DM to "
-                        f"{creator} failed ({exc})"
+                        language.failure(
+                            f"contest {entry['request_id']} expired but the DM to "
+                            f"{creator} failed ({exc})",
+                            "اعتراض منقضی شد و رد به قوت خود می‌ماند؛ این خطا را به مدیر سیستم بگویید",
+                            reader="operator",
+                        )
                     )
     return {
         "sprint": str(context["name"]),
@@ -2624,21 +2764,29 @@ def _require_escalated(request: Mapping[str, Any], *, action: str) -> None:
     state = str(request.get("state") or "")
     if state == "target_declined":
         raise TaskError(
-            f"peer request {request.get('id')} was declined; a decline can only be "
-            f"contested inside its window, then upheld or overridden. A manager "
-            f"creates a manager-assigned task instead",
+            language.failure(
+                f"درخواست همتا `{request.get('id')}` رد شده است",
+                "اعتراض فقط تا مهلت یک‌روزه ممکن است؛ پس از آن مدیر رد را تأیید یا "
+                "کار را به‌صورت تسک واگذارشده می‌سازد",
+            ),
             code="ALREADY_DECIDED",
             details={"request_id": request.get("id"), "state": state, "winner": state},
         )
     if state in peer.ACCEPTED_STATES or state == "cancelled":
         raise TaskError(
-            f"peer request {request.get('id')} is {state}; {action} is no longer possible",
+            language.failure(
+                f"درخواست همتا `{request.get('id')}` در وضعیت `{state}` است",
+                f"`request {action}` در این وضعیت ممکن نیست؛ وضعیت را با `request status` ببینید",
+            ),
             code="ALREADY_DECIDED",
             details={"request_id": request.get("id"), "state": state, "winner": state},
         )
     if state != "escalated":
         raise TaskError(
-            f"peer request {request.get('id')} is {state}; {action} needs an escalated request",
+            language.failure(
+                f"درخواست همتا `{request.get('id')}` در وضعیت `{state}` است",
+                f"`request {action}` به درخواست ارجاع‌شده نیاز دارد؛ وضعیت را با `request status` ببینید",
+            ),
             code="REQUEST_NOT_ESCALATED",
             details={"request_id": request.get("id"), "state": state},
         )
@@ -2897,7 +3045,10 @@ def override(
         stored = peer.find_request(creator_metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} disappeared while it was being overridden",
+                language.failure(
+                    f"درخواست همتا `{request_id}` هنگام جایگزینی ناپدید شد",
+                    "وضعیت را با `request status` ببینید و در صورت نیاز دوباره تلاش کنید",
+                ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -2969,8 +3120,11 @@ def override(
         except mattermost.MattermostUnavailable as exc:
             delivered = False
             warnings.append(
-                f"the override was saved but the DM to {target} failed ({exc}); "
-                "the task stays approved and the next sweep keeps the request visible"
+                language.failure(
+                    f"the override was saved but the DM to {target} failed ({exc})",
+                    "تسک تأییدشده می‌ماند و پویش بعدی دوباره تلاش می‌کند",
+                    reader="operator",
+                )
             )
     warnings.extend(
         checkpoint.checkpoint(
@@ -2995,7 +3149,11 @@ def override(
                 creator_notice["sent"] = True
             except mattermost.MattermostUnavailable as exc:
                 warnings.append(
-                    f"the override was saved but the DM to {creator} failed ({exc})"
+                    language.failure(
+                        f"the override was saved but the DM to {creator} failed ({exc})",
+                        "پویش بعدی دوباره تلاش می‌کند؛ این خطا را به مدیر سیستم بگویید",
+                        reader="operator",
+                    )
                 )
     return envelope.ok(
         f"{admin_name} {request_id} را جایگزین کرد؛ {task.get('id')} در "
@@ -3065,7 +3223,10 @@ def extend(
         _require_escalated(request, action="extend")
     if request.get("extended") is True:
         raise TaskError(
-            f"peer request {request_id} was already extended once; it cannot be extended again",
+            language.failure(
+                f"مهلت درخواست همتا `{request_id}` یک بار تمدید شده است",
+                "برای تمدید دوباره با مدیر هماهنگ کنید",
+            ),
             code="REQUEST_ALREADY_EXTENDED",
             details={"request_id": request_id, "state": request.get("state")},
         )
@@ -3109,7 +3270,10 @@ def extend(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -3129,7 +3293,10 @@ def extend(
             _require_escalated(stored, action="extend")
         if stored.get("extended") is True:
             raise TaskError(
-                f"peer request {request_id} was already extended once; it cannot be extended again",
+                language.failure(
+                f"مهلت درخواست همتا `{request_id}` یک بار تمدید شده است",
+                "برای تمدید دوباره با مدیر هماهنگ کنید",
+            ),
                 code="REQUEST_ALREADY_EXTENDED",
                 details={"request_id": request_id, "state": stored.get("state")},
             )
@@ -3241,7 +3408,10 @@ def cancel(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -3312,16 +3482,14 @@ def question(
         identity.actor.username,
         target,
         "REQUEST_NOT_TARGET",
-        "only the target of a peer request may ask a question on it",
+        language.failure(
+            "فقط مسئول درخواست همتا می‌تواند روی آن پرسش بفرستد",
+            "پرسش را به مسئول بگویید",
+        ),
         reason="not_the_target",
     )
     if request.get("state") not in ("pending_target", "target_countered"):
-        raise TaskError(
-            f"peer request {request_id} is {request.get('state')}; a question cannot "
-            "be asked on it now",
-            code="REQUEST_NOT_OPEN",
-            details={"request_id": request_id, "state": request.get("state")},
-        )
+        raise _not_open(request_id, request.get("state"), "پرسش")
     at = model.now_iso()
     warnings = list(state.warnings)
     if effective_dry_run:
@@ -3350,7 +3518,10 @@ def question(
         stored = peer.find_request(metadata, request_id)
         if stored is None:
             raise TaskError(
-                f"peer request {request_id!r} is not in the creator's Draft",
+                language.failure(
+                f"درخواست همتا `{request_id}` در پیش‌نویس سازنده نیست",
+                "شناسه را با `request status` بررسی کنید",
+            ),
                 code="REQUEST_NOT_FOUND",
                 details={"request_id": request_id},
             )
@@ -3376,7 +3547,13 @@ def question(
         )
     except mattermost.MattermostUnavailable as exc:
         delivered = False
-        warnings.append(f"the question was recorded but the DM to {creator} failed ({exc})")
+        warnings.append(
+            language.failure(
+                f"the question was recorded but the DM to {creator} failed ({exc})",
+                "پویش بعدی دوباره تلاش می‌کند؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            )
+        )
     return envelope.ok(
         f"پرسش روی {request_id} برای {creator} بازگو شد؛ مهلت تغییری نکرده است",
         data={

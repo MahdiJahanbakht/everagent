@@ -143,8 +143,10 @@ def add(
     )
     if mid_sprint:
         warnings.append(
-            f"sprint {sprint_ref.name} is active: this task is mid-sprint work and needs an "
-            "ad-hoc manager review before it can be written"
+            language.failure(
+                f"اسپرینت `{sprint_ref.name}` فعال است و این تسک کار میان‌اسپرینت است",
+                "پیش از نوشتن، به بازبینی موردی مدیر نیاز دارد",
+            )
         )
 
     values, invalid = _parse_supplied(
@@ -262,7 +264,10 @@ def add(
         expected = 0 if created else current
         if base_revision is not None and base_revision != expected:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                language.failure(
+                    "پیش‌نویس پس از مطالعه شما تغییر کرده است",
+                    "آن را دوباره بخوانید و تکرار کنید",
+                ),
                 code="STALE_REVISION",
                 details={
                     "path": str(path),
@@ -452,19 +457,28 @@ def _guard_editable(
     state = str(task.get("state") or "")
     if state == "cancelled":
         raise TaskError(
-            f"task {task_id} is cancelled; nothing can change it",
+            language.failure(
+                f"تسک `{task_id}` لغو شده و تغییر نمی‌کند",
+                "اگر کار لازم است تسک تازه‌ای بسازید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": state},
         )
     if state not in _EDITABLE_STATES and role != "manager":
         raise TaskError(
-            f"task {task_id} is {state}; only an admin can change it from here",
+            language.failure(
+                f"تسک `{task_id}` در وضعیت `{state}` است",
+                "از این وضعیت فقط مدیر می‌تواند آن را تغییر دهد",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": state, "editable_states": list(_EDITABLE_STATES)},
         )
     if task.get("assignee") != metadata.get("developer"):
         raise TaskError(
-            f"task {task_id} belongs to another Draft; it cannot be edited here",
+            language.failure(
+                f"تسک `{task_id}` به پیش‌نویس دیگری تعلق دارد",
+                "تسک را از پیش‌نویس صاحبش ویرایش کنید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "assignee": task.get("assignee")},
         )
@@ -502,15 +516,20 @@ def edit(
         task = intake.find_task(metadata, task_id)
         if task is None:
             raise TaskError(
-                f"task {task_id!r} is not in this Draft",
+                language.failure(
+                    f"تسک `{task_id}` در این پیش‌نویس نیست",
+                    "شناسه تسک را با `task list` بررسی کنید",
+                ),
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
         if task.get("origin") == "manager-assigned" and intake.awaiting_assignee_confirmation(task):
             if role == "developer":
                 raise TaskError(
-                    f"task {task_id} is waiting for your confirmation; ask for a change "
-                    "instead of editing it",
+                    language.failure(
+                        f"تسک `{task_id}` در انتظار تأیید شماست",
+                        "به‌جای ویرایش، با `task request-change` تغییر بخواهید",
+                    ),
                     code="TASK_NOT_EDITABLE",
                     details={
                         "task_id": task_id,
@@ -525,8 +544,10 @@ def edit(
                 )
             if role == "manager" and actor_name != str(task.get("creator") or ""):
                 raise Unauthorized(
-                    f"only {task.get('creator')} created this task; another admin cannot edit "
-                    "its content before the assignee confirms it",
+                    language.failure(
+                        f"این تسک را `{task.get('creator')}` ساخته است",
+                        "پیش از تأیید مسئول، مدیر دیگری نمی‌تواند محتوایش را ویرایش کند؛ با سازنده هماهنگ کنید",
+                    ),
                     code="UNAUTHORIZED",
                     details={
                         "task_id": task_id,
@@ -680,7 +701,10 @@ def cancel(
         task = intake.find_task(metadata, task_id)
         if task is None:
             raise TaskError(
-                f"task {task_id!r} is not in this Draft",
+                language.failure(
+                    f"تسک `{task_id}` در این پیش‌نویس نیست",
+                    "شناسه تسک را با `task list` بررسی کنید",
+                ),
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
@@ -714,7 +738,10 @@ def cancel(
         allowed, why = model.transition_allowed(str(task.get("state")), "cancelled", role)
         if not allowed:
             raise TaskError(
-                f"task {task_id} cannot be cancelled: {why}",
+                language.failure(
+                    f"{why} (`{task_id}`)",
+                    "وضعیت تسک را با `task list` ببینید و در صورت نیاز با مدیر هماهنگ کنید",
+                ),
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )
@@ -785,7 +812,12 @@ def cancel(
         )
         message = f"{task_id} لغو شد؛ ساعت برنامه‌ریزی‌شده اکنون {metadata.get('planned_hours')} است"
     else:
-        warnings.append(f"task {task_id} was already cancelled; nothing changed")
+        warnings.append(
+            language.failure(
+                f"تسک `{task_id}` از قبل لغو شده بود",
+                "چیزی تغییر نکرد؛ اگر کار لازم است تسک تازه‌ای بسازید",
+            )
+        )
         message = f"تسک {task_id} از قبل لغو شده است؛ پیش‌نویس بدون تغییر است"
     return envelope.ok(
         message,
@@ -824,9 +856,14 @@ def _resolve_assignee_name(
         ):
             return username
     candidates = draft_commands._candidate_names(mapping, str(raw))
+    problem = f"‹{raw}› در نگاشت تیم پیدا نشد"
+    if candidates:
+        problem += f" (نزدیک‌ترین‌ها: {', '.join(candidates)})"
     raise TaskError(
-        f"I can't find {raw!r} in the team mapping"
-        + (f"; did you mean {', '.join(candidates)}?" if candidates else ""),
+        language.failure(
+            problem,
+            "نام کاربری Mattermost خود را بررسی کنید یا به ادمین بگویید",
+        ),
         code="UNKNOWN_ASSIGNEE",
         details={
             "assignee": str(raw),
@@ -1009,8 +1046,12 @@ def _send_dm(
     if status in ("sent", "recovered", "already_sent", "queued"):
         return True
     warnings.append(
-        f"the {what} DM to {recipient} failed ({result.get('error')}); "
-        "it is recorded in the ledger for the next sweep"
+        language.failure(
+            f"the {what} DM to {recipient} failed ({result.get('error')})",
+            "در دفتر اعلان ثبت شد و پویش بعدی دوباره تلاش می‌کند؛ "
+            "این خطا را به مدیر سیستم بگویید",
+            reader="operator",
+        )
     )
     return False
 
@@ -1094,7 +1135,10 @@ def assign(
 
     if str(sprint_ref.get("status") or "").lower() == "completed" or now.date() >= sprint_ref["end_date"]:
         raise TaskError(
-            f"sprint {sprint_name} is closed; a task cannot be assigned after its end date",
+            language.failure(
+                f"اسپرینت `{sprint_name}` بسته شده است",
+                "پس از پایان اسپرینت تسک واگذار نمی‌شود؛ برای اسپرینت بعد برنامه بگیرید",
+            ),
             code="REQUEST_AFTER_SPRINT_END",
             details={
                 "sprint": sprint_name,
@@ -1142,8 +1186,11 @@ def assign(
     missing = [field for field in ASSIGNMENT_FIELDS if values.get(field) in (None, "", [])]
     if missing:
         raise TaskError(
-            "a manager-assigned task needs complete content before it is sent: "
-            + ", ".join(missing),
+            language.failure(
+                "تسک واگذارشده پیش از ارسال باید محتوای کامل داشته باشد",
+                "این فیلدها را کامل کنید: "
+                + "، ".join(f"`{field}`" for field in missing),
+            ),
             code="TASK_INCOMPLETE",
             details={"missing_fields": missing, "accepted": list(ASSIGNMENT_FIELDS)},
         )
@@ -1182,8 +1229,10 @@ def assign(
         duplicate = _declined_duplicate(metadata, task)
         if duplicate is not None:
             raise TaskError(
-                f"{assignee_name} already declined this work in {sprint_name}; it cannot be "
-                "re-created for them this sprint",
+                language.failure(
+                    f"`{assignee_name}` همین کار را در {sprint_name} یک بار رد کرده است",
+                    "برای این اسپرینت، کار برای او دوباره ساخته نمی‌شود؛ محتوا را تغییر دهید یا کس دیگری را انتخاب کنید",
+                ),
                 code="ASSIGNMENT_DECLINED",
                 details={
                     "assignee": assignee_name,
@@ -1309,7 +1358,10 @@ def assign(
         expected = 0 if created else metadata.get("revision")
         if base_revision is not None and base_revision != expected:
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                language.failure(
+                    "پیش‌نویس پس از مطالعه شما تغییر کرده است",
+                    "آن را دوباره بخوانید و تکرار کنید",
+                ),
                 code="STALE_REVISION",
                 details={
                     "path": str(path),
@@ -1349,7 +1401,7 @@ def assign(
                     text,
                     sequence=f"assign:{task_id}",
                     warnings=warnings,
-                    what="assignment",
+                    what="task assignment",
                 ),
                 "recipient": assignee_name,
                 "window": window,
@@ -1364,8 +1416,11 @@ def assign(
             }
             if send:
                 warnings.append(
-                    f"{assignee_name!r} is outside their DM window; the assignment DM is "
-                    f"due at {delivery.replace(microsecond=0).isoformat()}"
+                    language.failure(
+                        f"`{assignee_name}` بیرون از پنجره پیام خصوصی است",
+                        "اعلان واگذاری برای "
+                        f"{delivery.replace(microsecond=0).isoformat()} زمان‌بندی شد",
+                    )
                 )
         if send:
             manager_text = (
@@ -1381,7 +1436,7 @@ def assign(
                 manager_text,
                 sequence=f"assign-manager:{task_id}",
                 warnings=warnings,
-                what="manager notification",
+                what="task assignment",
             )
 
     data = capture.task_data(
@@ -1446,7 +1501,10 @@ def decline(
         task = intake.find_task(metadata, task_id)
         if task is None:
             raise TaskError(
-                f"task {task_id!r} is not in this Draft",
+                language.failure(
+                    f"تسک `{task_id}` در این پیش‌نویس نیست",
+                    "شناسه تسک را با `task list` بررسی کنید",
+                ),
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
@@ -1457,7 +1515,10 @@ def decline(
         allowed, why = model.transition_allowed(str(task.get("state")), "cancelled", "developer")
         if not allowed:
             raise TaskError(
-                f"task {task_id} cannot be declined: {why}",
+                language.failure(
+                    f"{why} (`{task_id}`)",
+                    "وضعیت تسک را با `task list` ببینید و در صورت نیاز با مدیر هماهنگ کنید",
+                ),
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )
@@ -1509,7 +1570,12 @@ def decline(
             capture.validate_and_save(path, metadata)
 
     if outcome["already"]:
-        warnings.append(f"task {task_id} was already declined; nothing changed")
+        warnings.append(
+            language.failure(
+                f"تسک `{task_id}` از قبل رد شده بود",
+                "چیزی تغییر نکرد؛ با مدیر هماهنگ کنید",
+            )
+        )
     else:
         try:
             refusals.record(
@@ -1523,7 +1589,11 @@ def decline(
             )
         except TaskError as exc:
             warnings.append(
-                f"the decline stands but the refusal ledger was not written ({exc.message})"
+                language.failure(
+                    f"the refusal ledger was not written after the decline ({exc.message})",
+                    "این خطا را به مدیر سیستم بگویید تا دفتر امتناع را بررسی کند",
+                    reader="operator",
+                )
             )
         creator = str(outcome["task"].get("creator") or "")
         if creator and creator != developer_name:
@@ -1535,7 +1605,7 @@ def decline(
                 "تسک لغو شد و در این اسپرینت برای این مسئول دوباره ساخته نمی‌شود.",
                 sequence=f"decline:{task_id}",
                 warnings=warnings,
-                what="decline notification",
+                what="task decline",
             )
     return envelope.ok(
         f"{developer_name} تسک {task_id} را رد کرد؛ با assignee_declined لغو شد",
@@ -1566,7 +1636,13 @@ def _recompute_declined_capacity(
             warnings=warnings,
         )
     except TaskError as exc:  # the decline stands even if capacity cannot refresh
-        warnings.append(f"capacity was left stale after the decline: {exc.message}")
+        warnings.append(
+            language.failure(
+                f"capacity was left stale after the decline: {exc.message}",
+                "ظرفیت را با `capacity update` دوباره محاسبه کنید؛ این خطا را به مدیر سیستم بگویید",
+                reader="operator",
+            )
+        )
 
 
 # ── assignee confirmation (manager-assigned tasks) ──────────────────────────
@@ -1582,7 +1658,10 @@ def _assignee_identity(
     identity = draft_commands.resolve_identity(vault, actor_name, actor_name, env=env)
     if actor_name != developer_name:
         raise Unauthorized(
-            "only the assignee can confirm or request a change to this task",
+            language.failure(
+                "فقط مسئول تسک می‌تواند آن را تأیید کند یا تغییر بخواهد",
+                "این کار را به مسئول بسپارید یا با مدیر هماهنگ کنید",
+            ),
             details={
                 "reason": "not_the_assignee",
                 "actor": actor_name,
@@ -1595,32 +1674,47 @@ def _assignee_identity(
 def _seeded_guard(task: Mapping[str, Any], *, task_id: str, developer: str) -> None:
     if task.get("state") == "cancelled":
         raise TaskError(
-            f"task {task_id} is cancelled; nothing can change it",
+            language.failure(
+                f"تسک `{task_id}` لغو شده و تغییر نمی‌کند",
+                "اگر کار لازم است تسک تازه‌ای بسازید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": "cancelled"},
         )
     if task.get("origin") != "manager-assigned":
         raise TaskError(
-            f"task {task_id} was not seeded by a manager, so it needs no assignee confirmation",
+            language.failure(
+                f"تسک `{task_id}` را مدیر نساخته و تأیید مسئول لازم ندارد",
+                "برای تغییر آن از `task edit` استفاده کنید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "origin": task.get("origin")},
         )
     confirmation = task.get("assignee_confirmation")
     if not isinstance(confirmation, Mapping):
         raise TaskError(
-            f"task {task_id} has no confirmation record",
+            language.failure(
+                f"برای تسک `{task_id}` رکورد تأیید ثبت نشده است",
+                "با مدیر هماهنگ کنید تا تسک دوباره واگذار شود",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id},
         )
     if task.get("state") not in _CONFIRMABLE_STATES:
         raise TaskError(
-            f"task {task_id} is {task.get('state')}; it can no longer be confirmed here",
+            language.failure(
+                f"تسک `{task_id}` در وضعیت `{task.get('state')}` است",
+                "تأیید در این وضعیت ممکن نیست؛ وضعیت را با `task list` ببینید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "state": task.get("state")},
         )
     if str(task.get("assignee")) != developer:
         raise TaskError(
-            f"task {task_id} is assigned to another developer",
+            language.failure(
+                f"تسک `{task_id}` به توسعه‌دهنده دیگری سپرده شده است",
+                "با مدیر هماهنگ کنید",
+            ),
             code="TASK_NOT_EDITABLE",
             details={"task_id": task_id, "assignee": task.get("assignee")},
         )
@@ -1669,8 +1763,10 @@ def _confirm_write(
             capture.finish(metadata, actor=task.get("assignee") or developer, material_change=False)
             capture.validate_and_save(path, metadata)
             warnings.append(
-                f"{task_id} is approved but gated: the plan is over capacity without consent "
-                "for the current plan version"
+                language.failure(
+                    f"تسک `{task_id}` تأیید شد اما نوشتن آن گره خورده است",
+                    "برنامه از ظرفیت بیشتر است و برای نسخه فعلی برنامه تأیید اضافه‌بار لازم دارد",
+                )
             )
             return {"status": "gated", "gate_reason": "overload_consent_required"}
         config = writer.load_config(vault, config_path)
@@ -1700,8 +1796,11 @@ def _confirm_write(
             )
         except Exception as exc:  # the approval must survive a writer fault
             warnings.append(
-                f"{task_id} is approved but the immediate write failed "
-                f"({type(exc).__name__}); the scheduler retries it"
+                language.failure(
+                    f"تسک `{task_id}` تأیید شد اما نوشتن فوری ناموفق ماند "
+                    f"({type(exc).__name__})",
+                    "زمان‌بند دوباره تلاش می‌کند؛ اگر تکرار شد به مدیر سیستم بگویید",
+                )
             )
             return {"status": "failed", "error_class": type(exc).__name__}
     return result.to_data()
@@ -1733,7 +1832,10 @@ def confirm(
         task = intake.find_task(metadata, task_id)
         if task is None:
             raise TaskError(
-                f"task {task_id!r} is not in this Draft",
+                language.failure(
+                    f"تسک `{task_id}` در این پیش‌نویس نیست",
+                    "شناسه تسک را با `task list` بررسی کنید",
+                ),
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
@@ -1776,8 +1878,11 @@ def confirm(
         blocking = dedup.blocking_reasons(task)
         if blocking:
             raise TaskError(
-                f"task {task_id} cannot become ready: dedup is not settled "
-                f"({', '.join(blocking)})",
+                language.failure(
+                    f"تسک `{task_id}` تا روشن نشدن تکراری‌زدایی آماده نمی‌شود "
+                    f"({', '.join(blocking)})",
+                    "تکراری‌زدایی را ببندید و دوباره تأیید کنید",
+                ),
                 code="DEDUP_REQUIRED",
                 details={"task_id": task_id, "reasons": blocking},
             )
@@ -1802,7 +1907,10 @@ def confirm(
             allowed, why = model.transition_allowed("drafting", "ready", "developer")
             if not allowed:
                 raise TaskError(
-                    f"task {task_id} cannot become ready: {why}",
+                    language.failure(
+                        f"{why} (`{task_id}`)",
+                        "محتوای تسک را با `task edit` کامل کنید و دوباره تأیید کنید",
+                    ),
                     code="TASK_NOT_EDITABLE",
                     details={"task_id": task_id, "state": task.get("state")},
                 )
@@ -1883,7 +1991,12 @@ def confirm(
         )
 
     if outcome["already"]:
-        warnings.append(f"task {task_id} was already confirmed; nothing changed")
+        warnings.append(
+            language.failure(
+                f"تسک `{task_id}` از قبل تأیید شده بود",
+                "چیزی تغییر نکرد",
+            )
+        )
         return envelope.ok(
             f"{task_id} از قبل تأیید شده و در وضعیت {outcome['task'].get('state')} است",
             data=capture.task_data(path, metadata, task_id=task_id),
@@ -1953,7 +2066,10 @@ def request_change(
         task = intake.find_task(metadata, task_id)
         if task is None:
             raise TaskError(
-                f"task {task_id!r} is not in this Draft",
+                language.failure(
+                    f"تسک `{task_id}` در این پیش‌نویس نیست",
+                    "شناسه تسک را با `task list` بررسی کنید",
+                ),
                 code="TASK_NOT_FOUND",
                 details={"task_id": task_id, "path": str(path)},
             )
@@ -1974,7 +2090,10 @@ def request_change(
             allowed, why = model.transition_allowed("ready", "drafting", "developer")
             if not allowed:
                 raise TaskError(
-                    f"task {task_id} cannot be reopened: {why}",
+                    language.failure(
+                        f"{why} (`{task_id}`)",
+                        "وضعیت تسک را با `task list` ببینید و در صورت نیاز با مدیر هماهنگ کنید",
+                    ),
                     code="TASK_NOT_EDITABLE",
                     details={"task_id": task_id, "state": task.get("state")},
                 )
@@ -2024,7 +2143,12 @@ def request_change(
             capture.validate_and_save(path, metadata)
 
     if outcome["already"]:
-        warnings.append(f"task {task_id} already has this change request; nothing changed")
+        warnings.append(
+            language.failure(
+                f"درخواست تغییر برای `{task_id}` از قبل ثبت شده بود",
+                "چیزی تغییر نکرد",
+            )
+        )
     else:
         creator = str(outcome["task"].get("creator") or "")
         if creator and creator != developer_name:
@@ -2037,7 +2161,7 @@ def request_change(
                 "تسک در وضعیت drafting ماند؛ محتوایش را اصلاح کنید تا مسئول تأیید کند.",
                 sequence=f"change-request:{task_id}",
                 warnings=warnings,
-                what="change-request notification",
+                what="change request",
             )
     return envelope.ok(
         f"درخواست تغییر روی {task_id} ثبت شد؛ تا تأیید شما در drafting می‌ماند",

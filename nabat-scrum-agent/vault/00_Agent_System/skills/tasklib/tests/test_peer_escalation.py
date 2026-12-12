@@ -568,7 +568,7 @@ class OverrideTest(PeerEscalationHarness):
             "Try anyway",
             env=self.env(),
         )
-        self.assertIn("manager-assigned", payload["message"])
+        self.assertIn("تسک واگذارشده", payload["message"])
         target_metadata, _body = self.read_draft(SPRINT, TARGET)
         self.assertEqual(len(target_metadata["tasks"]), 1)
 
