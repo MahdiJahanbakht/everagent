@@ -58,10 +58,13 @@ def description(
 class CarryDecisionHarness(CarryHarness):
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {
-                "project_keys": ["PROJ"],
-                "service_username": "nabat-service",
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {
+                    "project_keys": ["PROJ"],
+                    "service_username": "nabat-service",
+                },
             },
         }
         (self.root / "config.yaml").write_text(

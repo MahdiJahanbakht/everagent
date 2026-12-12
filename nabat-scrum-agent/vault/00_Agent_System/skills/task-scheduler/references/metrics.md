@@ -26,12 +26,17 @@ day-of-sprint, committed-versus-done totals, remaining hours, and added/carried
 counts, from a fixed Persian template over aggregate totals only. The team
 renderer is never handed the per-developer rows, so there is no filter to "fix".
 
-- Run it once at 12:00, after the management report (which is DMs/management
-  channel only). Do not write a team post yourself and do not paraphrase the
-  envelope into the channel.
+- Run it once at `nabat.metrics.digest_hour` (default 12:00), after the
+  management report (which is DMs/management channel only). Before that hour it
+  is skipped with `reason: before_hour`. Do not write a team post yourself and do
+  not paraphrase the envelope into the channel.
 - It is skipped on a non-working day (Sat–Wed), when nothing happened since the
-  last digest, when the sprint is empty, and below three active developers. A
-  skipped run is a normal result; say nothing in the channel.
+  last digest, when the sprint is empty, and below three developers **active that
+  day**. The floor counts the people with activity dated today, not the sprint
+  roster; a skipped run is a normal result, so say nothing in the channel.
+  `TEAM_DIGEST_BELOW_FLOOR` is the renderer's operator guard for a caller that
+  bypassed that check; nothing was published, and the caller must not retry with
+  a hand-built totals mapping.
 - A missing or unreachable `MM_TEAM_CHANNEL` is `TEAM_CHANNEL_UNAVAILABLE`: the
   helper writes a ledger row with the time, the error and the attempt count,
   DMs the admins the channel and the fix, and retries on the next run. Never

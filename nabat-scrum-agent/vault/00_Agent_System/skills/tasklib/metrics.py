@@ -1651,12 +1651,21 @@ def _queued_subjects(vault: Path) -> set[str]:
 # but remains in the snapshots and the ledger.
 
 DEFAULT_RETENTION_SPRINTS = config_schema.DEFAULT_RETENTION_SPRINTS
+DEFAULT_DIGEST_HOUR = config_schema.DEFAULT_DIGEST_HOUR
 
 
 def _metrics_config(vault: Path) -> dict[str, Any]:
     from . import configfile
 
     return configfile.load_effective(Path(vault)).subtree("metrics")
+
+
+def digest_hour(vault: Path) -> int:
+    """The local hour at or after which today's team digest may fire."""
+    configured = _metrics_config(vault).get("digest_hour")
+    if isinstance(configured, bool) or not isinstance(configured, int):
+        return DEFAULT_DIGEST_HOUR
+    return int(configured)
 
 
 def retention_sprints(vault: Path) -> int:
@@ -2694,6 +2703,9 @@ def write_snapshot(
         # A crash between the snapshot and the series leaves the series short.
         # Completing it from the stored snapshot is idempotent and is not a
         # historical recalculation: the close is finished, nothing is replayed.
+        # Broad on purpose: the snapshot write already froze the record, and no
+        # exception from repairing the derived series may turn a finished close
+        # into a failure the caller would retry.
         try:
             stored = load_snapshot(vault, sprint)
             if stored is not None:
@@ -2770,6 +2782,9 @@ def write_snapshot(
             if refreshed is not None:
                 snapshot = refreshed
         except Exception:  # noqa: BLE001 - the snapshot still records the read
+            # Broad on purpose: the Jira read already happened and its outcome
+            # is what the snapshot must record; a failure replaying task.done
+            # events into the logs must not abort or change the close.
             pass
     with locking.lock_for(path):
         if path.is_file():
@@ -2786,6 +2801,9 @@ def write_snapshot(
             ),
         )
     # The per-person series is written at the same close and never pruned.
+    # Broad on purpose: the snapshot is on disk, so a derived-series write of
+    # any failure class must be reported as an empty append, never as a failed
+    # close that the caller would retry against an immutable file.
     series_written: dict[str, Any] = {"sprint": sprint, "appended": {}}
     try:
         series_written = write_series(vault, snapshot)
@@ -3210,6 +3228,52 @@ def digest_totals(
     return _totals_from_view(vault, view, now)
 
 
+def _activity_day(value: Any) -> Any:
+    """The calendar day of a stored timestamp, never a guessed one."""
+    from datetime import date
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+    except ValueError:
+        try:
+            return date.fromisoformat(text)
+        except (TypeError, ValueError):
+            return None
+
+
+def _active_developers_on(
+    vault: Path, sprint: str, rows: Sequence[Mapping[str, Any]], day: Any
+) -> int:
+    """Developers whose own activity is dated ``day``; a sprint count is not a day count.
+
+    D5's floor is about the people active that day, not the roster. The events
+    and the Draft task edits are the stored evidence; a stored snapshot that no
+    longer carries them counts as inactive rather than publishing below the
+    floor.
+    """
+    drafts, events = _gather(vault, sprint)
+    active: set[str] = set()
+    for developer, items in events.items():
+        if any(
+            isinstance(item, Mapping) and _activity_day(item.get("at")) == day
+            for item in items
+        ):
+            active.add(normalize_user(developer))
+    for developer, metadata in drafts.items():
+        if _activity_day(metadata.get("updated_at")) == day:
+            active.add(normalize_user(developer))
+            continue
+        for task in metadata.get("tasks") or []:
+            if isinstance(task, Mapping) and _activity_day(task.get("updated_at")) == day:
+                active.add(normalize_user(developer))
+                break
+    known = {normalize_user(row.get("developer")) for row in rows}
+    return len(active & known)
+
+
 def _totals_from_view(
     vault: Path, view: Mapping[str, Any], now: datetime
 ) -> dict[str, Any]:
@@ -3241,7 +3305,7 @@ def _totals_from_view(
         "day": day,
         "days": days,
         "days_remaining": days_remaining,
-        "active_developers": len(rows),
+        "active_developers": _active_developers_on(vault, resolved, rows, today),
         "committed_tasks": committed_tasks,
         "done_tasks": team.get("tasks_done_from_jira"),
         "committed_hours": committed_hours,
@@ -3275,10 +3339,17 @@ def _digest_signature(totals: Mapping[str, Any]) -> str:
 def team_digest(
     vault: Path, *, sprint: str | None = None, now: datetime
 ) -> dict[str, Any]:
-    """Decide whether the 12:00 digest fires, then render it from totals only."""
+    """Decide whether the configured-hour digest fires, then render totals only."""
     name = resolve_sprint(vault, sprint) if sprint else default_sprint(vault)
     if not name:
         return {"render": False, "reason": "no_sprint", "sprint": None, "text": ""}
+    if now.hour < digest_hour(vault):
+        return {
+            "render": False,
+            "reason": "before_hour",
+            "sprint": name,
+            "text": "",
+        }
     try:
         view = sprint_metrics(vault, name, now=now.isoformat())
     except MetricsError as exc:
@@ -4013,6 +4084,19 @@ def decline_rows(
     return rows
 
 
+def _declared_team_off(vault: Path, sprint: str) -> dict[str, Any]:
+    """The sprint's declared team off, read from the same calendar the calculator uses."""
+    from . import capacity
+
+    config = capacity.load_config(capacity.resolve_config_path(Path(vault)))
+    calendar = capacity.load_calendar(Path(vault), sprint)
+    return capacity.team_off_totals(
+        calendar.team_holidays,
+        hours_per_day=float(config.hours_per_day),
+        workdays=calendar.workdays or config.workdays,
+    )
+
+
 def daily_section(
     vault: Path,
     *,
@@ -4067,6 +4151,15 @@ def daily_section(
             delta = str(int(deltas.get(delta_key, 0)))
         lines.append(f"| {label} | {value} | {delta} |")
     lines.extend(["", render_lead_digest(totals, view.get("developers") or [])])
+    team_off = _declared_team_off(vault, name)
+    if float(team_off.get("days") or 0) > 2:
+        lines.extend(
+            [
+                "",
+                f"تعطیلی تیمی اعلام‌شده: {team_off['days']} روز "
+                f"({team_off['hours']} ساعت) در این اسپرینت.",
+            ]
+        )
     lines.extend(["", "### استثناهای عبورکرده", ""])
     if rows:
         lines.extend(["| توسعه‌دهنده | سیگنال‌ها |", "|---|---|"])
@@ -4097,6 +4190,7 @@ def daily_section(
         "declines": declines,
         "self_decision_count": self_count,
         "refusals": refusals,
+        "team_off": team_off,
         "section": text,
         "team_channel_posts": 0,
     }

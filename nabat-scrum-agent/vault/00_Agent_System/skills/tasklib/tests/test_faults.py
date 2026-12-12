@@ -107,21 +107,23 @@ class FaultHarness(CliTestCase):
 
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {"project_keys": ["PROJ"]},
-            "metrics": {"enabled": True, "retention_sprints": 12},
-            "faults": {
-                "proposal_hour": 12,
-                "decision_working_days": 2,
-                "reproposal_cooldown_sprints": 2,
-                "types": {
-                    "commitment_pattern": {"min_consecutive_sprints": 2},
-                    "responsiveness_pattern": {"min_sprints": 2},
-                    "peer_pattern": {"min_expired": 2, "min_sprints": 2},
-                },
-                "severity": {
-                    "medium_at_consecutive_sprints": 3,
-                    "high_at_consecutive_sprints": 4,
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {"project_keys": ["PROJ"]},
+                "metrics": {"retention_sprints": 12},
+                "faults": {
+                    "decision_working_days": 2,
+                    "reproposal_cooldown_sprints": 2,
+                    "types": {
+                        "commitment_pattern": {"min_consecutive_sprints": 2},
+                        "responsiveness_pattern": {"min_sprints": 2},
+                        "peer_pattern": {"min_expired": 2, "min_sprints": 2},
+                    },
+                    "severity": {
+                        "medium_at_consecutive_sprints": 3,
+                        "high_at_consecutive_sprints": 4,
+                    },
                 },
             },
         }

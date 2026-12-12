@@ -121,6 +121,7 @@ means the same defaults.
 python3 .../cli.py capacity compute --sprint Sprint-12 --developer jane.doe
 python3 .../cli.py capacity declare --sprint Sprint-12 --developer jane.doe --date 2026-12-06 --hours 4.5
 python3 .../cli.py capacity remove  --sprint Sprint-12 --developer jane.doe --date 2026-12-06
+python3 .../cli.py capacity holiday add --sprint Sprint-12 --actor alice.admin --date 2026-12-07 --hours 9 --reason "office closed"
 ```
 
 `compute` persists `capacity_hours`, `capacity_status`, `capacity_basis`
@@ -129,6 +130,15 @@ Draft's record lock and appends `capacity.computed` to the audit. `declare` and
 `remove` audit the change and mark the snapshot `stale`; run `compute` again to
 refresh it. `draft show` returns a `capacity` view with capacity, planned hours,
 utilization, headroom, overload, and status once a snapshot exists.
+
+`capacity holiday add` is the admin-only write path for a team off day: today or
+later, a working day inside the sprint window, hours up to the capacity day, and
+a reason. It records the declarer and ISO timestamp in `calendar.yaml`, treats a
+duplicate date as a no-op warning, and never touches a task estimate; the next
+`compute` reads the calendar and recomputes. The declaration is announced in the
+team channel, and past two declared team-off days also in the management channel
+and the leadership digest. Delivery is best-effort: a transport failure is a
+warning, never a failed declaration.
 
 Warnings are machine codes in the helper result (`zero_capacity`,
 `ceremony_exceeds_workdays`, `declared_day_outside_window`,

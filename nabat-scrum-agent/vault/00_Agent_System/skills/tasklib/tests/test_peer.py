@@ -47,8 +47,11 @@ class PeerHarness(CliTestCase):
 
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {"project_keys": ["NAB"]},
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {"project_keys": ["NAB"]},
+            },
         }
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"

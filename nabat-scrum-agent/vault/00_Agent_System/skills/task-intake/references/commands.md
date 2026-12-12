@@ -41,8 +41,9 @@ refused with one clarifying question.
 | Discard a collecting buffer (admin) | `template reset --sprint "<Sprint name>" --admin <sender>` |
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute my capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
-| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date <date> [--hours 4.5\|نیم‌روز] [--kind full\|partial] --actor <sender>` — a day form converts at the capacity day, so نیم‌روز leave is 4.5h |
+| Declare a day off | `capacity declare --sprint "<Sprint name>" --developer <sender> --date <date> [--hours 4.5\|نیم روز] [--kind full\|partial] --actor <sender>` — a day form converts at the capacity day, so نیم روز leave is 4.5h |
 | Remove a day off | `capacity remove --sprint "<Sprint name>" --developer <sender> --date <date> --actor <sender>` |
+| Declare a team off day (admin) | `capacity holiday add --sprint "<Sprint name>" --actor <admin> --date <date> --hours <9\|4.5\|نیم روز> --reason "<why>" [--today <date>]` — today or later inside the sprint; a day form converts at the capacity day |
 | Show my plan version and review gate | `plan show --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Check whether review can open | `plan check --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Consent to overload | `consent overload --sprint "<Sprint name>" --developer <sender> [--note "<why>"] --actor <sender>` |

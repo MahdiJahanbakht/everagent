@@ -105,6 +105,14 @@
       "supports_dry_run": true
     },
     {
+      "name": "capacity holiday add",
+      "skill": "task-intake",
+      "summary": "Declare one team off day for today or later inside the sprint window, with hours and a reason; a duplicate date is an explained no-op and a delivery failure never fails the declaration.",
+      "mutates": true,
+      "requires_feature": true,
+      "supports_dry_run": true
+    },
+    {
       "name": "consent overload",
       "skill": "task-intake",
       "summary": "Record the developer's consent to the current plan's over-capacity gap, bound to the current plan version and audited; a paused mid-sprint proposal opens automatically and its ready-to-decide notice goes out.",
@@ -898,6 +906,12 @@
       "reader": "person",
       "description": "A declared day off has an invalid date, hours, or shape; nothing was written."
     },
+    "INVALID_HOLIDAY": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "person",
+      "description": "A team off day has a past date, a date outside the sprint or on a non-working day, invalid hours, or no reason; nothing was written."
+    },
     "INVALID_CALENDAR": {
       "ok": false,
       "exit_code": 2,
@@ -1377,6 +1391,12 @@
       "exit_code": 2,
       "reader": "operator",
       "description": "The team digest or a team announcement could not be posted because MM_TEAM_CHANNEL is missing or unreachable; a ledger row records the failure, the admins are DMed with the channel and the fix, and the management channel is never substituted."
+    },
+    "TEAM_DIGEST_BELOW_FLOOR": {
+      "ok": false,
+      "exit_code": 2,
+      "reader": "operator",
+      "description": "A caller asked to render the team digest below three developers active that day; the guard refuses to publish a numeric team figure."
     }
   }
 }

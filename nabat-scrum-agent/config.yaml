@@ -14,7 +14,7 @@
 # documented default; an unknown, mistyped or out-of-range key inside `nabat:`
 # aborts startup with the key named. Secrets stay in the environment; config
 # may name one with a whole ${VAR} reference. The generated reference lives in
-# README.md and vault/00_Agent_System/config-reference.md.
+# README.md (the section between the generated-reference markers).
 # =============================================================================
 
 config_version: 2
@@ -194,6 +194,7 @@ nabat:
   # snapshots only; the per-person series outlives it.
   metrics:
     retention_sprints: 12
+    digest_hour: 12
 
   # Faults are repeated patterns, not single events. Detection piggybacks on the
   # existing 12:00 daily report; there is no separate cron. Severity is derived

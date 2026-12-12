@@ -76,10 +76,11 @@ def _no_review(sprint_name: str) -> str:
 
 
 def _record_unreadable() -> str:
-    """The stored review record cannot be parsed; an admin repairs it."""
+    """The stored review record cannot be parsed; an operator repairs it."""
     return language.failure(
-        "سند بازبینی خواندنی نیست یا سربرگ ندارد",
-        "این خطا را به مدیر سیستم بگویید تا سند را بررسی کند",
+        "the stored manager-review record cannot be parsed or has no frontmatter",
+        "این خطا را به مدیر سیستم بگویید تا سند بازبینی را بررسی کند",
+        reader="operator",
     )
 
 
@@ -141,6 +142,7 @@ def load_review(path: Path) -> dict[str, Any] | None:
         raise TaskError(
             _record_unreadable(),
             code="REVIEW_NOT_FOUND",
+            reader="operator",
             details={"path": str(path), "error": str(exc)},
         ) from exc
     metadata = document.metadata if isinstance(document.metadata, dict) else {}
@@ -148,6 +150,7 @@ def load_review(path: Path) -> dict[str, Any] | None:
         raise TaskError(
             _record_unreadable(),
             code="REVIEW_NOT_FOUND",
+            reader="operator",
             details={"path": str(path)},
         )
     return model.jsonable(metadata)
@@ -4846,6 +4849,7 @@ def show(
     sprint: str,
     developer: str | None = None,
     actor: str | None = None,
+    now_value: str | None = None,
 ) -> envelope.Envelope:
     context = sprint_context(vault, sprint)
     path = review_path(vault, str(context["name"]))
@@ -4856,12 +4860,11 @@ def show(
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
+    now = parse_now(now_value, context["timezone"])
     data = _record_data(path, record)
     data["record"] = record
     data["notified"] = _notified_section(vault, str(context["name"]), record)
-    data["proposals"] = _proposal_rows(
-        context, record, now=datetime.now(context["timezone"])
-    )
+    data["proposals"] = _proposal_rows(context, record, now=now)
     data["developers"] = [
         item.to_data()
         for item in _evaluate(
@@ -4888,6 +4891,7 @@ def status(
     *,
     sprint: str,
     actor: str | None = None,
+    now_value: str | None = None,
 ) -> envelope.Envelope:
     context = sprint_context(vault, sprint)
     path = review_path(vault, str(context["name"]))
@@ -4898,18 +4902,15 @@ def status(
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
+    now = parse_now(now_value, context["timezone"])
     data = _record_data(path, record)
     primary = data.get("primary_report") or {}
     data["status"] = "awaiting_decision" if data["open_batches"] else "decided"
     data["sent"] = bool(primary.get("message_id"))
     data["message_id"] = primary.get("message_id")
     data["permalink"] = primary.get("permalink")
-    data["proposals"] = _proposal_rows(
-        context, record, now=datetime.now(context["timezone"])
-    )
-    data["unsent_notices"] = _unsent_notices(
-        vault, str(context["name"]), now=datetime.now(context["timezone"])
-    )
+    data["proposals"] = _proposal_rows(context, record, now=now)
+    data["unsent_notices"] = _unsent_notices(vault, str(context["name"]), now=now)
     return envelope.ok(
         f"{context['name']}: {data['open_batches']} باز، "
         f"{data['accepted_batches']} تأییدشده، {len(data['exceptions'])} استثنا",

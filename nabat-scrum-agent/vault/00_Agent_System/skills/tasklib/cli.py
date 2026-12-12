@@ -111,30 +111,23 @@ def _restrict_parser(parser: Parser, allowed: set[str]) -> None:
     """Remove every command the owning skill does not register.
 
     A skill entry point must not be able to dispatch a verb another skill owns;
-    argparse then rejects it as an unknown command before ``dispatch`` runs.
+    argparse then rejects it as an unknown command before ``dispatch`` runs. A
+    nested group (``capacity holiday add``) is pruned level by level, keeping
+    the parent only while one of its leaves survives.
     """
-    root_action = _subparsers(parser)
-    if root_action is None:
-        return
-    for group_name in list(root_action.choices):
-        group_parser = root_action.choices[group_name]
-        verbs_action = _subparsers(group_parser)
-        if verbs_action is None:
-            keep = group_name in allowed
-        else:
-            allowed_verbs = {
-                command.split(" ", 1)[1]
-                for command in allowed
-                if command.startswith(group_name + " ")
-            }
-            for verb in list(verbs_action.choices):
-                if verb not in allowed_verbs:
-                    del verbs_action.choices[verb]
-            _prune_help(verbs_action, set(verbs_action.choices))
-            keep = bool(verbs_action.choices)
-        if not keep:
-            del root_action.choices[group_name]
-    _prune_help(root_action, set(root_action.choices))
+
+    def prune(node: Parser, prefix: str) -> bool:
+        action = _subparsers(node)
+        if action is None:
+            return prefix in allowed
+        for name in list(action.choices):
+            full = f"{prefix} {name}".strip()
+            if not prune(action.choices[name], full):
+                del action.choices[name]
+        _prune_help(action, set(action.choices))
+        return bool(action.choices)
+
+    prune(parser, "")
 
 
 def build_parser(skill: str | None = None) -> Parser:
@@ -291,6 +284,34 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_remove.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     capacity_remove.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     capacity_remove.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    capacity_holiday = capacity_verbs.add_parser(
+        "holiday", help="declare a team off day into the sprint calendar"
+    )
+    capacity_holiday_verbs = capacity_holiday.add_subparsers(
+        dest="holiday_verb", required=True
+    )
+    capacity_holiday_add = capacity_holiday_verbs.add_parser(
+        "add", help="declare one team off day for today or later"
+    )
+    capacity_holiday_add.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    capacity_holiday_add.add_argument("--sprint", required=True, help="registry sprint name or number")
+    capacity_holiday_add.add_argument("--actor", required=True, help="admin username of the declarer")
+    capacity_holiday_add.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
+    capacity_holiday_add.add_argument(
+        "--hours",
+        required=True,
+        help="off hours on that day (default capacity day; a day form converts at the capacity day)",
+    )
+    capacity_holiday_add.add_argument("--reason", required=True, help="why the team is off")
+    capacity_holiday_add.add_argument("--today", default=None, help="fixed clock date for the past-date guard")
+    capacity_holiday_add.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    capacity_holiday_add.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     consent = root.add_parser("consent", help="record a developer's consent for one plan version")
     consent_verbs = consent.add_subparsers(dest="verb", required=True)
@@ -1022,11 +1043,13 @@ def build_parser(skill: str | None = None) -> Parser:
     review_show.add_argument("--sprint", required=True, help="sprint name or number")
     review_show.add_argument("--developer", default=None, help="show one developer only")
     review_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    review_show.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
 
     review_status = review_verbs.add_parser("status", help="read batch and exception counts")
     review_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     review_status.add_argument("--sprint", required=True, help="sprint name or number")
     review_status.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    review_status.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
 
     review_exempt = review_verbs.add_parser(
         "exempt", help="admin-only exemption from the review gate, with a reason"
@@ -1494,6 +1517,19 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             actor=args.actor,
             config_path=args.config_path,
             base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "capacity" and args.verb == "holiday":
+        return capacity_commands.holiday_add(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            date_value=args.date_value,
+            hours=args.hours,
+            reason=args.reason,
+            today=args.today,
+            config_path=args.config_path,
             dry_run=args.dry_run,
         )
 
@@ -2099,6 +2135,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             developer=args.developer,
             actor=args.actor,
+            now_value=args.now,
         )
 
     if args.group == "review" and args.verb == "status":
@@ -2106,6 +2143,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             vault,
             sprint=args.sprint,
             actor=args.actor,
+            now_value=args.now,
         )
 
     if args.group == "review" and args.verb == "exempt":

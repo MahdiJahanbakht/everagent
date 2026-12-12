@@ -143,8 +143,6 @@ def sprint_timezone(vault: Path, config_path: str | None) -> Any:
 
 
 def timezone_name(vault: Path, config_path: str | None) -> str:
-    from . import configfile
-
     return configfile.sprint_timezone_name(Path(vault), None, config_path)
 
 
@@ -948,6 +946,9 @@ def _mark_announced(registry: Path, number: Any, event: str, tz_name: str) -> No
 
 def _end_totals(vault: Path, sprint: str, now: datetime) -> Mapping[str, Any] | None:
     """Aggregate totals for the end post; below the floor renders nothing."""
+    # Broad on purpose: a close announcement is already committed to its own
+    # flow, and any read failure (config, log, floor) only means this optional
+    # end summary is omitted; it must never fail the tick that posts the rest.
     try:
         return metrics_engine.digest_totals(vault, sprint, now=now)
     except Exception:  # noqa: BLE001 - the announcement never fails on metrics

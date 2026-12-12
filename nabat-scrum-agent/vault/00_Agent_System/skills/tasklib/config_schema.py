@@ -43,6 +43,7 @@ DEFAULT_TASK_HOURS_STEP = 0.5
 DEFAULT_UTILIZATION_DECIMALS = 1
 DEFAULT_TIMEZONE = "Asia/Tehran"
 DEFAULT_RETENTION_SPRINTS = 12
+DEFAULT_DIGEST_HOUR = 12
 DEFAULT_STOPWORDS = frozenset(
     {
         # English
@@ -225,6 +226,10 @@ FIELDS: tuple[Field, ...] = (
     _field("metrics.retention_sprints", "int", DEFAULT_RETENTION_SPRINTS, LIVE,
            "tasklib.metrics", "Sprints of snapshots kept before pruning (>=0).",
            minimum=0, code="PRUNE_RETENTION_INVALID"),
+    _field("metrics.digest_hour", "int", DEFAULT_DIGEST_HOUR, LIVE,
+           "tasklib.metrics",
+           "Local hour (0–23) at or after which the daily team digest fires.",
+           minimum=0, maximum=23),
     # Faults — live on the next detection or decision.
     _field("faults.decision_working_days", "int", 2, LIVE, "tasklib.faults",
            "Working days an admin has to decide a fault proposal (>=0).", minimum=0),
@@ -876,6 +881,7 @@ __all__ = (
     "CONFIG_VERSION",
     "ConfigFieldError",
     "DEFAULT_CEREMONY_DAYS",
+    "DEFAULT_DIGEST_HOUR",
     "DEFAULT_ESTIMATE_HOURS_PER_DAY",
     "DEFAULT_HOURS_PER_DAY",
     "DEFAULT_RETENTION_SPRINTS",

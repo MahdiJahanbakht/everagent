@@ -146,9 +146,9 @@ expiry is keyed `<review_id>:expired` and a task-level cancel adds the task id.
 
 The accept DM is truthful per task, composed **after** the immediate write
 attempt: `در Jira ثبت شد (<KEY>)` only when the writer returned that key,
-`هنوز در Jira ثبت نشده؛ تلاش دوباره انجام می‌شود`, `ثبت در Jira ناموفق بود؛
-تلاش دوباره انجام می‌شود`, `ثبت در Jira به جریان آغاز اسپرینت واگذار شد`, or
-`ثبت در Jira طبق زمان‌بندی انجام می‌شود` when no immediate write is due. Never
+`هنوز در Jira ثبت نشده؛ تلاش دوباره انجام می شود`, `ثبت در Jira ناموفق بود؛
+تلاش دوباره انجام می شود`, `ثبت در Jira به جریان آغاز اسپرینت واگذار شد`, or
+`ثبت در Jira طبق زمان بندی انجام می شود` when no immediate write is due. Never
 print a Jira key the writer did not return.
 
 The send-back DM carries the note, the refinement round and cap, and the exact

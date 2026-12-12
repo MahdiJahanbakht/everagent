@@ -16,7 +16,7 @@ from pathlib import Path
 
 import jdatetime
 
-from .support import TEMPLATES_DIR
+from .support import TEMPLATES_DIR, CliTestCase
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
@@ -622,7 +622,7 @@ class VaultCommitProducerTest(unittest.TestCase):
                 self.assertNotIn(english, text, f"{relative} still says {english!r}")
 
 
-class IntakeFlowLanguageTest(unittest.TestCase):
+class IntakeFlowLanguageTest(CliTestCase):
     """The intake, capacity and draft flow split speech from diagnostics (S14).
 
     Structure only: a person failure is Persian in «problem؛ action»; an
@@ -698,10 +698,20 @@ class IntakeFlowLanguageTest(unittest.TestCase):
         self.assertTrue(self.PERSIAN.search(reason), reason)
 
     def test_a_person_declaration_failure_is_persian(self):
-        with self.assertRaises(TaskError) as caught:
-            capacity._hours(10, code="INVALID_DECLARATION", field_name="declared_days_off.hours")
-        self.assertEqual(caught.exception.code, "INVALID_DECLARATION")
-        self.assert_person_voice(str(caught.exception))
+        self.write_team_mapping()
+        self.write_registry()
+        self.make_live()
+        self.ok("draft", "init", "--sprint", "Sprint-12", "--actor", "jane.doe")
+        payload = self.fail(
+            "INVALID_DECLARATION",
+            "capacity", "declare",
+            "--sprint", "Sprint-12",
+            "--developer", "jane.doe",
+            "--date", "2026-12-06",
+            "--hours", "10",
+        )
+        self.assertEqual(payload["reader"], "person")
+        self.assert_person_voice(payload["message"])
 
     def test_a_capacity_warning_is_persian_with_latin_codes(self):
         result = capacity.compute_capacity(
@@ -935,38 +945,6 @@ class PersonReaderLanguageTest(unittest.TestCase):
                     offenders.append((relative, node.lineno, code))
         self.assertEqual(offenders, [])
 
-    def test_the_created_task_failure_follows_the_envelope_reader(self):
-        from tasklib import envelope
-        from tasklib.commands import adhoc as adhoc_commands
-
-        person = adhoc_commands._review_failure_message(
-            envelope.failure("ROUND_CAP_REACHED", "reason text"),
-            task_id="jane.doe-T1",
-            state="manager_review",
-        )
-        self.assertIn("؛", person)
-        self.assertIn("jane.doe-T1", person)
-        self.assertIn("manager_review", person)
-        self.assertNotIn("reason text", person)
-
-        operator = adhoc_commands._review_failure_message(
-            envelope.failure("FEATURE_DISABLED", "feature off"),
-            task_id="jane.doe-T1",
-            state="ready",
-        )
-        self.assertTrue(operator.startswith("the ad-hoc review did not open"), operator)
-        self.assertIn("؛", operator)
-        self.assertIn("feature off", operator)
-
-        agent = adhoc_commands._review_failure_message(
-            envelope.failure("USAGE_ERROR", "bad call"),
-            task_id="jane.doe-T1",
-            state="ready",
-        )
-        self.assertEqual(
-            agent, "the ad-hoc review did not open after the task was created: bad call"
-        )
-
     def test_every_reminder_kind_renders_persian_due_copy(self):
         self.assertEqual(len(notify.CATALOGUE), 18)
         for kind, entry in notify.CATALOGUE.items():
@@ -1105,6 +1083,75 @@ class PersonReaderLanguageTest(unittest.TestCase):
         self.assertIn("؛", message)
         self.assertTrue(self.PERSIAN.search(message), message)
         self.assertIn("MM_TEAM_CHANNEL", message)
+
+
+class AdhocEnvelopeLanguageTest(CliTestCase):
+    """`adhoc request` names its reader in the envelope, not in a private helper."""
+
+    PERSIAN = re.compile(r"[\u0600-\u06FF]")
+    DEVELOPER = "jane.doe"
+    SPRINT = "Sprint-12"
+    NOW = "2026-12-06T10:00:00+03:30"
+
+    def setUp(self):
+        super().setUp()
+        self.write_team_mapping()
+        self.write_registry()
+        self.make_live()
+        self.ok("draft", "init", "--sprint", self.SPRINT, "--actor", self.DEVELOPER)
+
+    def adhoc(self, *extra, env=None):
+        return self.vault_cli(
+            "adhoc",
+            "request",
+            "--sprint",
+            self.SPRINT,
+            "--developer",
+            self.DEVELOPER,
+            "--actor",
+            self.DEVELOPER,
+            "--title",
+            "Handle an urgent customer request",
+            "--cause",
+            "A customer needs this during the sprint.",
+            "--proposed-solution",
+            "Do the work now and ship it.",
+            "--criterion",
+            "The request is handled.",
+            "--hours",
+            "4",
+            "--now",
+            self.NOW,
+            *extra,
+            env=env,
+        )
+
+    def test_a_person_failure_is_persian_and_keeps_the_person_reader(self):
+        payload = self.payload(self.adhoc("--hours", "0"), 2)
+        self.assertEqual(payload["reader"], "person")
+        self.assertIn("؛", payload["message"])
+        self.assertTrue(self.PERSIAN.search(payload["message"]), payload["message"])
+        self.assertNotIn("hours_needed", payload["message"])
+
+    def test_an_operator_failure_keeps_the_english_diagnostic_and_a_persian_frame(self):
+        self.write_text(
+            f"01_Sprints/{self.SPRINT}/planning/calendar.yaml", "schema_version: [\n"
+        )
+        payload = self.payload(self.adhoc(), 2)
+        self.assertEqual(payload["code"], "INVALID_CALENDAR")
+        self.assertEqual(payload["reader"], "operator")
+        self.assertIn("is not valid YAML", payload["message"])
+        self.assertTrue(self.PERSIAN.search(payload["message"]), payload["message"])
+
+    def test_an_agent_usage_error_stays_english_and_unframed(self):
+        payload = self.payload(self.adhoc("--now", "not-a-time"), 4)
+        self.assertEqual(payload["code"], "USAGE_ERROR")
+        self.assertEqual(payload["reader"], "agent")
+        self.assertEqual(
+            payload["message"],
+            "--now must be an ISO date-time, for example 2026-12-02T10:00:00+03:30",
+        )
+        self.assertIsNone(self.PERSIAN.search(payload["message"]))
 
 
 if __name__ == "__main__":

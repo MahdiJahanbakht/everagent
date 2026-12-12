@@ -489,11 +489,49 @@ def _team_holidays(
             {
                 "date": holiday.isoformat(),
                 "hours": _num(hours),
-                "name": str(entry.get("name") or "").strip() or None,
+                "name": str(entry.get("reason") or entry.get("name") or "").strip() or None,
             }
         )
     audit.sort(key=lambda item: item["date"])
     return applied, audit
+
+
+def team_off_totals(
+    entries: Iterable[Mapping[str, Any]],
+    *,
+    hours_per_day: float,
+    start: date | None = None,
+    end: date | None = None,
+    workdays: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Declared team-off hours and days, clipped exactly like the calculator.
+
+    One date is summed once and capped at a full day, so a duplicate entry can
+    never deduct twice. An entry outside the window or on a non-working day is
+    not part of this sprint's declared team off, matching ``_team_holidays``.
+    """
+    day_hours = float(hours_per_day)
+    buckets: dict[date, float] = {}
+    if day_hours <= 0:
+        return {"hours": 0, "days": 0, "dates": []}
+    for entry in entries or []:
+        if not isinstance(entry, Mapping):
+            continue
+        day = parse_date(entry.get("date"), code="INVALID_CALENDAR", field_name="team_holidays.date")
+        if start is not None and end is not None and not (start <= day < end):
+            continue
+        if workdays is not None and _weekday_name(day) not in workdays:
+            continue
+        raw = entry.get("hours", day_hours)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or float(raw) <= 0:
+            continue
+        buckets[day] = min(day_hours, buckets.get(day, 0.0) + float(raw))
+    total = sum(buckets.values())
+    return {
+        "hours": _num(total),
+        "days": _num(round(total / day_hours, 2)),
+        "dates": [day.isoformat() for day in sorted(buckets)],
+    }
 
 
 def _declarations(

@@ -49,7 +49,7 @@ class SchedulerHarness(CliTestCase):
     # ── Fixtures ────────────────────────────────────────────────────────────
 
     def write_root_config(self):
-        data = {"sprint": {"timezone": "Asia/Tehran"}}
+        data = {"config_version": 2, "nabat": {"sprint": {"timezone": "Asia/Tehran"}}}
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
         )
@@ -585,49 +585,53 @@ class NightlyNudgeTest(SchedulerHarness):
         self.assertEqual(self.team_posts(), [])
 
 
-class ProposalRowTest(unittest.TestCase):
+class ProposalRowTest(SchedulerHarness):
     """The daily-report row escalates after one full working day, no deadline."""
 
-    def setUp(self):
-        from datetime import date
-        from zoneinfo import ZoneInfo
-
-        from tasklib.commands import review as review_commands
-
-        self.review_commands = review_commands
-        self.context = {
-            "timezone": ZoneInfo("Asia/Tehran"),
-            "workdays": ["sat", "sun", "mon", "tue", "wed"],
-            "holidays": [],
-            "end_date": date(2026, 12, 10),
-        }
-        self.record = {
+    def seed_proposal(self, opened_at: str) -> None:
+        record = {
+            "schema_version": 1,
+            "sprint": SPRINT,
+            "sprint_number": 12,
+            "timezone": "Asia/Tehran",
+            "primary_report": None,
             "batches": [
                 {
                     "review_id": "Sprint-12:jane.doe:R1",
-                    "developer": "jane.doe",
+                    "developer": DEVELOPER,
                     "kind": "adhoc",
                     "decision": None,
-                    "opened_at": "2026-12-07T10:00:00+03:30",
+                    "opened_at": opened_at,
                     "tasks": [{"id": "jane.doe-T1", "hours": 4}],
                 }
-            ]
+            ],
+            "report_log": [],
+            "created_at": opened_at,
+            "updated_at": opened_at,
         }
-
-    def row(self, now: str):
-        from datetime import datetime
-
-        rows = self.review_commands._proposal_rows(
-            self.context, self.record, now=datetime.fromisoformat(now)
+        path = self.sprint_root / SPRINT / "planning" / "manager-review.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "---\n"
+            + yaml.safe_dump(record, sort_keys=False, allow_unicode=True)
+            + "---\n",
+            encoding="utf-8",
         )
-        self.assertEqual(len(rows), 1)
-        return rows[0]
+
+    def row(self, now: str) -> dict:
+        payload = self.ok(
+            "review", "show", "--sprint", SPRINT, "--now", now, env=self.env()
+        )
+        proposals = payload["data"]["proposals"]
+        self.assertEqual(len(proposals), 1, proposals)
+        return proposals[0]
 
     def test_escalates_only_after_one_full_working_day(self):
+        self.seed_proposal("2026-12-07T10:00:00+03:30")
         same_day = self.row("2026-12-07T17:00:00+03:30")
         self.assertEqual(same_day["working_days"], 0)
         self.assertFalse(same_day["escalated"])
-        self.assertEqual(same_day["close_date"], "2026-12-10")
+        self.assertEqual(same_day["close_date"], "2026-12-16")
 
         next_day = self.row("2026-12-08T09:00:00+03:30")
         self.assertEqual(next_day["working_days"], 1)

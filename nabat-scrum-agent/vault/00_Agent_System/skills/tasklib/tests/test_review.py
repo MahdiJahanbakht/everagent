@@ -45,7 +45,7 @@ class ReviewHarness(CliTestCase):
     # ── Fixtures ────────────────────────────────────────────────────────────
 
     def write_root_config(self):
-        data = {"sprint": {"timezone": "Asia/Tehran"}}
+        data = {"config_version": 2, "nabat": {"sprint": {"timezone": "Asia/Tehran"}}}
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
         )
@@ -715,6 +715,17 @@ class ReviewLanguageTest(ReviewHarness):
         self.assertTrue(self.PERSIAN.search(payload["message"]), payload["message"])
         self.assertNotIn("there is no manager review", payload["message"])
         self.assertIn("؛", payload["message"])
+
+    def test_an_unreadable_stored_record_is_an_operator_repair(self):
+        path = self.review_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\n: not a mapping\n---\n", encoding="utf-8")
+        payload = self.fail(
+            "REVIEW_NOT_FOUND", "review", "show", "--sprint", SPRINT, env=self.env()
+        )
+        self.assertEqual(payload["reader"], "operator")
+        self.assertIn("cannot be parsed", payload["message"])
+        self.assertTrue(self.PERSIAN.search(payload["message"]), payload["message"])
 
     def test_an_agent_usage_error_stays_english_and_unframed(self):
         payload = self.payload(self.review_open("--kind", "bogus"), 4)

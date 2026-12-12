@@ -366,6 +366,20 @@ class NotificationLedger:
                 self._save(entries)
             return dict(target)
 
+    def _refresh_entry(self, target: dict[str, Any], reminder: Reminder) -> None:
+        """Copy the reminder's current fields onto an existing ledger entry."""
+        target["flow"] = reminder.flow
+        target["kind"] = reminder.kind
+        target["recipient"] = reminder.recipient
+        target["due_at"] = reminder.due_at.replace(microsecond=0).isoformat()
+        target["deadline"] = reminder.deadline.replace(microsecond=0).isoformat()
+        target["window"] = reminder.window
+        target["ref"] = reminder.ref
+        if str(reminder.body or "").strip():
+            target["body"] = str(reminder.body)
+        if reminder.payload:
+            target["payload"] = dict(reminder.payload)
+
     def begin(self, reminder: Reminder, *, at: datetime) -> dict[str, Any]:
         """Append the entry (or bump a retry) to ``sending`` before the send."""
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -378,17 +392,7 @@ class NotificationLedger:
                 target = reminder.new_entry()
                 entries.append(target)
             else:
-                target["flow"] = reminder.flow
-                target["kind"] = reminder.kind
-                target["recipient"] = reminder.recipient
-                target["due_at"] = reminder.due_at.replace(microsecond=0).isoformat()
-                target["deadline"] = reminder.deadline.replace(microsecond=0).isoformat()
-                target["window"] = reminder.window
-                target["ref"] = reminder.ref
-                if str(reminder.body or "").strip():
-                    target["body"] = str(reminder.body)
-                if reminder.payload:
-                    target["payload"] = dict(reminder.payload)
+                self._refresh_entry(target, reminder)
             target["state"] = "sending"
             target["attempts"] = int(target.get("attempts") or 0) + 1
             target["last_attempt_at"] = _iso(at)
@@ -428,17 +432,7 @@ class NotificationLedger:
                 target = reminder.new_entry()
                 entries.append(target)
             else:
-                target["flow"] = reminder.flow
-                target["kind"] = reminder.kind
-                target["recipient"] = reminder.recipient
-                target["due_at"] = reminder.due_at.replace(microsecond=0).isoformat()
-                target["deadline"] = reminder.deadline.replace(microsecond=0).isoformat()
-                target["window"] = reminder.window
-                target["ref"] = reminder.ref
-                if str(reminder.body or "").strip():
-                    target["body"] = str(reminder.body)
-                if reminder.payload:
-                    target["payload"] = dict(reminder.payload)
+                self._refresh_entry(target, reminder)
             target["state"] = "sending"
             target["attempts"] = int(target.get("attempts") or 0) + 1
             target["last_attempt_at"] = _iso(at)

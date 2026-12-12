@@ -442,15 +442,19 @@ envelope with `reader` beside `code`.
 | `config_version: 2` | `2` | artifact schema gate | Not a knob. A v1 file is read with a warning; a conflicting `nabat` twin is refused. |
 | `nabat.schedules.<job>.{job,cron,skill,prompt}` | four jobs | `tasklib.cron` / restart | The only cron definition. Jobs: `nightly-audit` (`0 20 * * *`), `daily-report` (`0 12 * * *`), `sprint-lifecycle-tick` (`5 0 * * *`), `task-sweep` (`0 9,12,17 * * *`). |
 | `nabat.capacity.estimate_hours_per_day` | `8` | `tasklib.intake` / next sprint | Hours a day unit means at intake; a positive 0.5 multiple no greater than `hours_per_day`. Day and half-day are input units only; no artifact stores a day. |
+| `nabat.metrics.digest_hour` | `12` | `tasklib.metrics` / live | Local hour (0–23) at or after which the daily team digest may fire. |
 | `nabat.sprint.timezone` | `Asia/Tehran` | `tasklib.tick` / restart | Must equal the container `TZ`; `verify.sh --section config` fails otherwise. |
 
 The full key list, types, defaults and reload classes are generated in the
 README's configuration reference from `tasklib/config_schema.py`.
 
 Team off days are not a config key: they live in
-`01_Sprints/<sprint>/planning/calendar.yaml` and are written with
-`capacity declare` / `capacity remove` (ADR 0003). There is no
-`capacity holiday add` command; the mention in #85 is stale.
+`01_Sprints/<sprint>/planning/calendar.yaml`. An admin declares one with
+`capacity holiday add` (today or later, a working day inside the sprint window,
+hours up to the capacity day, and a reason); a developer's own leave still uses
+`capacity declare` / `capacity remove` (ADR 0003). A duplicate date is a no-op
+warning, and the next `capacity compute` reads the calendar so no estimate is
+rewritten.
 
 ### Records, envelope and ledger
 

@@ -139,6 +139,7 @@ unknown key inside `nabat:` fails closed and names the key.
 | `dedup.max_query_tokens` | integer | 5 | live | `tasklib.dedup` | Maximum title/cause tokens in a Jira query (>=1). |
 | `dedup.stopwords` | string list | built-in 105-word bilingual seed | live | `tasklib.dedup` | Extra bilingual stopwords; merged with the built-in seed list. |
 | `metrics.retention_sprints` | integer | 12 | live | `tasklib.metrics` | Sprints of snapshots kept before pruning (>=0). |
+| `metrics.digest_hour` | integer | 12 | live | `tasklib.metrics` | Local hour (0–23) at or after which the daily team digest fires. |
 | `faults.decision_working_days` | integer | 2 | live | `tasklib.faults` | Working days an admin has to decide a fault proposal (>=0). |
 | `faults.reproposal_cooldown_sprints` | integer | 2 | live | `tasklib.faults` | Sprints before a dismissed fault pattern may be proposed again (>=0). |
 | `faults.types.commitment_pattern.min_consecutive_sprints` | integer | 2 | live | `tasklib.faults` | Consecutive sprints that raise a commitment pattern (>=1). |

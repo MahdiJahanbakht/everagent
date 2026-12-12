@@ -11,9 +11,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping
 
+import yaml
+
+from .. import atomic
 from .. import capacity as engine
 from .. import checkpoint, diagnostics, envelope, feature, intake, language, locking, model, rbac
 from ..errors import TaskError, UsageError
+from ..transports import mattermost
 
 
 def _display_date(value: Any) -> str:
@@ -419,12 +423,16 @@ def _declaration_hours(
     hours: float | str | None,
     *,
     day_hours: float,
+    code: str = "INVALID_DECLARATION",
+    noun: str = "مرخصی",
 ) -> tuple[float, bool]:
     """Convert a leave amount to hours off the capacity day.
 
     A day phrase is converted at the *capacity* day (nine hours by default), not
     the eight-hour estimate day: a half-day of leave is 4.5h off. The boolean
     says a day unit was used, so the caller can explain the 4h/4.5h difference.
+    ``code`` and ``noun`` let a team off day reuse the same parser while naming
+    its own refusal and its own subject.
     """
     if hours is None:
         return float(day_hours), False
@@ -442,16 +450,16 @@ def _declaration_hours(
                     str(error.what_failed),
                     "یک عدد ساعت با گام 0.5 یا یک شکل روز بفرستید",
                 ),
-                code="INVALID_DECLARATION",
+                code=code,
                 details={"hours": hours, "accepted": intake.ACCEPTED_HOURS},
             ) from error
     if isinstance(hours, bool) or not isinstance(hours, (int, float, str)):
         raise engine.CapacityError(
             language.failure(
-                f"ساعت مرخصی باید عددی بین 0 و {day_hours:g} باشد",
+                f"ساعت {noun} باید عددی بین 0 و {day_hours:g} باشد",
                 "یک عدد ساعت یا یک شکل روز بفرستید",
             ),
-            code="INVALID_DECLARATION",
+            code=code,
             details={"hours": hours},
         )
     try:
@@ -459,28 +467,28 @@ def _declaration_hours(
     except (TypeError, ValueError) as exc:
         raise engine.CapacityError(
             language.failure(
-                f"ساعت مرخصی باید عددی بین 0 و {day_hours:g} باشد",
+                f"ساعت {noun} باید عددی بین 0 و {day_hours:g} باشد",
                 "یک عدد ساعت یا یک شکل روز بفرستید",
             ),
-            code="INVALID_DECLARATION",
+            code=code,
             details={"hours": hours},
         ) from exc
     if value <= 0 or value > day_hours:
         raise engine.CapacityError(
             language.failure(
-                f"ساعت مرخصی باید بزرگ‌تر از 0 و حداکثر {day_hours:g} باشد",
+                f"ساعت {noun} باید بزرگ‌تر از 0 و حداکثر {day_hours:g} باشد",
                 "عدد ساعت را اصلاح کنید",
             ),
-            code="INVALID_DECLARATION",
+            code=code,
             details={"hours": hours},
         )
     if abs(value / 0.5 - round(value / 0.5)) > 1e-9:
         raise engine.CapacityError(
             language.failure(
-                "ساعت مرخصی باید مضربی از 0.5 باشد",
+                f"ساعت {noun} باید مضربی از 0.5 باشد",
                 "عدد ساعت را با گام 0.5 بفرستید",
             ),
-            code="INVALID_DECLARATION",
+            code=code,
             details={"hours": hours},
         )
     return value, False
@@ -611,7 +619,7 @@ def declare(
     )
     path = draft_commands.draft_path(vault, str(sprint_ref["name"]), developer_name)
     warnings = list(state.warnings)
-    if used_day_unit:
+    if used_day_unit or abs(leave_hours - (day_hours / 2)) < 1e-9:
         warnings.append(_leave_day_hint(leave_hours, day_hours))
     warning_messages, warning_details = _declaration_warnings(
         vault, sprint_ref, declared_date, config_path=config_path
@@ -821,5 +829,343 @@ def remove(
     return envelope.ok(
         message,
         data=_capacity_data(path, metadata, declared_days_off=metadata.get("declared_days_off")),
+        warnings=warnings,
+    )
+
+
+# ── team off day (holiday add) ──────────────────────────────────────────────
+
+TEAM_HOLIDAY_TEXT = "📅 تعطیلی تیمی اعلام شد: {date} · {hours} ساعت\nدلیل: {reason}"
+TEAM_MANY_TEXT = (
+    "⚠️ تعطیلی تیمی اسپرینت {sprint} از دو روز گذشت: {days} روز ({hours} ساعت)"
+)
+
+
+def _calendar_document(path: Path) -> dict[str, Any]:
+    """The calendar file as stored, or a fresh one; unknown keys are preserved."""
+    if not path.is_file():
+        return {"schema_version": engine.SCHEMA_VERSION, "team_holidays": []}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except OSError as exc:
+        raise engine.CapacityError(
+            language.failure(
+                f"cannot read {path}: {exc}",
+                "این خطا را به مدیر سیستم بگویید تا تقویم اسپرینت را بررسی کند",
+                reader="operator",
+            ),
+            code="INVALID_CALENDAR",
+            details={"path": str(path)},
+        ) from exc
+    except yaml.YAMLError as exc:
+        raise engine.CapacityError(
+            language.failure(
+                f"{path} is not valid YAML: {exc}",
+                "این خطا را به مدیر سیستم بگویید تا تقویم اسپرینت را بررسی کند",
+                reader="operator",
+            ),
+            code="INVALID_CALENDAR",
+            details={"path": str(path)},
+        ) from exc
+    if not isinstance(raw, Mapping):
+        raise engine.CapacityError(
+            language.failure(
+                f"{path} must be a mapping",
+                "این خطا را به مدیر سیستم بگویید تا تقویم اسپرینت را بررسی کند",
+                reader="operator",
+            ),
+            code="INVALID_CALENDAR",
+            details={"path": str(path)},
+        )
+    document = dict(raw)
+    holidays = document.get("team_holidays")
+    if holidays is None:
+        document["team_holidays"] = []
+    elif not isinstance(holidays, list):
+        raise engine.CapacityError(
+            language.failure(
+                "calendar.team_holidays must be a list of mappings",
+                "این خطا را به مدیر سیستم بگویید تا تقویم اسپرینت را بررسی کند",
+                reader="operator",
+            ),
+            code="INVALID_CALENDAR",
+            details={"path": str(path)},
+        )
+    else:
+        # YAML may hand back a date object for an unquoted date; the envelope and
+        # the stored entry both speak ISO strings.
+        normalized: list[Any] = []
+        for entry in holidays:
+            item = dict(entry) if isinstance(entry, Mapping) else entry
+            if isinstance(item, Mapping) and isinstance(
+                item.get("date"), (date, datetime)
+            ):
+                item["date"] = item["date"].isoformat()
+            normalized.append(item)
+        document["team_holidays"] = normalized
+    return document
+
+
+def _has_holiday(document: Mapping[str, Any], iso_date: str) -> bool:
+    for entry in document.get("team_holidays") or []:
+        if isinstance(entry, Mapping) and str(entry.get("date")) == iso_date:
+            return True
+    return False
+
+
+def _holiday_data(
+    document: Mapping[str, Any],
+    *,
+    sprint: Mapping[str, Any],
+    path: Path,
+    totals: Mapping[str, Any],
+    entry: Mapping[str, Any] | None,
+    announcement: Mapping[str, str],
+) -> dict[str, Any]:
+    return {
+        "sprint": sprint["name"],
+        "sprint_number": sprint.get("number"),
+        "calendar_path": str(path),
+        "team_holidays": document.get("team_holidays") or [],
+        "declared": entry,
+        "team_off": dict(totals),
+        "announcement": dict(announcement),
+    }
+
+
+def _announce_holiday(
+    *,
+    transport: Any,
+    sprint: Mapping[str, Any],
+    entry: Mapping[str, Any],
+    totals: Mapping[str, Any],
+    day_hours: float,
+) -> tuple[dict[str, str], list[str]]:
+    """Best-effort town-square post and the over-two-days management callout."""
+    warnings: list[str] = []
+    status = {"team": "not_sent", "management": "not_needed"}
+    team_text = TEAM_HOLIDAY_TEXT.format(
+        date=_display_date(entry["date"]),
+        hours=engine._num(float(entry["hours"])),
+        reason=entry.get("reason") or "—",
+    )
+    try:
+        transport.send_team(team_text)
+        status["team"] = "sent"
+    except mattermost.MattermostUnavailable as exc:
+        status["team"] = "failed"
+        warnings.append(
+            f"اعلان تعطیلی تیمی در کانال تیم فرستاده نشد: {exc}؛ تعطیلی ثبت شد و "
+            "ارسال بعدی دوباره تلاش می‌کند"
+        )
+    exceeded = float(totals.get("hours") or 0) > (2 * float(day_hours))
+    if exceeded:
+        management_text = TEAM_MANY_TEXT.format(
+            sprint=sprint["name"],
+            days=totals.get("days"),
+            hours=totals.get("hours"),
+        )
+        try:
+            transport.send_report(management_text)
+            status["management"] = "sent"
+        except mattermost.MattermostUnavailable as exc:
+            status["management"] = "failed"
+            warnings.append(
+                f"اعلان مدیریتی تعطیلی تیمی فرستاده نشد: {exc}؛ تعطیلی ثبت شد"
+            )
+    return status, warnings
+
+
+def holiday_add(
+    vault: Path,
+    *,
+    sprint: str,
+    actor: str | None,
+    date_value: str,
+    hours: float | str | None,
+    reason: str | None,
+    today: str | None = None,
+    config_path: str | None = None,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Declare one team off day for today or later inside the sprint window."""
+    actor_name = rbac.require_admin(actor, env)
+    state, effective_dry_run = feature.gate(vault, dry_run)
+    sprint_ref = _resolve_sprint(vault, sprint)
+    sprint_name = str(sprint_ref["name"])
+    holiday_date = _cli_date(
+        date_value,
+        "--date",
+        window=(sprint_ref["start_date"], sprint_ref["end_date"]),
+        code="INVALID_HOLIDAY",
+    )
+    today_value = _cli_date(today, "--today") if today else date.today()
+    if holiday_date < today_value:
+        raise engine.CapacityError(
+            language.failure(
+                f"تاریخ {_display_date(holiday_date)} گذشته است؛ تعطیلی تیمی فقط برای "
+                "امروز یا روزهای بعد ثبت می‌شود",
+                "تاریخ امروز یا بعد از آن را بفرستید",
+            ),
+            code="INVALID_HOLIDAY",
+            details={
+                "date": holiday_date.isoformat(),
+                "today": today_value.isoformat(),
+                "reason": "past_date",
+            },
+        )
+    config = engine.load_config(engine.resolve_config_path(vault, config_path))
+    day_hours = float(config.hours_per_day)
+    calendar = engine.load_calendar(vault, sprint_name)
+    workdays = calendar.workdays or config.workdays
+    if not (sprint_ref["start_date"] <= holiday_date < sprint_ref["end_date"]):
+        raise engine.CapacityError(
+            language.failure(
+                f"تاریخ {_display_date(holiday_date)} بیرون از بازه اسپرینت {sprint_name} است",
+                "یک روز کاری داخل همین اسپرینت را انتخاب کنید",
+            ),
+            code="INVALID_HOLIDAY",
+            details={
+                "date": holiday_date.isoformat(),
+                "sprint": sprint_name,
+                "start_date": sprint_ref["start_date"].isoformat(),
+                "end_date": sprint_ref["end_date"].isoformat(),
+                "reason": "outside_window",
+            },
+        )
+    if engine._weekday_name(holiday_date) not in workdays:
+        raise engine.CapacityError(
+            language.failure(
+                f"تاریخ {_display_date(holiday_date)} در روزهای کاری این اسپرینت نیست",
+                "یک روز کاری را برای تعطیلی تیمی انتخاب کنید",
+            ),
+            code="INVALID_HOLIDAY",
+            details={
+                "date": holiday_date.isoformat(),
+                "workdays": list(workdays),
+                "reason": "non_working_day",
+            },
+        )
+    reason_text = str(reason or "").strip()
+    if not reason_text:
+        raise engine.CapacityError(
+            language.failure(
+                "دلیل تعطیلی تیمی باید نوشته شود",
+                "یک جمله کوتاه درباره علت تعطیلی بفرستید",
+            ),
+            code="INVALID_HOLIDAY",
+            details={"reason": "missing_reason"},
+        )
+    leave_hours, _used_day_unit = _declaration_hours(
+        hours,
+        day_hours=day_hours,
+        code="INVALID_HOLIDAY",
+        noun="تعطیلی تیمی",
+    )
+    entry = {
+        "date": holiday_date.isoformat(),
+        "hours": engine._num(leave_hours),
+        "reason": reason_text,
+        "declared_by": actor_name,
+        "declared_at": model.now_iso(),
+    }
+    path = engine.calendar_path(vault, sprint_name)
+    warnings = list(state.warnings)
+
+    def totals_for(document: Mapping[str, Any]) -> dict[str, Any]:
+        return engine.team_off_totals(
+            document.get("team_holidays") or [],
+            hours_per_day=day_hours,
+            start=sprint_ref["start_date"],
+            end=sprint_ref["end_date"],
+            workdays=workdays,
+        )
+
+    if effective_dry_run:
+        document = _calendar_document(path)
+        duplicate = _has_holiday(document, entry["date"])
+        planned = {
+            "action": "no_change" if duplicate else "add_team_holiday",
+            "path": str(path),
+            "calendar_path": str(path),
+            "holiday": None if duplicate else entry,
+            "team_off": totals_for(document),
+        }
+        return envelope.ok(
+            f"اجرای آزمایشی: تعطیلی تیمی {_display_date(entry['date'])} "
+            + ("از قبل ثبت شده است" if duplicate else "ثبت می‌شد"),
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": [planned]},
+            data=_holiday_data(
+                document,
+                sprint=sprint_ref,
+                path=path,
+                totals=planned["team_off"],
+                entry=None if duplicate else entry,
+                announcement={"team": "not_sent", "management": "not_needed"},
+            ),
+            warnings=warnings,
+        )
+
+    with locking.lock_for(path):
+        document = _calendar_document(path)
+        duplicate = _has_holiday(document, entry["date"])
+        if not duplicate:
+            document.setdefault("schema_version", engine.SCHEMA_VERSION)
+            holidays = list(document.get("team_holidays") or [])
+            holidays.append(dict(entry))
+            holidays.sort(key=lambda item: str(item.get("date")))
+            document["team_holidays"] = holidays
+            atomic.atomic_write_text(
+                path,
+                yaml.safe_dump(
+                    document, sort_keys=False, allow_unicode=True, default_flow_style=False
+                ),
+            )
+
+    totals = totals_for(document)
+    if duplicate:
+        warnings.append(
+            f"تعطیلی تیمی {_display_date(entry['date'])} از قبل ثبت شده است؛ چیزی تغییر نکرد"
+        )
+        announcement = {"team": "not_sent", "management": "not_needed"}
+        message = (
+            f"تعطیلی تیمی {_display_date(entry['date'])} از قبل در تقویم اسپرینت "
+            f"{sprint_name} ثبت شده است؛ چیزی تغییر نکرد"
+        )
+    else:
+        transport = mattermost.transport_for(dict(env) if env is not None else None)
+        announcement, announcement_warnings = _announce_holiday(
+            transport=transport,
+            sprint=sprint_ref,
+            entry=entry,
+            totals=totals,
+            day_hours=day_hours,
+        )
+        warnings.extend(announcement_warnings)
+        diagnostics.log(
+            "capacity.holiday_declared",
+            path=str(path),
+            sprint=sprint_name,
+            date=entry["date"],
+            hours=entry["hours"],
+            actor=actor_name,
+        )
+        message = (
+            f"تعطیلی تیمی {_display_date(entry['date'])} با {entry['hours']} ساعت در "
+            f"تقویم اسپرینت {sprint_name} ثبت شد؛ ظرفیت با محاسبه بعدی به‌روز می‌شود"
+        )
+    return envelope.ok(
+        message,
+        data=_holiday_data(
+            document,
+            sprint=sprint_ref,
+            path=path,
+            totals=totals,
+            entry=None if duplicate else entry,
+            announcement=announcement,
+        ),
         warnings=warnings,
     )

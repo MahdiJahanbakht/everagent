@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import json
 import yaml
 
 from .support import CliTestCase
@@ -24,10 +25,7 @@ SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import capacity, carry, intake, metrics, model, peer, review, tick, writer  # noqa: E402
-from tasklib.commands import review as review_commands  # noqa: E402
-from tasklib.commands import scheduler as scheduler_commands  # noqa: E402
-from tasklib.commands import task as task_commands  # noqa: E402
+from tasklib import capacity, carry, intake, model, writer  # noqa: E402
 
 DEVELOPER = "jane.doe"
 SPRINT = "Sprint-12"
@@ -320,33 +318,9 @@ class EstimateIntakeCase(CliTestCase):
 
 
 class NoDayRendererTest(unittest.TestCase):
-    """Structural: every formatter and stored marker renders hours, never days."""
+    """Artifacts and builders that never invent a day unit for an estimate."""
 
     DAY_UNIT = re.compile(r"(نیم[\s\u200c]*روز|روز|\bday\b|\bd\b)", re.IGNORECASE)
-
-    def test_every_hours_formatter_renders_hours_only(self):
-        formatters = (
-            writer.render_hours,
-            carry.hours,
-            model._hours,
-            review._hours,
-            peer._hours,
-            tick._hours_text,
-            metrics._hours_text,
-            task_commands._hours_text,
-            scheduler_commands._hours_text,
-            review_commands._hours_text,
-        )
-        for formatter in formatters:
-            for hours in (8, 4, 2, 12, 4.5, 0.5):
-                with self.subTest(formatter=formatter.__qualname__, hours=hours):
-                    rendered = formatter(hours)
-                    self.assertRegex(rendered, r"^-?\d+(?:\.\d+)?h$")
-                    self.assertIsNone(self.DAY_UNIT.search(rendered))
-
-    def test_the_numeric_formatter_keeps_numbers_not_units(self):
-        for hours in (8, 4, 2, 12, 4.5):
-            self.assertEqual(capacity._num(hours), hours)
 
     def test_the_jira_markers_hold_hours_and_never_a_day(self):
         task = {
@@ -377,6 +351,286 @@ class NoDayRendererTest(unittest.TestCase):
         self.assertEqual(model.CAPACITY_BASIS_KEYS.count("estimate_hours_per_day"), 1)
         self.assertEqual(intake.parse_field("hours_needed", "1.5 روز"), 12)
         self.assertIsInstance(intake.parse_field("hours_needed", "1.5 روز"), int)
+
+
+class HoursRenderSurfaceTest(CliTestCase):
+    """Every surface that renders hours is driven through the CLI, never a helper."""
+
+    DEVELOPER = DEVELOPER
+    DAY_FIGURE = re.compile(r"\d+(?:\.\d+)?\s*(?:روز|day)\b", re.IGNORECASE)
+    AT = "2026-12-06T10:00:00+03:30"
+    SATURDAY = "2026-12-05T12:00:00+03:30"
+
+    def setUp(self):
+        super().setUp()
+        self.write_team_mapping()
+        self.write_registry()
+        (self.root / "config.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "config_version": 2,
+                    "nabat": {
+                        "sprint": {"timezone": "Asia/Tehran"},
+                        "jira": {"project_keys": ["PROJ"]},
+                    },
+                },
+                sort_keys=False,
+            ),
+            encoding="utf-8",
+        )
+        self.make_live()
+        self.fixture = self.root / "mattermost-fixture.json"
+        self.fixture.write_text(
+            json.dumps(
+                {
+                    "unavailable": False,
+                    "channel_id": "channel-management",
+                    "team_channel_id": "channel-team",
+                    "post_id": "post-hours",
+                    "permalink": "https://mattermost.example/pl/post-hours",
+                    "dm_channel_prefix": "dm-",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.jira = self.root / "jira-fixture.json"
+        self.jira.write_text(
+            json.dumps(
+                {
+                    "issues": [],
+                    "total": 0,
+                    "unavailable": True,
+                    "sprints": [{"id": "7", "name": SPRINT, "state": "active"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def env(self):
+        return {
+            "TASK_MATTERMOST_FIXTURE": str(self.fixture),
+            "TASK_JIRA_FIXTURE": str(self.jira),
+            "MM_ADMIN_USERS": "alice.admin",
+            "MM_TEAM_CHANNEL": "team",
+            "MM_MANAGEMENT_CHANNEL": "management",
+        }
+
+    def assert_no_day_figure(self, text):
+        self.assertIsNone(self.DAY_FIGURE.search(text), text)
+
+    def add_task(self, hours):
+        return self.payload(
+            self.vault_cli(
+                "task",
+                "add",
+                "--sprint",
+                SPRINT,
+                "--developer",
+                DEVELOPER,
+                "--actor",
+                DEVELOPER,
+                "--title",
+                "Ship the SSO callback",
+                "--cause",
+                "The callback is replayable.",
+                "--proposed-solution",
+                "Validate state and nonce.",
+                "--criterion",
+                "State is validated.",
+                "--hours",
+                hours,
+                env=self.env(),
+            ),
+            0,
+        )
+
+    def test_intake_and_draft_show_render_hours_only(self):
+        payload = self.add_task("1.5 روز")
+        self.assertIn("≈ ۱۲ ساعت ثبت شد", payload["message"])
+        body = self.read_draft(SPRINT, DEVELOPER)[1]
+        self.assertIn("12h", body)
+        self.assert_no_day_figure(body)
+
+        shown = self.ok(
+            "draft", "show", "--sprint", SPRINT, "--actor", DEVELOPER, env=self.env()
+        )
+        self.assertEqual(shown["data"]["tasks"][0]["hours_needed"], 12)
+        self.assertNotIsInstance(shown["data"]["tasks"][0]["hours_needed"], str)
+
+    def test_capacity_compute_renders_hours_only(self):
+        self.add_task("4")
+        payload = self.ok(
+            "capacity",
+            "compute",
+            "--sprint",
+            SPRINT,
+            "--developer",
+            DEVELOPER,
+            "--actor",
+            DEVELOPER,
+            env=self.env(),
+        )
+        self.assertIn("h", payload["message"])
+        self.assert_no_day_figure(payload["message"])
+        self.assertEqual(payload["data"]["snapshot"]["planned"]["hours"], 4)
+
+    def seed_carry(self):
+        record = {
+            "schema_version": 1,
+            "sprint": SPRINT,
+            "sprint_number": 12,
+            "timezone": "Asia/Tehran",
+            "opened_at": self.AT,
+            "closed_at": None,
+            "close_tick": "2026-12-16T00:05:00+03:30",
+            "report": {"message_id": None},
+            "candidates": [
+                {
+                    "assignee": DEVELOPER,
+                    "task_id": "jane.doe-T1",
+                    "title": "Ship the SSO callback",
+                    "jira_key": "PROJ-1",
+                    "original_hours": 8,
+                    "last_known_remaining": 8,
+                    "jira_status_category": "indeterminate",
+                }
+            ],
+            "proposals": [],
+            "unmatched": [],
+            "imports": [],
+            "report_log": [],
+            "audit": [],
+            "created_at": self.AT,
+            "updated_at": self.AT,
+        }
+        self.write_text(
+            f"01_Sprints/{SPRINT}/planning/carry-over-review.md",
+            "---\n"
+            + yaml.safe_dump(record, sort_keys=False, allow_unicode=True)
+            + "---\n",
+        )
+
+    def test_carry_review_renders_hours_only(self):
+        self.seed_carry()
+        payload = self.ok(
+            "carry",
+            "collect",
+            "--sprint",
+            SPRINT,
+            "--developer",
+            DEVELOPER,
+            "--reply",
+            "jane.doe-T1: remain 4 reduced",
+            "--actor",
+            DEVELOPER,
+            "--now",
+            self.AT,
+            env=self.env(),
+        )
+        text = payload["data"]["confirmation_text"]
+        self.assertIn("4h", text)
+        self.assert_no_day_figure(text)
+
+    def seed_review(self):
+        self.add_task("8")
+        self.ok(
+            "capacity",
+            "compute",
+            "--sprint",
+            SPRINT,
+            "--developer",
+            DEVELOPER,
+            "--actor",
+            DEVELOPER,
+            env=self.env(),
+        )
+        self.ok(
+            "review",
+            "open",
+            "--sprint",
+            SPRINT,
+            "--actor",
+            "alice.admin",
+            "--admin",
+            "alice.admin",
+            "--no-send",
+            "--now",
+            self.AT,
+            env=self.env(),
+        )
+
+    def test_review_decision_dm_renders_hours_only(self):
+        self.seed_review()
+        self.ok(
+            "review",
+            "accept",
+            "--sprint",
+            SPRINT,
+            "--admin",
+            "alice.admin",
+            "--developer",
+            DEVELOPER,
+            "--now",
+            "2026-12-06T11:00:00+03:30",
+            env=self.env(),
+        )
+        history = json.loads(self.fixture.with_suffix(".sent.json").read_text(encoding="utf-8"))
+        dms = [post for post in history if post.get("recipient") == DEVELOPER]
+        self.assertTrue(dms, history)
+        message = dms[-1]["message"]
+        self.assertIn("8 ساعت", message)
+        self.assert_no_day_figure(message)
+
+    def test_metrics_digest_renders_hours_only(self):
+        for developer in ("jane.doe", "john.smith", "sam.lee"):
+            self.write_yaml(
+                f"02_Daily_Reports/team-metrics/{developer}.yaml",
+                {
+                    "schema_version": 1,
+                    "template_version": 1,
+                    "developer": developer,
+                    "display_name": developer,
+                    "aliases": [],
+                    "created_at": self.SATURDAY,
+                    "updated_at": self.SATURDAY,
+                    "events": [
+                        {
+                            "schema_version": 1,
+                            "event_id": f"{SPRINT}:{developer}:task.ready:seed",
+                            "event": "task.ready",
+                            "at": self.SATURDAY,
+                            "sprint": SPRINT,
+                            "sprint_number": 12,
+                            "subject": developer,
+                            "actor": developer,
+                            "actor_role": "developer",
+                            "task_id": None,
+                            "pair_id": None,
+                            "payload": {},
+                        }
+                    ],
+                    "series": [],
+                },
+            )
+        self.ok(
+            "metrics",
+            "digest",
+            "--sprint",
+            SPRINT,
+            "--actor",
+            "scheduler",
+            "--now",
+            self.SATURDAY,
+            env=self.env(),
+        )
+        history = json.loads(self.fixture.with_suffix(".sent.json").read_text(encoding="utf-8"))
+        posts = [post for post in history if post.get("channel_id") == "channel-team"]
+        self.assertTrue(posts, history)
+        hours_line = next(
+            line for line in posts[0]["message"].splitlines() if line.startswith("ساعت تعهد:")
+        )
+        self.assertIn("0 ساعت", hours_line)
+        self.assert_no_day_figure(hours_line)
 
 
 class CarryBoundaryTest(unittest.TestCase):
@@ -440,9 +694,9 @@ class LeaveHalfDayTest(CliTestCase):
         self.assertEqual(entry["hours"], 9)
         self.assertEqual(entry["kind"], "full")
 
-    def test_a_numeric_leave_amount_needs_no_hint(self):
-        payload = self.declare("--date", "2026-12-06", "--hours", "4.5")
-        self.assertEqual(payload["data"]["declared_days_off"][0]["hours"], 4.5)
+    def test_a_numeric_leave_amount_that_is_not_a_half_gets_no_hint(self):
+        payload = self.declare("--date", "2026-12-06", "--hours", "3")
+        self.assertEqual(payload["data"]["declared_days_off"][0]["hours"], 3)
         self.assertFalse(any("مرخصی" in warning for warning in payload["warnings"]))
 
     def test_a_quarter_day_of_leave_is_refused_off_the_half_step(self):

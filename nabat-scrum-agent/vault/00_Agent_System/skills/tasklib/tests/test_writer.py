@@ -63,7 +63,10 @@ class WriterHarness(CliTestCase):
         if cancel_status:
             jira["cancel_status"] = cancel_status
         (self.root / "config.yaml").write_text(
-            yaml.safe_dump({"jira": jira}, sort_keys=False), encoding="utf-8"
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"jira": jira}}, sort_keys=False
+            ),
+            encoding="utf-8",
         )
 
     def fixture(self, issues=None, sprints=None, **overrides):

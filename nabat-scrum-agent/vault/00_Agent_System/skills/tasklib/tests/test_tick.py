@@ -47,11 +47,14 @@ class TickHarness(CliTestCase):
 
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {
-                "project_keys": ["PROJ"],
-                "service_username": "nabat-service",
-                "board_id": "42",
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {
+                    "project_keys": ["PROJ"],
+                    "service_username": "nabat-service",
+                    "board_id": "42",
+                },
             },
         }
         (self.root / "config.yaml").write_text(

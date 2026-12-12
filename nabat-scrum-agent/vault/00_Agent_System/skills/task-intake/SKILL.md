@@ -88,6 +88,7 @@ conversation or copied from configuration.
 | Add mid-sprint work | `adhoc request --sprint "<Sprint name>" --developer <sender> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n> --actor <sender>` |
 | Submit readiness | `submit --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
 | Compute capacity | `capacity compute --sprint "<Sprint name>" --developer <sender> --actor <sender>` |
+| Declare a team off day (admin) | `capacity holiday add --sprint "<Sprint name>" --actor <admin> --date <date> --hours <9\|4.5\|نیم روز> --reason "<why>" [--today <date>]` |
 | Propose work to a peer | `request create --sprint "<Sprint name>" --developer <sender> --target <username> --title "<t>" --cause "<c>" --proposed-solution "<s>" --criterion "<c>"… --hours <n> --actor <sender>` |
 | Decline a peer request | `request decline --sprint "<Sprint name>" --request-id <id> --reason-code <capacity\|conflict\|skills\|scope_unclear\|other> [--note "<note>"] --actor <sender>` |
 | Contest a decline | `request contest --sprint "<Sprint name>" --request-id <id> --reason "<why>" --actor <sender>` |
@@ -122,6 +123,14 @@ day to hours at the estimate day and stores hours only; relay its confirmation
 once («نیمروز ≈ ۴ ساعت ثبت شد») and never re-render a day unit yourself. Leave
 is different: a half-day of leave is 4.5h off the capacity day, and the helper's
 warning explains why.
+
+**Team off day.** Only an admin declares one, with `capacity holiday add`; never
+hand-edit `calendar.yaml`. The day must be today or later and a working day
+inside the sprint window, with hours up to the capacity day and a reason. A
+duplicate date is a no-op warning, not a second deduction. The helper posts the
+team announcement itself and, once the sprint's declared team off passes two
+days, calls it out in the management channel and the leadership digest; relay a
+delivery warning without retrying the declaration or posting team copy by hand.
 
 **Do not guess.** A value the developer states is sent with `--confirm`. A value
 you inferred waits in `pending.proposal` without `--confirm` until the developer

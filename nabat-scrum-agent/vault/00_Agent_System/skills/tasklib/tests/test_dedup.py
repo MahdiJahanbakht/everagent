@@ -41,8 +41,11 @@ class DedupHarness(CliTestCase):
 
     def write_root_config(self, dedup_block=None):
         data = {
-            "jira": {"project_keys": ["PROJ"], "base_url": "https://jira.example"},
-            "dedup": dedup_block or {},
+            "config_version": 2,
+            "nabat": {
+                "jira": {"project_keys": ["PROJ"], "base_url": "https://jira.example"},
+                "dedup": dedup_block or {},
+            },
         }
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"

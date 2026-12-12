@@ -70,10 +70,14 @@ class DigestHarness(CliTestCase):
 
     # ── Fixtures ────────────────────────────────────────────────────────────
 
-    def write_root_config(self):
+    def write_root_config(self, digest_hour=12):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {"project_keys": ["PROJ"]},
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {"project_keys": ["PROJ"]},
+                "metrics": {"digest_hour": digest_hour},
+            },
         }
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
@@ -127,12 +131,12 @@ class DigestHarness(CliTestCase):
 
     # ── Seeding ─────────────────────────────────────────────────────────────
 
-    def event(self, name: str, *, developer: str, key: str, payload=None) -> dict:
+    def event(self, name: str, *, developer: str, key: str, payload=None, at=AT) -> dict:
         return {
             "schema_version": 1,
             "event_id": f"{SPRINT}:{developer}:{name}:{key}",
             "event": name,
-            "at": AT,
+            "at": at,
             "sprint": SPRINT,
             "sprint_number": 12,
             "subject": developer,
@@ -151,9 +155,10 @@ class DigestHarness(CliTestCase):
         hours: float = 6,
         done: int = 0,
         audit=None,
+        at: str = AT,
     ) -> None:
         task_rows = [
-            ready_task(developer, hours=hours, number=index + 1)
+            ready_task(developer, hours=hours, number=index + 1, updated_at=at)
             for index in range(tasks)
         ]
         issues = []
@@ -185,7 +190,7 @@ class DigestHarness(CliTestCase):
             "audit": list(audit or []),
         }
         self.write_draft(SPRINT, developer, metadata)
-        events = [self.event("task.ready", developer=developer, key="seed1")]
+        events = [self.event("task.ready", developer=developer, key="seed1", at=at)]
         for index in range(done):
             events.append(
                 self.event(
@@ -193,6 +198,7 @@ class DigestHarness(CliTestCase):
                     developer=developer,
                     key=f"{developer}-T{index + 1}",
                     payload={"jira_key": issues[index]["key"]},
+                    at=at,
                 )
             )
         self.write_yaml(
@@ -414,6 +420,77 @@ class TeamDigestDeliveryTest(DigestHarness):
         self.assertEqual(payload["data"]["status"], "sent")
         self.assertEqual(len(self.team_posts()), 1)
 
+    def test_the_floor_counts_activity_today_not_the_sprint_roster(self):
+        # Four developers are in the sprint, but only yesterday's activity is
+        # stored: nobody is active today, so no team figure may be published.
+        self.seed(
+            (DEVELOPER, OTHER, THIRD, FOURTH),
+            at="2026-12-04T10:00:00+03:30",
+        )
+        yesterday = self.digest(SATURDAY)
+        self.assertEqual(yesterday["data"]["status"], "skipped")
+        self.assertEqual(yesterday["data"]["reason"], "below_floor")
+        self.assertEqual(self.team_posts(), [])
+
+        # Three of the same four are active today; the fourth stays in the
+        # roster but not in the day count.
+        self.seed((DEVELOPER, OTHER, THIRD))
+        payload = self.digest(SATURDAY)
+        self.assertEqual(payload["data"]["status"], "sent")
+        self.assertEqual(len(self.team_posts()), 1)
+        self.assertIn("3 توسعه‌دهنده فعال", self.team_posts()[0]["message"])
+
+    def test_the_digest_waits_for_the_configured_hour(self):
+        self.seed()
+        before = self.digest("2026-12-05T11:00:00+03:30")
+        self.assertEqual(before["data"]["status"], "skipped")
+        self.assertEqual(before["data"]["reason"], "before_hour")
+        self.assertEqual(self.team_posts(), [])
+
+        after = self.digest("2026-12-05T12:00:00+03:30")
+        self.assertEqual(after["data"]["status"], "sent")
+        self.assertEqual(len(self.team_posts()), 1)
+
+    def test_a_custom_digest_hour_moves_the_gate(self):
+        self.write_root_config(digest_hour=15)
+        self.seed()
+        before = self.digest("2026-12-05T14:00:00+03:30")
+        self.assertEqual(before["data"]["reason"], "before_hour")
+        after = self.digest("2026-12-05T15:00:00+03:30")
+        self.assertEqual(after["data"]["status"], "sent")
+
+    def test_an_out_of_range_digest_hour_is_refused(self):
+        self.write_root_config(digest_hour=24)
+        payload = self.payload(
+            self.vault_cli("config", "check", env=self.env()), 2
+        )
+        self.assertEqual(payload["code"], "INVALID_CONFIG")
+        self.assertEqual(payload["reader"], "operator")
+        self.assertEqual(payload["details"]["key"], "metrics.digest_hour")
+
+    def test_rendering_below_the_floor_is_the_operator_guard_code(self):
+        with self.assertRaises(metrics_engine.MetricsError) as caught:
+            metrics_engine.render_team_digest(
+                {
+                    "sprint": SPRINT,
+                    "sprint_number": 12,
+                    "day": 1,
+                    "days": 12,
+                    "days_remaining": 11,
+                    "active_developers": 2,
+                    "committed_tasks": 1,
+                    "done_tasks": 0,
+                    "committed_hours": 6,
+                    "delivered_hours": 0,
+                    "remaining_hours": 6,
+                    "added_tasks": 1,
+                    "carried_tasks": 0,
+                    "focus": "",
+                }
+            )
+        self.assertEqual(caught.exception.code, "TEAM_DIGEST_BELOW_FLOOR")
+        self.assertEqual(caught.exception.reader, "operator")
+
     def test_a_non_working_day_is_skipped(self):
         self.seed()
         payload = self.digest(FRIDAY)
@@ -438,6 +515,19 @@ class TeamDigestDeliveryTest(DigestHarness):
     def test_nothing_changed_since_the_last_digest_is_skipped(self):
         self.seed()
         self.assertEqual(self.digest(SATURDAY)["data"]["status"], "sent")
+        # Tuesday activity keeps the developers day-active; the totals signature
+        # is unchanged, so the second digest is a no_change skip.
+        for developer in (DEVELOPER, OTHER, THIRD, FOURTH):
+            document = self.log(developer)
+            document["events"].append(
+                self.event(
+                    "task.ready",
+                    developer=developer,
+                    key="tuesday",
+                    at="2026-12-08T10:00:00+03:30",
+                )
+            )
+            self.write_yaml(f"{METRICS_RELATIVE}/{developer}.yaml", document)
         second = self.digest(TUESDAY)
         self.assertEqual(second["data"]["status"], "skipped")
         self.assertEqual(second["data"]["reason"], "no_change")
@@ -545,6 +635,22 @@ class LeadershipDigestTest(DigestHarness):
         section = self.daily()["data"]["section"]
         row = next(line for line in section.splitlines() if line.startswith(f"| {DEVELOPER} |"))
         self.assertIn("99h", row)
+
+    def test_declared_team_off_past_two_days_appears_in_the_digest(self):
+        self.seed((DEVELOPER, OTHER, THIRD))
+        self.write_yaml(
+            f"01_Sprints/{SPRINT}/planning/calendar.yaml",
+            {
+                "schema_version": 1,
+                "team_holidays": [
+                    {"date": "2026-12-05", "hours": 9, "reason": "closed"},
+                    {"date": "2026-12-06", "hours": 9, "reason": "closed"},
+                    {"date": "2026-12-07", "hours": 9, "reason": "closed"},
+                ],
+            },
+        )
+        section = self.daily()["data"]["section"]
+        self.assertIn("تعطیلی تیمی اعلام‌شده: 3 روز (27 ساعت)", section)
 
     def test_self_consent_and_refusal_appear_as_counts_only(self):
         self.seed(

@@ -159,6 +159,7 @@ class ManifestTest(CliTestCase):
                 "adhoc request",
                 "capacity compute",
                 "capacity declare",
+                "capacity holiday add",
                 "capacity remove",
                 "carry apply",
                 "carry collect",
@@ -269,16 +270,21 @@ class OwnershipAndReachabilityTest(CliTestCase):
                 if action.__class__.__name__ == "_SubParsersAction"
             )
             registered: set[str] = set()
-            for group, group_parser in root.choices.items():
+
+            def walk(prefix: str, node) -> None:
                 verbs = [
                     action
-                    for action in group_parser._actions
+                    for action in node._actions
                     if action.__class__.__name__ == "_SubParsersAction"
                 ]
-                if verbs:
-                    registered.update(f"{group} {verb}" for verb in verbs[0].choices)
-                else:
-                    registered.add(group)
+                if not verbs:
+                    registered.add(prefix)
+                    return
+                for verb, child in verbs[0].choices.items():
+                    walk(f"{prefix} {verb}", child)
+
+            for group, group_parser in root.choices.items():
+                walk(group, group_parser)
             self.assertEqual(registered, owned, skill)
 
     def test_a_skill_entry_point_refuses_another_skills_command(self):
@@ -307,11 +313,9 @@ class OwnershipAndReachabilityTest(CliTestCase):
         }
         missing = []
         for command in self.document["commands"]:
-            parts = command["name"].split(" ", 1)
-            tokens = [re.escape(part) for part in parts]
+            tokens = [re.escape(part) for part in command["name"].split()]
             pattern = re.compile(
-                r"['\"]" + tokens[0] + r"['\"]"
-                + (r".*?['\"]" + tokens[1] + r"['\"]" if len(tokens) > 1 else ""),
+                r".*?".join(r"['\"]" + token + r"['\"]" for token in tokens),
                 re.S,
             )
             if not any(pattern.search(text) for text in sources.values()):

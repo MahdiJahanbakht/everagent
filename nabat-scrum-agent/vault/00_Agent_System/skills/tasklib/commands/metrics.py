@@ -381,7 +381,7 @@ def digest(
     dry_run: bool = False,
     env: dict[str, str] | None = None,
 ) -> envelope.Envelope:
-    """Publish the town-square totals digest at 12:00; loud, ledgered, no fallback.
+    """Publish the town-square totals digest at the configured hour; loud, ledgered, no fallback.
 
     The team renderer receives totals only. A missing or unreachable team
     channel is a failure envelope with a ledger row, an admin DM and a retry on

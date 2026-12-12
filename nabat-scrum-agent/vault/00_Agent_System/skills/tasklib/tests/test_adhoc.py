@@ -74,7 +74,11 @@ class AdhocHarness(CliTestCase):
             jira["board_id"] = board
         (self.root / "config.yaml").write_text(
             yaml.safe_dump(
-                {"sprint": {"timezone": "Asia/Tehran"}, "jira": jira}, sort_keys=False
+                {
+                    "config_version": 2,
+                    "nabat": {"sprint": {"timezone": "Asia/Tehran"}, "jira": jira},
+                },
+                sort_keys=False,
             ),
             encoding="utf-8",
         )

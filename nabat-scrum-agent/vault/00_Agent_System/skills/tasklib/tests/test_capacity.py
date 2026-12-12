@@ -369,6 +369,14 @@ class DeclarationCliTest(CapacityTestCase):
         self.assertEqual(len(declarations), 1)
         self.assertEqual(declarations[0]["hours"], 9)
 
+    def test_a_half_day_number_also_explains_the_capacity_day(self):
+        self.init()
+        payload = self.declare("Sprint-12", DEVELOPER, "--date", "2026-12-06", "--hours", "4.5")
+        self.assertTrue(
+            any("۴.۵ ساعت" in warning and "۴ ساعت" in warning for warning in payload["warnings"]),
+            payload["warnings"],
+        )
+
     def test_remove_deletes_the_declaration_and_marks_stale(self):
         self.init()
         self.compute()
@@ -457,7 +465,9 @@ class ConfigCliTest(CapacityTestCase):
     def write_capacity_config(self, block):
         path = self.root / "config.yaml"
         path.write_text(
-            yaml.safe_dump({"capacity": block}, sort_keys=False),
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"capacity": block}}, sort_keys=False
+            ),
             encoding="utf-8",
         )
         return path
@@ -481,7 +491,10 @@ class ConfigCliTest(CapacityTestCase):
     def test_an_absent_capacity_block_uses_the_defaults(self):
         self.init()
         (self.root / "config.yaml").write_text(
-            yaml.safe_dump({"sprint": {"timezone": "Asia/Tehran"}}, sort_keys=False),
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"sprint": {"timezone": "Asia/Tehran"}}},
+                sort_keys=False,
+            ),
             encoding="utf-8",
         )
         payload = self.compute()
@@ -491,7 +504,11 @@ class ConfigCliTest(CapacityTestCase):
         self.init()
         path = self.root / "config.yaml"
         path.write_text(
-            yaml.safe_dump({"sprint": {"timezone": "${SPRINT_TIMEZONE}"}}, sort_keys=False),
+            yaml.safe_dump(
+                {"config_version": 2,
+                 "nabat": {"sprint": {"timezone": "${SPRINT_TIMEZONE}"}}},
+                sort_keys=False,
+            ),
             encoding="utf-8",
         )
         payload = self.ok(
@@ -596,3 +613,216 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+class HolidayCommandTest(CapacityTestCase):
+    """`capacity holiday add`: guards, one write, no double-deduct, announcements."""
+
+    ADMIN = "alice.admin"
+
+    def setUp(self):
+        super().setUp()
+        self.fixture = self.root / "mattermost-fixture.json"
+        self.fixture.write_text(
+            json.dumps(
+                {
+                    "unavailable": False,
+                    "channel_id": "channel-management",
+                    "channel_name": "management",
+                    "team_channel_id": "channel-team",
+                    "post_id": "post-holiday",
+                    "permalink": "https://mattermost.example/nabat/pl/post-holiday",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def env(self, **overrides):
+        values = {
+            "TASK_MATTERMOST_FIXTURE": str(self.fixture),
+            "MM_ADMIN_USERS": self.ADMIN,
+            "MM_TEAM_CHANNEL": "team",
+            "MM_MANAGEMENT_CHANNEL": "management",
+        }
+        values.update(overrides)
+        return values
+
+    def holiday(
+        self,
+        *extra,
+        date="2026-12-06",
+        hours="4.5",
+        reason="پروژه بسته است",
+        today="2026-12-05",
+        actor=None,
+        env=None,
+    ):
+        return self.vault_cli(
+            "capacity",
+            "holiday",
+            "add",
+            "--sprint",
+            "Sprint-12",
+            "--actor",
+            actor or self.ADMIN,
+            "--date",
+            date,
+            "--hours",
+            hours,
+            "--reason",
+            reason,
+            "--today",
+            today,
+            *extra,
+            env=env or self.env(),
+        )
+
+    def holiday_ok(self, *extra, **kwargs):
+        payload = self.payload(self.holiday(*extra, **kwargs), 0)
+        self.assertIs(payload["ok"], True, payload)
+        return payload
+
+    def calendar(self) -> dict:
+        path = self.vault / "01_Sprints/Sprint-12/planning/calendar.yaml"
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def sent(self) -> list[dict]:
+        path = self.fixture.with_suffix(".sent.json")
+        if not path.is_file():
+            return []
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def team_posts(self) -> list[dict]:
+        return [post for post in self.sent() if post.get("channel_id") == "channel-team"]
+
+    def management_posts(self) -> list[dict]:
+        return [
+            post
+            for post in self.sent()
+            if post.get("channel_id") == "channel-management"
+        ]
+
+    def test_a_valid_team_off_day_is_recorded_and_announced(self):
+        payload = self.holiday_ok()
+
+        entry = self.calendar()["team_holidays"][0]
+        self.assertEqual(entry["date"], "2026-12-06")
+        self.assertEqual(entry["hours"], 4.5)
+        self.assertEqual(entry["reason"], "پروژه بسته است")
+        self.assertEqual(entry["declared_by"], self.ADMIN)
+        self.assertTrue(entry["declared_at"])
+        self.assertEqual(payload["data"]["declared"]["date"], "2026-12-06")
+        self.assertEqual(payload["data"]["team_off"]["hours"], 4.5)
+        posts = self.team_posts()
+        self.assertEqual(len(posts), 1, self.sent())
+        self.assertIn("تعطیلی تیمی", posts[0]["message"])
+        self.assertIn("2026-12-06", posts[0]["message"])
+        self.assertNotIn(DEVELOPER, posts[0]["message"])
+        self.assertEqual(self.management_posts(), [])
+
+    def test_a_past_date_is_refused_before_anything_is_written(self):
+        payload = self.payload(
+            self.holiday(date="2026-12-05", today="2026-12-06"), 2
+        )
+        self.assertEqual(payload["code"], "INVALID_HOLIDAY")
+        self.assertEqual(payload["reader"], "person")
+        self.assertIn("گذشته", payload["message"])
+        self.assertFalse(
+            (self.vault / "01_Sprints/Sprint-12/planning/calendar.yaml").exists()
+        )
+        self.assertEqual(self.sent(), [])
+
+    def test_a_date_outside_the_sprint_or_on_a_non_working_day_is_refused(self):
+        for date_value in ("2026-12-19", "2026-12-11"):
+            with self.subTest(date=date_value):
+                payload = self.payload(self.holiday(date=date_value), 2)
+                self.assertEqual(payload["code"], "INVALID_HOLIDAY")
+                self.assertEqual(payload["reader"], "person")
+                self.assertIn("؛", payload["message"])
+
+    def test_bad_hours_are_refused(self):
+        for hours in ("10", "0", "4.25"):
+            with self.subTest(hours=hours):
+                payload = self.payload(self.holiday(hours=hours), 2)
+                self.assertEqual(payload["code"], "INVALID_HOLIDAY")
+                self.assertEqual(payload["reader"], "person")
+
+    def test_a_missing_reason_is_refused(self):
+        payload = self.payload(self.holiday(reason="   "), 2)
+        self.assertEqual(payload["code"], "INVALID_HOLIDAY")
+        self.assertIn("دلیل", payload["message"])
+
+    def test_a_duplicate_date_is_a_warning_and_never_double_deducts(self):
+        first = self.holiday_ok()
+        second = self.holiday_ok()
+        self.assertEqual(len(self.calendar()["team_holidays"]), 1)
+        self.assertEqual(first["data"]["team_off"], second["data"]["team_off"])
+        self.assertTrue(
+            any("از قبل" in warning for warning in second["warnings"]),
+            second["warnings"],
+        )
+        self.assertEqual(len(self.team_posts()), 1)
+        self.assertIsNone(second["data"]["declared"])
+
+    def test_capacity_recomputes_and_the_task_estimate_is_untouched(self):
+        self.init()
+        self.add_task()
+        self.assertEqual(self.compute()["data"]["snapshot"]["counts"]["capacity_hours"], 81)
+
+        self.holiday_ok(date="2026-12-06", hours="9")
+
+        payload = self.compute()
+        self.assertEqual(payload["data"]["snapshot"]["counts"]["capacity_hours"], 72)
+        task = self.metadata()["tasks"][0]
+        self.assertEqual(task["hours_needed"], 6)
+        self.assertEqual(payload["data"]["snapshot"]["planned"]["hours"], 6)
+
+    def test_more_than_two_declared_days_call_out_management(self):
+        for date_value in ("2026-12-05", "2026-12-06", "2026-12-07"):
+            self.holiday_ok(date=date_value, hours="9")
+
+        posts = self.management_posts()
+        self.assertEqual(len(posts), 1, self.sent())
+        message = posts[0]["message"]
+        self.assertIn("دو روز", message)
+        self.assertIn("27", message)
+        for developer in (DEVELOPER, self.ADMIN):
+            self.assertNotIn(developer, message)
+        self.assertEqual(len(self.team_posts()), 3)
+
+    def test_a_delivery_failure_is_a_warning_and_the_declaration_stands(self):
+        self.fixture.write_text(
+            json.dumps(
+                {
+                    "unavailable": True,
+                    "team_channel_id": "channel-team",
+                    "channel_id": "channel-management",
+                }
+            ),
+            encoding="utf-8",
+        )
+        payload = self.holiday_ok()
+        self.assertEqual(payload["data"]["announcement"]["team"], "failed")
+        self.assertTrue(
+            any("فرستاده نشد" in warning for warning in payload["warnings"]),
+            payload["warnings"],
+        )
+        self.assertEqual(len(self.calendar()["team_holidays"]), 1)
+
+    def test_only_an_admin_may_declare(self):
+        payload = self.payload(
+            self.holiday(actor=DEVELOPER, env=self.env(MM_ADMIN_USERS="admin")), 2
+        )
+        self.assertEqual(payload["code"], "UNAUTHORIZED")
+        self.assertEqual(payload["reader"], "person")
+        self.assertFalse(
+            (self.vault / "01_Sprints/Sprint-12/planning/calendar.yaml").exists()
+        )
+
+    def test_a_dry_run_writes_and_sends_nothing(self):
+        payload = self.payload(self.holiday("--dry-run"), 0)
+        self.assertEqual(payload["code"], "DRY_RUN")
+        self.assertFalse(
+            (self.vault / "01_Sprints/Sprint-12/planning/calendar.yaml").exists()
+        )
+        self.assertEqual(self.sent(), [])

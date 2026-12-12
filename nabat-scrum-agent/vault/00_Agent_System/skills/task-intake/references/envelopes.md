@@ -41,6 +41,9 @@
   `INVALID_DECLARATION` — relay the configuration problem in plain language;
   never edit `config.yaml`, `calendar.yaml`, or the Draft by hand to work
   around it.
+- `INVALID_HOLIDAY` — the team off day has a past date, a date outside the sprint
+  or on a non-working day, invalid hours, or no reason. Relay the message and the
+  next action; nothing was written.
 - `STALE_CAPACITY` — the capacity snapshot is pending or stale. Say the plan
   changed since the number was computed and run `capacity compute` before
   consenting or reviewing; never consent against a stale number.
