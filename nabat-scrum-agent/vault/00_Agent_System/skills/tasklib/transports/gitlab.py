@@ -10,8 +10,12 @@ Every failure is a :class:`GitLabUnavailable`; the caller records the read as
 ``failed`` and never invents a count. An empty successful read is the only
 signal for "none merged".
 
-``GITLAB_TOKEN`` comes from the environment and is never accepted on a command
-line or printed. The base URL is deployment identity and arrives from config.
+The token comes from the environment in this order: ``GITLAB_METRICS_TOKEN``,
+then ``GITLAB_GROUP_ACCESS_TOKEN``, then ``GITLAB_TOKEN``. A project bot that
+only sees the vault cannot read the team's projects, so the group-scoped token
+is preferred when the deployment provides one; the token is never accepted on a
+command line or printed. The base URL is deployment identity and arrives from
+config; a schemeless host gets ``https://``.
 """
 
 from __future__ import annotations
@@ -24,6 +28,22 @@ import requests
 
 MAX_PAGES = 50
 PAGE_SIZE = 100
+TOKEN_ENV = ("GITLAB_METRICS_TOKEN", "GITLAB_GROUP_ACCESS_TOKEN", "GITLAB_TOKEN")
+
+
+def _token_from_env() -> str:
+    for name in TOKEN_ENV:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _normalise_base(base_url: str | None) -> str:
+    base = str(base_url or "").strip().rstrip("/")
+    if base and not base.startswith(("http://", "https://")):
+        base = "https://" + base
+    return base
 
 
 class GitLabUnavailable(Exception):
@@ -46,10 +66,8 @@ class GitLabTransport:
         session: Any | None = None,
         timeout: float = 20.0,
     ) -> None:
-        self._base_url = str(base_url or "").strip().rstrip("/")
-        self._token = str(
-            token if token is not None else os.environ.get("GITLAB_TOKEN", "")
-        ).strip()
+        self._base_url = _normalise_base(base_url)
+        self._token = str(token if token is not None else _token_from_env()).strip()
         self._session = session if session is not None else requests.Session()
         self._timeout = timeout
 
@@ -58,7 +76,10 @@ class GitLabTransport:
         if not self._base_url:
             raise GitLabUnavailable("no GitLab base URL is configured")
         if not self._token:
-            raise GitLabUnavailable("GITLAB_TOKEN is not set")
+            raise GitLabUnavailable(
+                "no GitLab read token is set (GITLAB_METRICS_TOKEN, "
+                "GITLAB_GROUP_ACCESS_TOKEN, GITLAB_TOKEN)"
+            )
         name = str(project or "").strip()
         if not name:
             raise GitLabUnavailable("a GitLab project is required")

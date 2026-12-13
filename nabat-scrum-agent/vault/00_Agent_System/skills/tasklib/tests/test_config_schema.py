@@ -218,9 +218,17 @@ class ShippedConfigTest(ConfigCase):
             ],
         )
 
+    # The project scope names this deployment's GitLab projects. It is
+    # deployment identity like an env reference, not a policy default: the
+    # absent-block default stays empty ("no read"), and the shipped config
+    # carries the current team projects.
+    DEPLOYMENT_IDENTITY_KEYS = {"gitlab.projects"}
+
     def test_the_shipped_value_of_each_key_equals_its_default(self):
         payload = self.check_json("--config", str(CONFIG), env={"SPRINT_TIMEZONE": "Asia/Tehran"})
         for row in payload["data"]["values"]:
+            if row["key"] in self.DEPLOYMENT_IDENTITY_KEYS:
+                continue
             if "${" in json.dumps(row["value"]):
                 continue  # an env reference is resolved by deploy, not by the schema
             self.assertEqual(row["value"], row["default"],

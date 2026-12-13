@@ -234,12 +234,23 @@ nabat:
     cancel_status: ""                   # optional transition name for a cancel
 
   # ── GitLab (tasklib read-side) ────────────────────────────────────────────
-  # The close snapshot counts merge requests merged inside the sprint window.
-  # Fill `projects` with ids or group/project paths to enable the read; absent
-  # means no read and a null merged-MR count. The token stays in the environment.
+  # The close snapshot counts merge requests merged inside the sprint window,
+  # authored by a mapped developer. The token is taken from
+  # GITLAB_METRICS_TOKEN, then GITLAB_GROUP_ACCESS_TOKEN, then GITLAB_TOKEN;
+  # it needs read_api on every listed project. An empty list means no read and
+  # a null merged-MR count. Add a project here when the team starts merging in
+  # it; a schemeless GITLAB_BASE_URL gets https://.
   gitlab:
     base_url: ${GITLAB_BASE_URL}
-    projects: []                      # e.g. [123, "team/repo"]
+    projects:
+      - nabat/beaver
+      - nabat/kangaroo
+      - nabat/nabat-ops
+      - nabat/octopus
+      - nabat/pattern-extractor
+      - nabat/pattern-extractor-monitor
+      - nabat/spark-etl
+      - nabat/spark-ingest
 
   # ── Scheduled Skills (Built-in Cron) ──────────────────────────────────────
   # `nabat.schedules` is the only cron definition. `task cron reconcile` (run by

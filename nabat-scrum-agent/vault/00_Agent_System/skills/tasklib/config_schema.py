@@ -296,7 +296,9 @@ FIELDS: tuple[Field, ...] = (
     _field("gitlab.projects", "project_keys", (), LIVE, "tasklib.metrics",
            "GitLab projects whose merged MRs feed the close metrics: ids or "
            "group/project paths, a comma-separated string or a list. Absent "
-           "means no read and a null count.", legacy=False),
+           "means no read and a null count. The token comes from "
+           "GITLAB_METRICS_TOKEN, then GITLAB_GROUP_ACCESS_TOKEN, then "
+           "GITLAB_TOKEN.", legacy=False),
 )
 
 for _schedule in SCHEDULE_DEFAULTS:

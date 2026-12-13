@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
@@ -71,6 +73,37 @@ class GitLabTransportTest(unittest.TestCase):
 
         self.assertEqual([item["author"]["username"] for item in items], ["jdoe", "jsmith"])
         self.assertEqual([call["params"]["page"] for call in session.calls], [1, 2])
+
+    def test_a_schemeless_host_gets_https(self):
+        session = _Session({1: []})
+        transport = gitlab.GitLabTransport("gitlab.example", "t", session=session)
+        transport.merged_after("1", updated_after="2026-12-05T00:00:00")
+        self.assertTrue(
+            session.calls[0]["url"].startswith(
+                "https://gitlab.example/api/v4/projects/1/merge_requests"
+            ),
+            session.calls[0]["url"],
+        )
+
+    def test_the_token_preference_is_metrics_then_group_then_bot(self):
+        cases = (
+            (
+                {"GITLAB_METRICS_TOKEN": "metrics", "GITLAB_GROUP_ACCESS_TOKEN": "group",
+                 "GITLAB_TOKEN": "bot"},
+                "metrics",
+            ),
+            ({"GITLAB_GROUP_ACCESS_TOKEN": "group", "GITLAB_TOKEN": "bot"}, "group"),
+            ({"GITLAB_TOKEN": "bot"}, "bot"),
+        )
+        for environment, expected in cases:
+            with self.subTest(expected=expected):
+                session = _Session({1: []})
+                with mock.patch.dict(os.environ, environment, clear=True):
+                    transport = gitlab.GitLabTransport(
+                        "https://gitlab.example", session=session
+                    )
+                    transport.merged_after("1", updated_after="2026-12-05T00:00:00")
+                self.assertEqual(session.calls[0]["headers"]["PRIVATE-TOKEN"], expected)
 
     def test_a_non_200_is_unavailable_not_an_empty_read(self):
         session = _Session({1: []}, status=403)
