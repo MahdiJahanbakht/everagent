@@ -41,8 +41,11 @@ single_writer_scan() {
         '(jira_create_issue|jira_update_issue|jira_add_issues_to_sprint|jira_transition_issue)' \
         "${root}" 2>/dev/null \
         | grep -vE '/(tasklib/)?writer\.py:|/transports/jira_write\.py:' || true)
+    # `/api/v4` is the Mattermost REST shape; GitLab's read-only client also
+    # uses its own `/api/v4`, so that one file is exempt and nothing else is.
     violations+=$(grep -RIn --include='*.py' \
-        --exclude-dir=__pycache__ --exclude-dir=tests --exclude='mattermost.py' \
+        --exclude-dir=__pycache__ --exclude-dir=tests \
+        --exclude='mattermost.py' --exclude='gitlab.py' \
         '/api/v4' "${root}" 2>/dev/null || true)
     printf '%s' "${violations}"
 }
@@ -60,6 +63,7 @@ if [[ "${SECTION}" == "--self-test" ]]; then
     printf 'fake = "jira_add_issues_to_sprint"\n' > "${tmp_root}/clean/tasklib/transports/fixture.py"
     printf 'test = "jira_transition_issue"\n' > "${tmp_root}/clean/tasklib/tests/test_writer.py"
     printf 'post = "/api/v4/posts"\n' > "${tmp_root}/clean/tasklib/transports/mattermost.py"
+    printf 'url = f"{base}/api/v4/projects"\n' > "${tmp_root}/clean/tasklib/transports/gitlab.py"
     printf 'none = 1\n' > "${tmp_root}/clean/tasklib/model.py"
     if [[ -z "$(single_writer_scan "${tmp_root}/clean")" ]]; then
         pass "self-test: a clean tree (writer, transports, fixture, tests) has no violation"
@@ -90,6 +94,15 @@ if [[ "${SECTION}" == "--self-test" ]]; then
         pass "self-test: a planted Mattermost REST post outside the transport fails"
     else
         fail "self-test: a planted Mattermost REST post was not caught"
+    fi
+
+    mkdir -p "${tmp_root}/mm_read/tasklib/transports"
+    printf 'url = f"{base}/api/v4/projects"\n' \
+        > "${tmp_root}/mm_read/tasklib/transports/gitlab_write.py"
+    if [[ -n "$(single_writer_scan "${tmp_root}/mm_read")" ]]; then
+        pass "self-test: the GitLab exemption is exact; a second /api/v4 transport fails"
+    else
+        fail "self-test: a second /api/v4 transport was wrongly exempted"
     fi
 
     echo ""
