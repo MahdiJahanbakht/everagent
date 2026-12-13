@@ -153,7 +153,13 @@ class ConfigTest(unittest.TestCase):
             self.assertNotIn(block, self.document, block)
         self.assertEqual(self.document["config_version"], 2)
 
-        entrypoint = read(CLI.parents[4] / "entrypoint.sh")
+        # The checkout keeps entrypoint.sh beside the vault; the image puts it
+        # at /app/entrypoint.sh. The assertion is about the deployed script in
+        # both layouts, so resolve the way the deployment installs it.
+        candidates = (CLI.parents[4] / "entrypoint.sh", Path("/app/entrypoint.sh"))
+        entrypoint_path = next((path for path in candidates if path.is_file()), None)
+        self.assertIsNotNone(entrypoint_path, f"entrypoint.sh not found in {candidates}")
+        entrypoint = read(entrypoint_path)
         self.assertNotIn("hermes cron create", entrypoint)
         self.assertIn("cron reconcile", entrypoint)
         self.assertIn("config check", entrypoint)
