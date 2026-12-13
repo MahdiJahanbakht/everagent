@@ -618,6 +618,15 @@ class MetricsSeriesValidationTest(LiveHarness):
         self.series_log()
         self.verify_ok()
 
+    def test_a_log_written_before_the_series_existed_passes_strict_verification(self):
+        # The live vault contains logs from before S13. The series is optional
+        # on read and must not become a mandatory migration.
+        path = self.series_log()
+        metadata = yaml.safe_load(path.read_text(encoding="utf-8"))
+        metadata.pop("series")
+        self.write_yaml_file(path, metadata)
+        self.verify_ok()
+
     def test_a_stored_ratio_is_refused(self):
         path = self.series_log()
         point = self.series_point()

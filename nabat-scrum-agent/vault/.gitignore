@@ -1,5 +1,6 @@
 .obsidian/
 __pycache__/
+00_Agent_System/skills/task-scheduler/logs/
 *.pyc
 *.lock
 *.tmp

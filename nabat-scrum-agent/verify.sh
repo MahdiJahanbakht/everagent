@@ -398,12 +398,12 @@ import yaml
 with open(sys.argv[1], encoding="utf-8") as handle:
     config = yaml.safe_load(handle) or {}
 
-sys.exit(0 if "service_username" in (config.get("jira") or {}) else 1)
+sys.exit(0 if "service_username" in ((config.get("nabat") or {}).get("jira") or {}) else 1)
 PY
         then
-            pass "Jira reporter fallback exposes jira.service_username"
+            pass "Jira reporter fallback exposes nabat.jira.service_username"
         else
-            fail "Jira reporter fallback is not configured (missing jira.service_username)"
+            fail "Jira reporter fallback is not configured (missing nabat.jira.service_username)"
         fi
     else
         fail "config.yaml not found at ${CONFIG_FILE}"

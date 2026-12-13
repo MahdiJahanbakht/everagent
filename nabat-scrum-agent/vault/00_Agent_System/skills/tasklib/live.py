@@ -203,9 +203,14 @@ def _check_keys(
     kind: str,
     path: Path,
     unknown: bool = False,
+    optional: Iterable[str] = (),
 ) -> None:
     required = tuple(required)
+    optional = tuple(optional)
+    allowed = set(required) | set(optional)
     for key in required:
+        if key in optional:
+            continue
         if key not in metadata:
             issues.append(
                 _issue(
@@ -219,7 +224,7 @@ def _check_keys(
             )
     if unknown:
         for key in metadata:
-            if key not in required:
+            if key not in allowed:
                 issues.append(
                     _issue(
                         "error",
@@ -1411,6 +1416,7 @@ def _validate_metrics_log(
         kind="metrics-log",
         path=path,
         unknown=True,
+        optional=metrics_engine.OPTIONAL_LOG_FIELDS,
     )
     _check_version(issues, artifact, metrics_engine.TEMPLATE_VERSION, kind="metrics-log")
     events = record.get("events")
