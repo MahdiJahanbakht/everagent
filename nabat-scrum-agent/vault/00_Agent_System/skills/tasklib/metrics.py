@@ -68,6 +68,11 @@ LOG_FIELDS = (
     "series",
 )
 
+# Fields a log written before the deploy does not carry yet. The strict
+# verifier accepts an absent section; the next write adds it. This is the
+# slice contract's "new fields are optional on read", not a template bump.
+OPTIONAL_LOG_FIELDS = ("series",)
+
 # One series point: enum-only counts and sums, no ratio. The id is
 # deterministic (``<sprint>:<developer>:<sprint_number>``), so a re-run is a
 # silent no-op.
