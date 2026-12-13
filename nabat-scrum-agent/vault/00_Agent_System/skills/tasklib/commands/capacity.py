@@ -575,7 +575,7 @@ def _declaration_warnings(
     config = engine.load_config(engine.resolve_config_path(vault, config_path))
     calendar = engine.load_calendar(vault, str(sprint["name"]))
     workdays = calendar.workdays or config.workdays
-    if not (sprint["start_date"] <= date_value < sprint["end_date"]):
+    if not (sprint["start_date"] <= date_value <= sprint["end_date"]):
         message = f"روز مرخصی {date_value.isoformat()} بیرون از بازه اسپرینت است؛ نادیده گرفته می‌شود"
         return [message], [{"code": "declared_day_outside_window", "message": message}]
     if engine._weekday_name(date_value) not in workdays:
@@ -1044,7 +1044,7 @@ def holiday_add(
     day_hours = float(config.hours_per_day)
     calendar = engine.load_calendar(vault, sprint_name)
     workdays = calendar.workdays or config.workdays
-    if not (sprint_ref["start_date"] <= holiday_date < sprint_ref["end_date"]):
+    if not (sprint_ref["start_date"] <= holiday_date <= sprint_ref["end_date"]):
         raise engine.CapacityError(
             language.failure(
                 f"تاریخ {_display_date(holiday_date)} بیرون از بازه اسپرینت {sprint_name} است",

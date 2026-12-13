@@ -994,7 +994,7 @@ def cancellation_reason(
         return None
     if method and method != "scrum":
         return "kanban"
-    if status == "completed" or (end_date is not None and now.date() >= end_date):
+    if status == "completed" or (end_date is not None and now.date() > end_date):
         return "sprint_closed"
     if not target_mapped:
         return "target_removed"

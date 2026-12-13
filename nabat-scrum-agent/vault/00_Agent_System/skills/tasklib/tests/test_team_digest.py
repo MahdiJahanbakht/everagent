@@ -810,7 +810,7 @@ class GitLabCloseReadTest(DigestHarness):
             {
                 "group/repo": [
                     _mr("jdoe", "2026-12-06T10:00:00Z"),   # inside
-                    _mr("jdoe", "2026-12-16T10:00:00Z"),   # end date is exclusive
+                    _mr("jdoe", "2026-12-17T10:00:00Z"),   # after the window
                     _mr("jdoe", "2026-12-04T10:00:00Z"),   # before the window
                     _mr("jsmith", "2026-12-08T10:00:00Z"),  # inside
                     _mr("stranger", "2026-12-08T10:00:00Z"),  # unmapped author

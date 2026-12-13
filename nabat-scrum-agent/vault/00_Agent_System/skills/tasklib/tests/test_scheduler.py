@@ -631,7 +631,7 @@ class ProposalRowTest(SchedulerHarness):
         same_day = self.row("2026-12-07T17:00:00+03:30")
         self.assertEqual(same_day["working_days"], 0)
         self.assertFalse(same_day["escalated"])
-        self.assertEqual(same_day["close_date"], "2026-12-16")
+        self.assertEqual(same_day["close_date"], "2026-12-15")
 
         next_day = self.row("2026-12-08T09:00:00+03:30")
         self.assertEqual(next_day["working_days"], 1)
@@ -717,7 +717,7 @@ class AdhocNudgeTest(SchedulerHarness):
     def test_the_last_working_day_warns_the_developer_once(self):
         self.proposal()
 
-        self.sweep_ok("2026-12-16T09:00:00+03:30")
+        self.sweep_ok("2026-12-15T09:00:00+03:30")
 
         warnings = [
             entry
@@ -731,16 +731,16 @@ class AdhocNudgeTest(SchedulerHarness):
         self.assertTrue(
             any(
                 "آخرین روز کاری" in text
-                and "2026-12-16" in text
+                and "2026-12-15" in text
                 and f"{DEVELOPER}-T1" in text
                 for text in messages
             ),
             messages,
         )
         self.assertTrue(any("4 ساعت" in text for text in messages), messages)
-        self.assertFalse(any("۴" in text for text in messages), messages)
+        self.assertFalse(any("۴ ساعت" in text for text in messages), messages)
 
-        self.sweep_ok("2026-12-16T12:00:00+03:30")
+        self.sweep_ok("2026-12-15T12:00:00+03:30")
         self.assertEqual(len(self.dm_history(DEVELOPER)), 1)
 
 

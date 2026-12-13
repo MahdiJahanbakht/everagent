@@ -49,7 +49,7 @@ it. Report the failure to an operator; never retry by hand from a DM, and never
 - **Provisional-sprint nudge** to admins while Drafts target a sprint that is not
   in the registry.
 - **Carry-over open** at 09:00 on the second-to-last working day inside the
-  closing sprint's `[start, end)`: one private DM per developer listing their
+  closing sprint's `[start, end]`: one private DM per developer listing their
   unfinished written tasks. Opening the review is `carry open` in
   `task-approval`; this sweep only delivers the reminder.
 - **Carry reply reminder** at 09:00 on the last working day, to each developer

@@ -37,6 +37,7 @@ from . import (
     metrics as metrics_engine,
     model,
     rbac,
+    sprint_window,
     writer,
 )
 from .model import iso_moment as _iso
@@ -270,11 +271,11 @@ def overlaps(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
     second_end = _sprint_date(second.get("end_date"))
     if None in (first_start, first_end, second_start, second_end):
         return False
-    return first_start < second_end and second_start < first_end
+    return sprint_window.overlaps(first_start, first_end, second_start, second_end)
 
 
 def active_conflicts(sprints: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Any two non-completed sprints whose windows overlap (end is exclusive)."""
+    """Any two non-completed sprints whose inclusive windows overlap."""
     candidates = [
         sprint
         for sprint in sprints
@@ -1884,7 +1885,7 @@ def due_planned_sprints(registry: Path, today: date) -> list[dict[str, Any]]:
         end = _sprint_date(sprint.get("end_date"))
         if start is None or end is None:
             continue
-        if start <= today < end:
+        if sprint_window.contains(start, end, today):
             due.append(sprint)
     return due
 

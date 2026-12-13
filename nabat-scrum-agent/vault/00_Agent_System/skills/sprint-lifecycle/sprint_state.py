@@ -13,7 +13,7 @@ import json
 import os
 import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ if str(SKILLS_DIR) not in sys.path:
 
 from tasklib import capacity as capacity_engine  # noqa: E402
 from tasklib import configfile, language  # noqa: E402
+from tasklib import sprint_window  # noqa: E402
 from tasklib.atomic import atomic_write_text  # noqa: E402
 from tasklib.errors import TaskError  # noqa: E402
 from tasklib.locking import lock_for  # noqa: E402
@@ -46,7 +47,8 @@ STATUSES = ("planned", "active", "completed")
 METHODS = ("scrum", "kanban")
 DEFAULT_METHOD = "scrum"
 DONE_STATUSES = {"done", "completed", "closed", "resolved", "cancelled", "canceled"}
-ROLLOVER_DAYS = 14
+# A rollover sprint is 14 calendar days, both ends inclusive (Tue → Mon).
+ROLLOVER_DAYS = sprint_window.ROLLOVER_DAYS
 MUTATING_COMMANDS = {
     "create",
     "start",
@@ -271,7 +273,7 @@ def _check_overlap(
             continue
         other_start = _date(sprint["start_date"], "start_date")
         other_end = _date(sprint["end_date"], "end_date")
-        if start < other_end and other_start < end:
+        if sprint_window.overlaps(start, end, other_start, other_end):
             raise SprintError(
                 "dates overlap "
                 f"{sprint['name']} (#{sprint['number']}, "
@@ -441,16 +443,17 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
     method = str(getattr(args, "method", None) or DEFAULT_METHOD).lower()
     if method not in METHODS:
         raise SprintError(f"method must be one of {METHODS}, got {method!r}")
-    if end <= start:
-        raise SprintError("--end must be after --start")
-    if end <= today:
+    if end < start:
+        raise SprintError("--end must be on or after --start")
+    if today > end:
         raise SprintError(
-            f"--end {end} must be after today; a new sprint closes at 00:05 on its end date"
+            f"--end {end} must be today or later; a new sprint closes at 00:05 "
+            "on the day after its end date"
         )
 
     _check_overlap(data, start, end)
     number = _next_number(data)
-    status = "active" if start <= today < end else "planned"
+    status = "active" if start <= today <= end else "planned"
     if status == "active":
         other = _active(data)
         if other:
@@ -507,9 +510,9 @@ def cmd_start(args: argparse.Namespace, data: dict) -> dict:
             f"sprint {sprint['number']} starts on {start}; "
             "update its start date first to start early"
         )
-    if today >= end:
+    if today > end:
         raise SprintError(
-            f"sprint {sprint['number']}'s window ends on {end}; create a new sprint"
+            f"sprint {sprint['number']}'s window ended on {end}; create a new sprint"
         )
 
     other = _active(data, exclude=sprint["number"])
@@ -596,11 +599,11 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
             )
         start = _date(args.start, "--start", today=today) if args.start is not None else start
         end = _date(args.end, "--end", today=today) if args.end is not None else end
-        if end <= start:
-            raise SprintError("--end must be after --start")
-        if end <= today and (args.end is not None or sprint["status"] == "planned"):
+        if end < start:
+            raise SprintError("--end must be on or after --start")
+        if today > end and (args.end is not None or sprint["status"] == "planned"):
             raise SprintError(
-                f"the sprint's end date {end} must be after today; use the end command"
+                f"the sprint's end date {end} must be today or later; use the end command"
             )
         if sprint["status"] == "active" and start > today:
             raise SprintError("an active sprint's start date cannot be after today")
@@ -613,7 +616,7 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
 
     sprint.update(changes)
     transitioned_to = None
-    if dates_changed and sprint["status"] == "planned" and start <= today < end:
+    if dates_changed and sprint["status"] == "planned" and start <= today <= end:
         other = _active(data, exclude=sprint["number"])
         if other:
             raise SprintError(
@@ -662,7 +665,7 @@ def cmd_status(args: argparse.Namespace, data: dict) -> dict:
     if sprint["status"] == "planned":
         result["days_until_start"] = (start - today).days
     elif sprint["status"] == "active":
-        result["days_remaining"] = (end - today).days
+        result["days_remaining"] = sprint_window.days_remaining(end, today)
     return result
 
 
@@ -680,7 +683,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
         if sprint["status"] != "active":
             continue
         end = _date(sprint["end_date"], "end_date")
-        if end <= today:
+        if sprint_window.is_complete(end, today):
             sprint["status"] = "completed"
             sprint["ended_at"] = now
             sprint["updated_at"] = now
@@ -702,7 +705,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
             continue
         start = _date(sprint["start_date"], "start_date")
         end = _date(sprint["end_date"], "end_date")
-        if end <= today:
+        if sprint_window.is_complete(end, today):
             anomalies.append(
                 {
                     "number": sprint["number"],
@@ -751,9 +754,8 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
             continue
 
         old_end = _date(old["end_date"], "end_date")
-        new_start = old_end
-        new_end = new_start + timedelta(days=ROLLOVER_DAYS)
-        if new_end <= today:
+        new_start, new_end = sprint_window.rollover(old_end, ROLLOVER_DAYS)
+        if today > new_end:
             anomalies.append(
                 {
                     "number": old["number"],
@@ -771,7 +773,7 @@ def cmd_tick(args: argparse.Namespace, data: dict) -> dict:
         existing_names = {sprint["name"] for sprint in data["sprints"]}
         new_number = _next_number(data)
         new_name = _increment_name(old["name"], new_number, existing_names)
-        new_status = "active" if new_start <= today < new_end else "planned"
+        new_status = "active" if new_start <= today <= new_end else "planned"
         new_sprint = {
             "number": new_number,
             "name": new_name,

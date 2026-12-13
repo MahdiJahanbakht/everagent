@@ -106,7 +106,7 @@ class CloseSnapshotTest(SnapshotCase):
         self.write_registry(
             [
                 self.sprint(
-                    11, OLD, "2026-11-21", "2026-12-03", status="active", jira_sprint_id="7"
+                    11, OLD, "2026-11-21", "2026-12-02", status="active", jira_sprint_id="7"
                 )
             ]
         )

@@ -2622,7 +2622,7 @@ def _gitlab_merged_counts(
             ]
         for item in items:
             merged = _merged_on(item.get("merged_at"), zone)
-            if merged is None or not (start <= merged < end):
+            if merged is None or not (start <= merged <= end):
                 continue
             author = item.get("author")
             login = author.get("username") if isinstance(author, Mapping) else None

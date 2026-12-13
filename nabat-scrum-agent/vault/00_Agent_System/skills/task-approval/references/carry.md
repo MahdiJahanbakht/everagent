@@ -1,9 +1,9 @@
 # Carry-over review
 
 **Opening.** `carry open` opens the **closing** sprint's review at 09:00 sprint
-time on the second-to-last working day inside `[start, end)`. The reply deadline
-is 17:00 on the last working day and the decision deadline is the 00:05 end-date
-tick; only team holidays move the schedule. A sprint with one working day opens
+time on the second-to-last working day inside `[start, end]`. The reply deadline
+is 17:00 on the last working day and the decision deadline is the 00:05 tick on
+the day after the end date; only team holidays move the schedule. A sprint with one working day opens
 and closes the reply on that same day; a zero-working-day sprint records
 `zero_workdays` and opens nothing. Calling `carry open` again is idempotent: it
 never reopens, never resends, and only refreshes the unclarified list. Before the

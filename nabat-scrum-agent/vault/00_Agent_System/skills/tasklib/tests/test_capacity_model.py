@@ -54,14 +54,14 @@ class ShapeTableTest(unittest.TestCase):
         self.assertEqual(counts["blocked_hours"], workdays * 9 - expected)
 
     def test_standard_ten_working_days_yields_81(self):
-        result = compute("2026-12-05", "2026-12-19")
+        result = compute("2026-12-05", "2026-12-18")
         self.assertCapacity(result, 81, 10)
         self.assertEqual(result.snapshot["calendar"]["ceremony_dates"], ["2026-12-05"])
         self.assertEqual(result.status, "computed")
         self.assertEqual(result.errors, [])
 
-    def test_live_seven_day_sprint_yields_27(self):
-        result = compute("2026-12-01", "2026-12-07")
+    def test_live_six_day_sprint_yields_27(self):
+        result = compute("2026-12-01", "2026-12-06")
         self.assertCapacity(result, 27, 4)
 
     def test_seven_day_sat_to_fri_yields_36(self):
@@ -69,20 +69,20 @@ class ShapeTableTest(unittest.TestCase):
         self.assertCapacity(result, 36, 5)
 
     def test_ten_calendar_days_yields_63(self):
-        result = compute("2026-12-05", "2026-12-15")
+        result = compute("2026-12-05", "2026-12-14")
         self.assertCapacity(result, 63, 8)
 
     def test_twenty_one_calendar_days_yields_126(self):
-        result = compute("2026-12-05", "2026-12-26")
+        result = compute("2026-12-05", "2026-12-25")
         self.assertCapacity(result, 126, 15)
 
     def test_zero_workdays_yields_zero_with_a_warning(self):
-        result = compute("2026-12-03", "2026-12-05")
+        result = compute("2026-12-03", "2026-12-04")
         self.assertCapacity(result, 0, 0)
         self.assertIn("zero_capacity", result.warnings)
 
     def test_one_workday_is_consumed_by_the_ceremony(self):
-        result = compute("2026-12-05", "2026-12-06")
+        result = compute("2026-12-05", "2026-12-05")
         self.assertCapacity(result, 0, 1)
         self.assertIn("ceremony_exceeds_workdays", result.warnings)
         self.assertEqual(result.snapshot["counts"]["ceremony_days_used"], 1)
@@ -91,7 +91,7 @@ class ShapeTableTest(unittest.TestCase):
 class RoundingTest(unittest.TestCase):
     def test_capacity_and_planned_are_rounded_to_half_hours(self):
         tasks = [{"state": "ready", "hours_needed": 4.5}]
-        result = compute("2026-12-05", "2026-12-19", tasks=tasks)
+        result = compute("2026-12-05", "2026-12-18", tasks=tasks)
         self.assertEqual(result.snapshot["planned"]["hours"], 4.5)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 81)
 
@@ -106,12 +106,12 @@ class RoundingTest(unittest.TestCase):
                 {"date": "2026-12-09", "hours": 9},
             ],
         )
-        result = compute("2026-12-05", "2026-12-19", calendar=calendar, tasks=tasks)
+        result = compute("2026-12-05", "2026-12-18", calendar=calendar, tasks=tasks)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 54)
         self.assertEqual(result.snapshot["planned"]["utilization_pct"], 100.0)
 
     def test_utilization_is_null_when_capacity_is_zero(self):
-        result = compute("2026-12-03", "2026-12-05")
+        result = compute("2026-12-03", "2026-12-04")
         self.assertIsNone(result.snapshot["planned"]["utilization_pct"])
 
 
@@ -121,7 +121,7 @@ class PerDateRuleTest(unittest.TestCase):
             {"date": "2026-12-06", "hours": 9, "kind": "full"},
             {"date": "2026-12-07", "hours": 4.5, "kind": "partial"},
         ]
-        result = compute("2026-12-05", "2026-12-19", declarations=declarations)
+        result = compute("2026-12-05", "2026-12-18", declarations=declarations)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 67.5)
         self.assertEqual(result.snapshot["counts"]["full_off_days"], 1)
         self.assertEqual(result.snapshot["counts"]["partial_off_hours"], 4.5)
@@ -129,25 +129,25 @@ class PerDateRuleTest(unittest.TestCase):
     def test_team_holiday_and_personal_off_cap_at_nine_hours(self):
         declarations = [{"date": "2026-12-06", "hours": 9, "kind": "full"}]
         calendar = capacity.CalendarInput(team_holidays=[{"date": "2026-12-06", "hours": 9}])
-        result = compute("2026-12-05", "2026-12-19", calendar=calendar, declarations=declarations)
+        result = compute("2026-12-05", "2026-12-18", calendar=calendar, declarations=declarations)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
         self.assertEqual(result.snapshot["counts"]["full_off_days"], 1)
 
     def test_a_partial_holiday_and_partial_declaration_sum(self):
         declarations = [{"date": "2026-12-06", "hours": 3}]
         calendar = capacity.CalendarInput(team_holidays=[{"date": "2026-12-06", "hours": 4.5}])
-        result = compute("2026-12-05", "2026-12-19", calendar=calendar, declarations=declarations)
+        result = compute("2026-12-05", "2026-12-18", calendar=calendar, declarations=declarations)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 73.5)
 
     def test_a_ceremony_on_a_personal_off_day_is_subtracted_once(self):
         declarations = [{"date": "2026-12-05", "hours": 9, "kind": "full"}]
-        result = compute("2026-12-05", "2026-12-19", declarations=declarations)
+        result = compute("2026-12-05", "2026-12-18", declarations=declarations)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 81)
         self.assertEqual(result.snapshot["counts"]["full_off_days"], 1)
 
     def test_ceremony_skips_a_team_holiday(self):
         calendar = capacity.CalendarInput(team_holidays=[{"date": "2026-12-05", "hours": 9}])
-        result = compute("2026-12-05", "2026-12-19", calendar=calendar)
+        result = compute("2026-12-05", "2026-12-18", calendar=calendar)
         self.assertEqual(result.snapshot["calendar"]["ceremony_dates"], ["2026-12-06"])
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
 
@@ -156,7 +156,7 @@ class DeclarationValidationTest(unittest.TestCase):
     def test_a_declaration_outside_the_window_is_ignored_with_a_warning(self):
         result = compute(
             "2026-12-05",
-            "2026-12-19",
+            "2026-12-18",
             declarations=[{"date": "2026-12-20", "hours": 9}],
         )
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 81)
@@ -166,7 +166,7 @@ class DeclarationValidationTest(unittest.TestCase):
     def test_a_declaration_on_a_non_working_day_is_ignored_with_a_warning(self):
         result = compute(
             "2026-12-05",
-            "2026-12-19",
+            "2026-12-18",
             declarations=[{"date": "2026-12-10", "hours": 9}],
         )
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 81)
@@ -177,7 +177,7 @@ class DeclarationValidationTest(unittest.TestCase):
             {"date": "2026-12-06", "hours": 4.5},
             {"date": "2026-12-06", "hours": 4.5},
         ]
-        result = compute("2026-12-05", "2026-12-19", declarations=declarations)
+        result = compute("2026-12-05", "2026-12-18", declarations=declarations)
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
         self.assertIn("duplicate_declaration", result.warnings)
 
@@ -189,7 +189,7 @@ class DeclarationValidationTest(unittest.TestCase):
             {"date": "2026-12-06", "hours": "four"},
         ):
             with self.assertRaises(capacity.CapacityError) as caught:
-                compute("2026-12-05", "2026-12-19", declarations=[bad])
+                compute("2026-12-05", "2026-12-18", declarations=[bad])
             self.assertEqual(caught.exception.code, "INVALID_DECLARATION", bad)
             # The developer typed it, so the refusal is Persian speech.
             self.assertIn("؛", str(caught.exception), bad)
@@ -207,7 +207,7 @@ class DeclarationValidationTest(unittest.TestCase):
 
     def test_hours_per_day_is_a_range_not_a_fixed_nine(self):
         result = capacity.compute_capacity(
-            sprint=window("2026-12-05", "2026-12-19"),
+            sprint=window("2026-12-05", "2026-12-18"),
             config=capacity.CapacityConfig(hours_per_day=8),
             calendar=capacity.CalendarInput(),
             declarations=[],
@@ -216,7 +216,7 @@ class DeclarationValidationTest(unittest.TestCase):
         self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.compute_capacity(
-                sprint=window("2026-12-05", "2026-12-19"),
+                sprint=window("2026-12-05", "2026-12-18"),
                 config=capacity.CapacityConfig(hours_per_day=25),
                 calendar=capacity.CalendarInput(),
                 declarations=[],
@@ -229,7 +229,7 @@ class DeclarationValidationTest(unittest.TestCase):
         # day may not exceed it, so a shipped config can never claim more
         # estimate hours than a capacity day offers.
         result = capacity.compute_capacity(
-            sprint=window("2026-12-05", "2026-12-19"),
+            sprint=window("2026-12-05", "2026-12-18"),
             config=capacity.CapacityConfig(),
             calendar=capacity.CalendarInput(),
             declarations=[],
@@ -240,7 +240,7 @@ class DeclarationValidationTest(unittest.TestCase):
         )
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.compute_capacity(
-                sprint=window("2026-12-05", "2026-12-19"),
+                sprint=window("2026-12-05", "2026-12-18"),
                 config=capacity.CapacityConfig(estimate_hours_per_day=10),
                 calendar=capacity.CalendarInput(),
                 declarations=[],
@@ -252,7 +252,7 @@ class DeclarationValidationTest(unittest.TestCase):
 class PayloadTest(unittest.TestCase):
     def test_the_plan_version_payload_has_the_material_inputs_only(self):
         tasks = [{"state": "ready", "hours_needed": 6}]
-        result = compute("2026-12-05", "2026-12-19", tasks=tasks)
+        result = compute("2026-12-05", "2026-12-18", tasks=tasks)
         payload = result.plan_version_payload
         self.assertEqual(
             set(payload),
@@ -270,7 +270,7 @@ class PayloadTest(unittest.TestCase):
 
     def test_overload_gap_and_zero_capacity_with_tasks(self):
         tasks = [{"state": "ready", "hours_needed": 6}]
-        result = compute("2026-12-03", "2026-12-05", tasks=tasks)
+        result = compute("2026-12-03", "2026-12-04", tasks=tasks)
         self.assertEqual(result.snapshot["planned"]["overload"], True)
         self.assertEqual(result.snapshot["planned"]["gap_hours"], 6)
         self.assertIn("zero_capacity", result.warnings)

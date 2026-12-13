@@ -44,7 +44,7 @@ python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint_state.py
   --timezone <config sprint.timezone>
 ```
 
-Show number, name, method, status, `start → end`, goal, and `days_until_start` or `days_remaining` from the JSON. For a completed sprint, show `ended_at` as well. Remember that `end_date` is the close date: the sprint is completed at 00:05 on that date.
+Show number, name, method, status, `start → end`, goal, and `days_until_start` or `days_remaining` from the JSON (days remaining includes today). For a completed sprint, show `ended_at` as well. Remember that `end_date` is the last day: the sprint is completed by the 00:05 tick on the following day.
 
 **Current sprint:** run `list`, find the sprint with `status == "active"`, and show it. If none is active, show the next planned sprint (earliest `start_date`).
 

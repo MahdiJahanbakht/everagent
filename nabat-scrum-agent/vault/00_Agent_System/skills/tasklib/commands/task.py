@@ -1133,7 +1133,7 @@ def assign(
     timezone_name = configfile.sprint_timezone_name(vault, None, config_file)
     now = _moment(now_value, timezone_name)
 
-    if str(sprint_ref.get("status") or "").lower() == "completed" or now.date() >= sprint_ref["end_date"]:
+    if str(sprint_ref.get("status") or "").lower() == "completed" or now.date() > sprint_ref["end_date"]:
         raise TaskError(
             language.failure(
                 f"اسپرینت `{sprint_name}` بسته شده است",

@@ -66,7 +66,7 @@ Extract exactly:
 - **Sprint Name** (non-empty; used as the folder name and the Jira sprint name)
 - **Sprint Goal** (non-empty)
 - **Sprint Method** (`Scrum` or `Kanban`; default `Scrum` when omitted)
-- **Start Date** and **End Date** (valid dates; the end date is the close date)
+- **Start Date** and **End Date** (valid dates; the end date is the last day, inclusive)
 
 Do **not** parse task blocks, task fields, capacity tables, or estimates. If the
 message contains a `## Tasks` section or block-shaped task content and the
@@ -90,7 +90,7 @@ and is retired by **BL-005**; do not extend it.
 Check only the registration metadata:
 
 1. Name and goal are non-empty.
-2. Start and end dates are valid, and the end date is after the start date.
+2. Start and end dates are valid, and the end date is on or after the start date.
 3. The method is `Scrum` or `Kanban`.
 4. If `01_Sprints/<Sprint_Name>/` already exists, allow it only when the
    registry has a sprint with the same name and `origin: auto-rollover`; that

@@ -60,7 +60,7 @@ def draft(tasks=None, *, declarations=(), consent=None, **overrides):
             name="Sprint-12",
             number=12,
             start_date=date(2026, 12, 5),
-            end_date=date(2026, 12, 19),
+            end_date=date(2026, 12, 18),
             timezone="Asia/Tehran",
             method="scrum",
         ),

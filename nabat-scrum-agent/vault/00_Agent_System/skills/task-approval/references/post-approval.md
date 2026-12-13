@@ -32,8 +32,7 @@ without a second edit or cancel.
 still applies. The write trigger that consumes the flag belongs to the writer
 ticket, not this skill. Before the start, the same decision is not late.
 
-**Close-time expiry.** `review expire` is scheduler-owned. At or after the
-sprint end date it cancels every undecided batch task — primary, supplemental,
+**Close-time expiry.** `review expire` is scheduler-owned. After the sprint end date (from 00:05 the next day) it cancels every undecided batch task — primary, supplemental,
 or ad-hoc — with `consent_expired`, closes the batch as `expired`, audits the
 expiry, writes no Jira task, and carries nothing. An undecided ad-hoc task is
 never written at close and never carried. It is idempotent: a second run

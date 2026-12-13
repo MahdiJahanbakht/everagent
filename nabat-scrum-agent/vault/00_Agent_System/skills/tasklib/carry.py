@@ -210,10 +210,10 @@ def working_days_in_window(
     workdays: Sequence[str],
     holidays: Iterable[date] = (),
 ) -> list[date]:
-    """The working days in ``[start, end)``; a team holiday is not one."""
+    """The working days in ``[start, end]``; a team holiday is not one."""
     days: list[date] = []
     current = start
-    while current < end:
+    while current <= end:
         if calendar.is_working_day(current, workdays=workdays, holidays=holidays):
             days.append(current)
         current += timedelta(days=1)
@@ -238,7 +238,10 @@ def sprint_schedule(
             start_date, end_date, workdays=workdays, holidays=holidays
         )
     )
-    close_tick = datetime.combine(end_date, CLOSE_TICK_TIME, tzinfo=timezone)
+    # The sprint owns the whole end date; it closes at 00:05 the next morning.
+    close_tick = datetime.combine(
+        end_date + timedelta(days=1), CLOSE_TICK_TIME, tzinfo=timezone
+    )
     if not days:
         return Schedule(
             working_days=(),

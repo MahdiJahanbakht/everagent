@@ -443,7 +443,7 @@ class AssignmentTest(ManagerAssignedHarness):
 
 
 class AssignmentExpiryTest(ManagerAssignedHarness):
-    def expire(self, now=f"{END}T09:00:00+03:30"):
+    def expire(self, now="2026-12-11T09:00:00+03:30"):
         return self.vault_cli(
             "review", "expire", "--sprint", SPRINT, "--now", now, env=self.env()
         )
@@ -476,7 +476,7 @@ class AssignmentExpiryTest(ManagerAssignedHarness):
             ]["detail"],
         )
 
-        after = self.payload(self.expire(f"{END}T10:00:00+03:30"), 0)
+        after = self.payload(self.expire("2026-12-11T10:00:00+03:30"), 0)
         self.assertEqual(after["data"]["tasks"], [])
         self.assertEqual(self.metadata()["revision"], revision + 1)
 

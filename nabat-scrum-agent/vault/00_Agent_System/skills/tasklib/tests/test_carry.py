@@ -30,18 +30,18 @@ ADMIN = "alice.admin"
 SPRINT = "Sprint-11"
 MANAGEMENT_CHANNEL = "channel-management"
 
-# Sat–Wed workweek, Asia/Tehran. ``end_date`` is exclusive.
+# Sat–Wed workweek, Asia/Tehran. ``end_date`` is inclusive (the last day).
 TEN_START, TEN_END = "2026-11-21", "2026-12-03"
 TEN_OPEN = "2026-12-01T09:00:00+03:30"
 TEN_REPLY_DEADLINE = "2026-12-02T17:00:00+03:30"
 TEN_DECISION_OPEN = "2026-12-02T09:00:00+03:30"
-TEN_CLOSE_TICK = "2026-12-03T00:05:00+03:30"
+TEN_CLOSE_TICK = "2026-12-04T00:05:00+03:30"
 
-SEVEN_START, SEVEN_END = "2026-11-21", "2026-11-28"
+SEVEN_START, SEVEN_END = "2026-11-21", "2026-11-27"
 SEVEN_OPEN = "2026-11-24T09:00:00+03:30"
 SEVEN_REPLY_DEADLINE = "2026-11-25T17:00:00+03:30"
 
-ONE_START, ONE_END = "2026-11-21", "2026-11-22"
+ONE_START, ONE_END = "2026-11-21", "2026-11-21"
 
 
 class CarryHarness(CliTestCase):

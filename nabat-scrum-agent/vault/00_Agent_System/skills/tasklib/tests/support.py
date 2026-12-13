@@ -212,7 +212,7 @@ class CliTestCase(unittest.TestCase):
                     "name": "Sprint-12",
                     "goal": "Ship the draft artifact",
                     "start_date": "2026-12-05",
-                    "end_date": "2026-12-16",
+                    "end_date": "2026-12-15",
                     "status": "planned",
                     "method": "scrum",
                 }

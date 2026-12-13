@@ -4617,7 +4617,7 @@ def expire(
         return envelope.ok(
             f"{sprint_name} تأیید تصمیم‌نشده‌ای برای انقضا ندارد", data=data
         )
-    if moment.date() < context["end_date"]:
+    if moment.date() <= context["end_date"]:
         data["skipped"] = "before_close"
         return envelope.ok(
             f"{sprint_name} هنوز به پایان نرسیده؛ هیچ تأییدی منقضی نشد", data=data

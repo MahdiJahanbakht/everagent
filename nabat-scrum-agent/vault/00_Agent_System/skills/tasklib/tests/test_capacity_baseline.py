@@ -27,7 +27,7 @@ class BaselineTest(CliTestCase):
                     "name": SPRINT,
                     "goal": "Baseline pin",
                     "start_date": "2026-12-05",
-                    "end_date": "2026-12-19",
+                    "end_date": "2026-12-18",
                     "status": "active",
                     "method": "scrum",
                 }

@@ -689,7 +689,7 @@ def _escalate_overdue(
     that nobody answered must stop looking like it is still waiting. A closed
     sprint is handled by ``request status`` (sprint_closed), so it is skipped.
     """
-    if now.date() >= context["end_date"]:
+    if now.date() > context["end_date"]:
         return []
     escalated: list[dict[str, Any]] = []
     for creator in sorted(drafts):

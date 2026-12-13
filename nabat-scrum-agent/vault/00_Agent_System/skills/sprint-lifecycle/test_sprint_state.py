@@ -168,32 +168,25 @@ class SprintStateTest(unittest.TestCase):
             "--today",
             "2026-01-10",
         )
-        self.assertIn("after today", error)
+        self.assertIn("today or later", error)
         self.assertFalse(self.registry.exists())
 
-    def test_create_rejects_same_day_window(self):
-        error = self.fail_cli(
-            "create",
-            "--start",
-            "2026-01-05",
-            "--end",
-            "2026-01-05",
-            "--today",
-            "2026-01-01",
+    def test_create_accepts_same_day_window(self):
+        created = self.create(
+            start="2026-01-05",
+            end="2026-01-05",
+            today="2026-01-05",
         )
-        self.assertIn("after --start", error)
+        self.assertEqual(created["sprint"]["status"], "active")
+        self.assertEqual(created["sprint"]["start_date"], "2026-01-05")
 
-    def test_create_rejects_end_today(self):
-        error = self.fail_cli(
-            "create",
-            "--start",
-            "2026-01-01",
-            "--end",
-            "2026-01-05",
-            "--today",
-            "2026-01-05",
+    def test_create_accepts_end_today(self):
+        created = self.create(
+            start="2026-01-01",
+            end="2026-01-05",
+            today="2026-01-05",
         )
-        self.assertIn("after today", error)
+        self.assertEqual(created["sprint"]["status"], "active")
 
     def test_create_rejects_overlapping_non_completed_sprint(self):
         self.create(start="2026-01-05", end="2026-01-18")
@@ -211,7 +204,7 @@ class SprintStateTest(unittest.TestCase):
 
     def test_adjacent_sprints_are_allowed(self):
         self.create(start="2026-01-05", end="2026-01-18")
-        second = self.create(start="2026-01-18", end="2026-01-25")
+        second = self.create(start="2026-01-19", end="2026-01-25")
         self.assertEqual(second["sprint"]["number"], 2)
 
     def test_create_rejects_second_active_sprint(self):
@@ -272,10 +265,10 @@ class SprintStateTest(unittest.TestCase):
             self.load()["sprints"][0]["capacity_baseline"]["hours_per_day"], 9
         )
 
-    def test_start_on_end_date_is_rejected(self):
+    def test_start_on_end_date_is_allowed(self):
         self.create(start="2026-01-05", end="2026-01-18")
-        error = self.fail_cli("start", "--number", "1", "--today", "2026-01-18")
-        self.assertIn("window ends on 2026-01-18", error)
+        started = self.ok("start", "--number", "1", "--today", "2026-01-18")
+        self.assertEqual(started["sprint"]["status"], "active")
 
     def test_end_completes_active_sprint(self):
         self.create(start="2026-01-05", end="2026-01-18", today="2026-01-06")
@@ -356,30 +349,30 @@ class SprintStateTest(unittest.TestCase):
         before_end = self.ok("tick", "--today", "2026-01-17")
         self.assertEqual(before_end["transitions"], [])
 
-        ended = self.ok("tick", "--today", "2026-01-18")
+        ended = self.ok("tick", "--today", "2026-01-19")
         self.assertEqual(ended["transitions"][0]["to"], "completed")
         self.assertEqual(ended["pending_announcements"][0]["event"], "end")
 
         self.ok("mark-announced", "--number", "1", "--event", "end")
         self.ok("mark-announced", "--number", "2", "--event", "start")
-        last = self.ok("tick", "--today", "2026-01-18")
+        last = self.ok("tick", "--today", "2026-01-19")
         self.assertEqual(last["pending_announcements"], [])
 
-    def test_tick_completes_on_end_date(self):
+    def test_tick_completes_the_day_after_end_date(self):
         self.create(start="2026-01-05", end="2026-01-18")
         started = self.ok("tick", "--today", "2026-01-05")
         self.assertEqual(started["transitions"][0]["to"], "active")
 
-        before_end = self.ok("tick", "--today", "2026-01-17")
-        self.assertEqual(before_end["transitions"], [])
+        on_end = self.ok("tick", "--today", "2026-01-18")
+        self.assertEqual(on_end["transitions"], [])
 
-        ended = self.ok("tick", "--today", "2026-01-18")
-        self.assertEqual(ended["transitions"][0]["to"], "completed")
-        self.assertEqual(ended["today"], "2026-01-18")
+        after_end = self.ok("tick", "--today", "2026-01-19")
+        self.assertEqual(after_end["transitions"][0]["to"], "completed")
+        self.assertEqual(after_end["today"], "2026-01-19")
 
     def test_tick_reports_missed_window_without_guessing_status(self):
         self.create(start="2026-01-05", end="2026-01-18")
-        result = self.ok("tick", "--today", "2026-01-18")
+        result = self.ok("tick", "--today", "2026-01-19")
         self.assertEqual(result["transitions"], [])
         self.assertEqual(result["anomalies"][0]["type"], "missed_window")
         self.assertEqual(self.load()["sprints"][0]["status"], "planned")
@@ -395,7 +388,7 @@ class SprintStateTest(unittest.TestCase):
     def test_status_reports_days_remaining(self):
         self.create(start="2026-01-05", end="2026-01-18", today="2026-01-06")
         status = self.ok("status", "--number", "1", "--today", "2026-01-10")
-        self.assertEqual(status["days_remaining"], 8)
+        self.assertEqual(status["days_remaining"], 9)
 
     def test_tick_auto_rollover_carries_unfinished_tasks(self):
         self.create(start="2026-01-05", end="2026-01-19", today="2026-01-01")
@@ -408,7 +401,7 @@ class SprintStateTest(unittest.TestCase):
             ],
         )
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
 
         self.assertEqual(len(result["rollovers"]), 1)
         rollover = result["rollovers"][0]
@@ -416,7 +409,7 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(rollover["new"]["number"], 2)
         self.assertEqual(rollover["new"]["name"], "Sprint-2")
         self.assertEqual(rollover["new"]["method"], "scrum")
-        self.assertEqual(rollover["new"]["start_date"], "2026-01-19")
+        self.assertEqual(rollover["new"]["start_date"], "2026-01-20")
         self.assertEqual(rollover["new"]["end_date"], "2026-02-02")
         self.assertEqual(rollover["new"]["status"], "active")
         self.assertEqual(rollover["carried_task_keys"], ["PROJ-1", "PROJ-3"])
@@ -432,14 +425,14 @@ class SprintStateTest(unittest.TestCase):
             (self.sprint_root / "Sprint-2" / "01_Daily_Clarifications.md").exists()
         )
 
-        again = self.ok("tick", "--today", "2026-01-20")
+        again = self.ok("tick", "--today", "2026-01-21")
         self.assertEqual(again["rollovers"], [])
         self.assertEqual(len(self.load()["sprints"]), 2)
 
     def test_rollover_inherits_kanban_method(self):
         self.create(start="2026-01-05", end="2026-01-19", method="kanban")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
 
         self.assertEqual(result["rollovers"][0]["new"]["method"], "kanban")
         self.assertEqual(result["pending_jira_migrations"], [])
@@ -447,7 +440,7 @@ class SprintStateTest(unittest.TestCase):
     def test_switching_scrum_rollover_to_kanban_skips_jira(self):
         self.create(start="2026-01-05", end="2026-01-19")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(result["pending_jira_migrations"][0]["number"], 2)
 
         self.ok(
@@ -457,16 +450,16 @@ class SprintStateTest(unittest.TestCase):
             "--method",
             "kanban",
             "--today",
-            "2026-01-19",
+            "2026-01-20",
         )
-        after = self.ok("tick", "--today", "2026-01-19")
+        after = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(after["pending_jira_migrations"], [])
 
     def test_rollover_is_skipped_when_next_sprint_exists(self):
         self.create(start="2026-01-05", end="2026-01-19")
-        self.create(start="2026-01-19", end="2026-02-02")
+        self.create(start="2026-01-20", end="2026-02-02")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
 
         self.assertEqual(result["rollovers"], [])
         statuses = {s["number"]: s["status"] for s in self.load()["sprints"]}
@@ -476,13 +469,13 @@ class SprintStateTest(unittest.TestCase):
     def test_rollover_name_increments_trailing_number(self):
         self.create(start="2026-01-05", end="2026-01-19", name="Sprint-09")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(result["rollovers"][0]["new"]["name"], "Sprint-10")
 
     def test_rollover_name_falls_back_for_custom_name(self):
         self.create(start="2026-01-05", end="2026-01-19", name="Auth Hardening")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(result["rollovers"][0]["new"]["name"], "Auth Hardening-2")
 
     def test_rollover_is_skipped_when_rollover_window_has_passed(self):
@@ -530,11 +523,11 @@ class SprintStateTest(unittest.TestCase):
     def test_attach_jira_clears_pending_migration(self):
         self.create(start="2026-01-05", end="2026-01-19")
         self.ok("tick", "--today", "2026-01-05")
-        result = self.ok("tick", "--today", "2026-01-19")
+        result = self.ok("tick", "--today", "2026-01-20")
         self.assertEqual(result["pending_jira_migrations"][0]["number"], 2)
 
         self.ok("attach-jira", "--number", "2", "--sprint-id", "10002")
-        again = self.ok("tick", "--today", "2026-01-20")
+        again = self.ok("tick", "--today", "2026-01-21")
         self.assertEqual(again["pending_jira_migrations"], [])
 
     def test_unknown_sprint_is_an_error(self):

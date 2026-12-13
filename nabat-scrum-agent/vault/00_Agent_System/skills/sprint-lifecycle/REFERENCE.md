@@ -32,7 +32,7 @@ sprints:
 
 **Fields.** `number` is sequential and never reused. `name` defaults to `Sprint-<number>`. `method` is `scrum` (default) or `kanban`. `start_date` and `end_date` are calendar dates (`YYYY-MM-DD`). `status` moves only `planned → active → completed`. `announcements` records whether the team channel has seen the start/end post; a false value makes the next tick retry. `origin`, `carried_from`, and `carried_task_keys` describe an automatic rollover. `jira_sprint_id` stores the Jira sprint attached to any scrum sprint, whether it came from a manual create/start or an automatic rollover.
 
-**Date semantics.** `end_date` is the close date, not the last active day. A sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`; a sprint that starts and ends on the same date is invalid. Adjacent sprints are allowed: one may start on the day another closes.
+**Date semantics.** `start_date` and `end_date` are inclusive calendar days: the sprint is live from 00:05 on `start_date` through the end of `end_date`, and the 00:05 tick on the following day completes it. `end_date` may equal `start_date` (a one-day sprint). Adjacent sprints never share a day: one may start the day after another ends, so a two-week sprint runs Tuesday → Monday.
 
 ## Helper
 
@@ -47,8 +47,8 @@ Common options:
 
 | Command | Purpose |
 |---|---|
-| `create --start DATE --end DATE [--name TEXT] [--goal TEXT] [--method scrum\|kanban]` | Allocate the next number and create a sprint. `--method` defaults to `scrum`. Active immediately when `start_date ≤ today < end_date`. |
-| `start --number N` | Start a planned sprint that is due (`start_date ≤ today < end_date`). |
+| `create --start DATE --end DATE [--name TEXT] [--goal TEXT] [--method scrum\|kanban]` | Allocate the next number and create a sprint. `--method` defaults to `scrum`. Active immediately when `start_date ≤ today ≤ end_date`. |
+| `start --number N` | Start a planned sprint that is due (`start_date ≤ today ≤ end_date`). |
 | `end --number N` | Complete an active sprint now. |
 | `update --number N [--name TEXT] [--goal TEXT] [--method scrum\|kanban] [--start DATE] [--end DATE]` | Change admin-editable properties. Method changes are refused after a Jira sprint is attached or after completion. |
 | `list` | Every sprint, plus `next_number`. |
@@ -107,24 +107,24 @@ no reminders.
 
 **Validation** (enforced by the helper):
 
-- `end_date` is after `start_date`; a same-day sprint is invalid.
-- A new sprint's end date must be after today; a past-only window is rejected.
-- No overlap with a non-completed sprint. Intervals are half-open (`[start, end)`), so adjacent sprints are allowed.
+- `end_date` is on or after `start_date`; a one-day sprint is valid.
+- A new sprint's end date must be today or later; a past-only window is rejected.
+- No overlap with a non-completed sprint. Windows are inclusive (`[start, end]`), so adjacent sprints must not share a day.
 - At most one active sprint.
-- An active sprint cannot be given an end date on or before today; use `end`.
+- An active sprint cannot be given an end date before today; use `end`.
 - Completed sprint dates are historical; their name/goal can still be edited.
-- A planned sprint's end date must be after today.
+- A planned sprint's end date must be today or later.
 - A planned sprint is activated by `update` when the new dates make it due.
 
 **Status rules:**
 
 | From | To | Trigger |
 |---|---|---|
-| planned | active | `tick` when `start_date ≤ today < end_date`, or `start`, or an `update` that makes it due |
-| active | completed | `tick` when `today ≥ end_date`, or `end` |
+| planned | active | `tick` when `start_date ≤ today ≤ end_date`, or `start`, or an `update` that makes it due |
+| active | completed | `tick` when `today > end_date`, or `end` |
 | completed | — | terminal |
 
-A planned sprint whose window ended (`end_date ≤ today`) while the agent was down is reported by `tick` as a `missed_window` anomaly; it is not guessed into a status.
+A planned sprint whose window ended (`today > end_date`) while the agent was down is reported by `tick` as a `missed_window` anomaly; it is not guessed into a status.
 
 ## Scrum vs Kanban
 
@@ -161,9 +161,9 @@ The next tick retries `pending_jira_migrations` after access is fixed. A board-r
 
 ## Rollover
 
-When the tick completes an active sprint on its end date and **no other non-completed sprint exists**, it creates a 14-day successor automatically:
+When the tick completes an active sprint (**00:05 on the day after its `end_date`**) and no other non-completed sprint exists, it creates a 14-day successor automatically:
 
-- `start_date` = the closed sprint's `end_date`; `end_date` = start + 14 days.
+- `start_date` = the closed sprint's `end_date` + 1 day; `end_date` = start + 13 days. Both ends are inclusive, so a two-week sprint runs Tuesday → Monday and the next one starts the following Tuesday.
 - `name` increments the trailing number (`Sprint-09` → `Sprint-10`). With no trailing number it appends `-<new_number>` (for example `Auth Hardening-2`), with a unique fallback.
 - The sprint is `active` because its start date has arrived.
 - `goal` is empty for the admin to fill.
@@ -172,7 +172,7 @@ When the tick completes an active sprint on its end date and **no other non-comp
 - The new record stores `origin: auto-rollover`, `carried_from`, and `carried_task_keys`. `pending_jira_migrations` tells the skill to create the Jira sprint, move the carried issue keys, start it, close the previous Jira sprint when known, and store the new `jira_sprint_id` with `attach-jira`.
 - The team channel and admins are notified.
 
-No rollover happens if another planned or active sprint already exists. If the rollover window has also passed (`today ≥ old_end + 14`), the tick reports `rollover_window_missed` and leaves the decision to the admin. A manual `end` does not trigger rollover; only the automatic end-date tick does.
+No rollover happens if another planned or active sprint already exists. If the rollover window has also passed (`today > old_end + 14`), the tick reports `rollover_window_missed` and leaves the decision to the admin. A manual `end` does not trigger rollover; only the automatic end-date tick does.
 
 ## Tick output
 

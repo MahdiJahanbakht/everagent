@@ -27,7 +27,7 @@ TEAM_CHANNEL = "channel-team"
 
 OLD = "Sprint-11"
 NEW = "Sprint-12"
-OLD_START, OLD_END = "2026-11-21", "2026-12-03"
+OLD_START, OLD_END = "2026-11-21", "2026-12-02"
 NEW_START, NEW_END = "2026-12-03", "2026-12-14"
 TICK = "2026-12-03T00:05:00+03:30"
 
@@ -1360,7 +1360,9 @@ class RolloverTickTest(TickHarness):
 
         rollover = payload["data"]["registry"]["rollovers"][0]
         self.assertEqual(rollover["new"]["origin"], "auto-rollover")
-        self.assertEqual(rollover["new"]["start_date"], OLD_END)
+        # The successor starts the day after the last day and runs 14 days.
+        self.assertEqual(rollover["new"]["start_date"], "2026-12-03")
+        self.assertEqual(rollover["new"]["end_date"], "2026-12-16")
         self.assertEqual(rollover["new"]["status"], "active")
         new = self.registry_sprint(rollover["new"]["name"])
         self.assertEqual(new["status"], "active")

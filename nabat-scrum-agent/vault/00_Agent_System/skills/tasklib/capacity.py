@@ -545,7 +545,7 @@ def _team_holidays(
             field_name="team_holidays.hours",
             maximum=day_hours,
         )
-        if not (start <= holiday < end) or _weekday_name(holiday) not in workday_names:
+        if not (start <= holiday <= end) or _weekday_name(holiday) not in workday_names:
             warnings.add(
                 "team_holiday_on_non_working_day",
                 f"تعطیلی تیمی {holiday.isoformat()} بیرون از بازه اسپرینت یا در روز غیرکاری است؛ نادیده گرفته شد",
@@ -585,7 +585,7 @@ def team_off_totals(
         if not isinstance(entry, Mapping):
             continue
         day = parse_date(entry.get("date"), code="INVALID_CALENDAR", field_name="team_holidays.date")
-        if start is not None and end is not None and not (start <= day < end):
+        if start is not None and end is not None and not (start <= day <= end):
             continue
         if workdays is not None and _weekday_name(day) not in workdays:
             continue
@@ -629,7 +629,7 @@ def _declarations(
             field_name="declared_days_off.hours",
             maximum=day_hours,
         )
-        if not (start <= declared < end):
+        if not (start <= declared <= end):
             warnings.add(
                 "declared_day_outside_window",
                 f"روز مرخصی {declared.isoformat()} بیرون از بازه اسپرینت است؛ نادیده گرفته شد",
@@ -658,8 +658,9 @@ def _weekday_name(value: date) -> str:
 
 
 def _iter_dates(start: date, end: date) -> Iterable[date]:
+    """Every calendar day in the sprint, both ends included."""
     current = start
-    while current < end:
+    while current <= end:
         yield current
         current += timedelta(days=1)
 

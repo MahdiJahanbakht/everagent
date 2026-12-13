@@ -617,7 +617,7 @@ def create(
             code="REQUEST_TARGET_EXEMPT",
             details={"target": target_name, "sprint": context["name"]},
         )
-    if context["status"] == "completed" or now.date() >= context["end_date"]:
+    if context["status"] == "completed" or now.date() > context["end_date"]:
         raise TaskError(
             language.failure(
                 f"اسپرینت `{context['name']}` بسته شده است",
@@ -2389,7 +2389,7 @@ def _contest_expiry(
         return False
     if status == "completed":
         return True
-    return end_date is not None and now.date() >= end_date
+    return end_date is not None and now.date() > end_date
 
 
 def _decline_window_closed(request: Mapping[str, Any], now: datetime) -> bool:

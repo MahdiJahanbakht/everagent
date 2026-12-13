@@ -33,7 +33,7 @@ BEFORE_START = "2026-11-30T12:00:00+03:30"
 DAY_ONE_LAST_SECOND = "2026-12-01T23:59:59+03:30"
 FIRST_ADHOC_MOMENT = "2026-12-02T00:00:01+03:30"
 MID_SPRINT = "2026-12-02T10:00:00+03:30"
-END_TICK = "2026-12-10T00:05:00+03:30"
+END_TICK = "2026-12-11T00:05:00+03:30"
 
 
 class AdhocHarness(CliTestCase):
@@ -925,10 +925,10 @@ class ExpireNoticeTest(AdhocHarness):
     def test_expiry_sends_one_message_with_both_facts_and_never_writes(self):
         self.adhoc_ok("--no-send")
 
-        payload = self.payload(self.expire("--now", "2026-12-10T09:00:00+03:30"), 0)
+        payload = self.payload(self.expire("--now", "2026-12-11T09:00:00+03:30"), 0)
 
         self.assertIs(payload["ok"], True, payload)
-        # 2026-12-10 is a Thursday: the close message waits for the next
+        # 2026-12-11 is a Friday: the close message waits for the next
         # working-day slot and is then delivered by the sweep, not dropped.
         self.assertEqual(payload["data"]["notified"][DEVELOPER], "deferred")
         self.assertEqual(

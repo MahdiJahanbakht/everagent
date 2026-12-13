@@ -27,7 +27,7 @@ from .test_carry import (
 
 SUCCESSOR = "Sprint-12"
 SUCCESSOR_START = "2026-12-05"
-SUCCESSOR_END = "2026-12-16"
+SUCCESSOR_END = "2026-12-15"
 SUCCESSOR_CLOSE_TICK = "2026-12-17T00:05:00+03:30"
 BOB = "bob.admin"
 
@@ -755,12 +755,12 @@ class CarryImportTest(CarryDecisionHarness):
         self.assertEqual(task["hours_needed"], 6)
 
         decided = self.decide_ok(
-            "approve", now="2026-12-03T10:00:00+03:30"
+            "approve", now="2026-12-04T10:00:00+03:30"
         )
         self.assertTrue(decided["data"]["late_carry_edit"])
         self.assertTrue(self.proposal()["late"])
 
-        payload = self.apply_ok(now="2026-12-03T10:05:00+03:30")
+        payload = self.apply_ok(now="2026-12-04T10:05:00+03:30")
 
         self.assertTrue(payload["data"]["late"])
         self.assertTrue(payload["data"]["applied"][0]["late"]["late_carry_edit"])
@@ -776,7 +776,7 @@ class CarryImportTest(CarryDecisionHarness):
         self.assertEqual(self.calls("jira_update_issue")[0]["args"]["issue_key"], "PROJ-101")
 
         # A second import must not carry the task again or duplicate the row.
-        again = self.import_ok("--successor", SUCCESSOR, now="2026-12-03T10:10:00+03:30")
+        again = self.import_ok("--successor", SUCCESSOR, now="2026-12-04T10:10:00+03:30")
         self.assertEqual(again["data"]["skipped"][0]["reason"], "already_imported")
         _metadata, tasks = self.successor_task()
         self.assertEqual(len(_metadata["tasks"]), 1)
