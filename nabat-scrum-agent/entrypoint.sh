@@ -204,12 +204,13 @@ if [ -n "${MATTERMOST_URL:-}" ]; then
     esac
     export MATTERMOST_URL="${MATTERMOST_URL//localhost/host.docker.internal}"
     export MATTERMOST_URL="${MATTERMOST_URL//127.0.0.1/host.docker.internal}"
+    # Hermes strips MATTERMOST_* from sandboxed tool processes (it treats the
+    # category as messaging config) and refuses to re-allow it through
+    # env_passthrough. Skills run tasklib inside that sandbox, so publish the
+    # same, non-secret URL under a non-Hermes name that survives the scrub. It
+    # is always derived here, never set in .env, so the two cannot drift.
+    export NABAT_MATTERMOST_URL="${MATTERMOST_URL}"
 fi
-# Hermes strips MATTERMOST_* from sandboxed tool processes (category
-# "messaging") and refuses to re-allow it through env_passthrough. Skills run
-# tasklib inside that sandbox, so publish the same, non-secret URL under a
-# non-Hermes name that survives the scrub. The token keeps its own name.
-export NABAT_MATTERMOST_URL="${NABAT_MATTERMOST_URL:-${MATTERMOST_URL:-}}"
 export MATTERMOST_TOKEN="${MATTERMOST_TOKEN:-${MATTERMOST_BOT_TOKEN:-}}"
 # Default-deny: DMs are limited to members of the bot's team channels, which
 # are resolved into MATTERMOST_ALLOWED_USERS below.

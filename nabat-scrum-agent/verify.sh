@@ -457,11 +457,17 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "mattermos
         fail "MATTERMOST_URL is not set"
     fi
 
-    # Hermes strips MATTERMOST_* from sandboxed tool processes, so entrypoint.sh
-    # mirrors the URL into NABAT_MATTERMOST_URL for skill-driven tasklib runs.
+    # Hermes strips MATTERMOST_* from sandboxed tool processes, so the gateway
+    # must export the derived name. PID 1 is that gateway; its environ is 0400
+    # owned by hermes and this container has no SYS_PTRACE, hence setpriv.
     if [ -n "${MATTERMOST_URL:-}" ] && [ -f /.dockerenv ]; then
-        if tr '\0' '\n' < /proc/1/environ 2>/dev/null \
-            | grep -q '^NABAT_MATTERMOST_URL=https\?://'; then
+        if [ "$(id -u)" = "0" ]; then
+            gateway_env=$(setpriv --reuid=hermes --regid=hermes --init-groups \
+                sh -c "tr '\0' '\n' < /proc/1/environ" 2>/dev/null || true)
+        else
+            gateway_env=$(tr '\0' '\n' < /proc/1/environ 2>/dev/null || true)
+        fi
+        if printf '%s\n' "${gateway_env}" | grep -q '^NABAT_MATTERMOST_URL=https\?://'; then
             pass "Gateway exports NABAT_MATTERMOST_URL (sandboxed tasklib runs can post)"
         else
             fail "NABAT_MATTERMOST_URL is missing from the gateway environment"
