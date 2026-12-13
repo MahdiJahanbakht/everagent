@@ -1105,6 +1105,11 @@ class DryRunTest(TickHarness):
     def test_a_dry_run_changes_nothing_anywhere(self):
         self.write_registry(self.adjacent_registry())
         self.seed_approved(NEW)
+        # Seeding runs a real accept, which may already have delivered its D7
+        # notice if the wall clock is inside the recipient's window. The dry
+        # run's contract is that it adds nothing, so compare against the
+        # history as it stands, not against an empty one.
+        before = self.history()
 
         payload = self.tick_ok(TICK, "--dry-run")
 
@@ -1116,7 +1121,7 @@ class DryRunTest(TickHarness):
         self.assertEqual(self.calls("jira_create_sprint"), [])
         self.assertEqual(self.calls("jira_create_issue"), [])
         self.assertEqual(self.calls("jira_update_sprint"), [])
-        self.assertEqual(self.history(), [])
+        self.assertEqual(self.history(), before)
         self.assertFalse(self.state_path().exists())
         self.assertFalse((self.sprint_root / ".locks" / "scheduler.lock").exists())
         _metadata, task = self.draft_task(NEW)
