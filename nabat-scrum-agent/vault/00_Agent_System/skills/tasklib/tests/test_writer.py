@@ -1091,6 +1091,107 @@ class TransportShapeTest(unittest.TestCase):
         self.assertEqual(arguments["issue_type"], "Task")
 
 
+class McpShapeTransport:
+    """Answer like the Jira MCP server, not like the raw REST API.
+
+    ``jira_create_issue`` nests the created issue under ``issue`` and
+    ``jira_get_issue`` returns a flat issue object with no ``fields`` wrapper.
+    """
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def create_issue(self, **arguments):
+        issue = self.inner.create_issue(**arguments)
+        return {"message": "Issue created successfully", "issue": issue}
+
+    def get_issue(self, key):
+        issue = self.inner.get_issue(key)
+        flat = {"key": issue.get("key"), "id": issue.get("id")}
+        flat.update(issue.get("fields") or {})
+        return flat
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+class McpResponseShapeTest(WriterHarness):
+    """The create key nests; the get_issue document is flat."""
+
+    def test_a_nested_create_and_a_flat_read_back_are_written_and_verified(self):
+        from tasklib.transports.fixture import FixtureWriteTransport
+
+        self.seed([self.task()])
+        self.activate()
+        metadata, _body = self.read_draft(SPRINT, DEVELOPER)
+        context = writer.sprint_context(self.vault, SPRINT)
+        config = writer.load_config(self.vault)
+        record = review_commands.load_review(
+            review_commands.review_path(self.vault, SPRINT)
+        )
+
+        result = writer.write_task(
+            vault=self.vault,
+            sprint=context,
+            config=config,
+            metadata=metadata,
+            task=metadata["tasks"][0],
+            record=record,
+            transport=McpShapeTransport(FixtureWriteTransport(self.fixture_path)),
+            dry_run=False,
+        )
+
+        self.assertEqual(result.status, "written")
+        self.assertIs(result.verified, True)
+        self.assertEqual(result.jira_key, "PROJ-201")
+        self.assertEqual(len(self.calls("jira_create_issue")), 1)
+        self.assertEqual(
+            self.calls("jira_add_issues_to_sprint")[0]["args"]["issue_keys"],
+            ["PROJ-201"],
+        )
+
+    def test_a_create_response_with_a_nested_key_is_not_missing_key(self):
+        document = {
+            "message": "Issue created successfully",
+            "issue": {"key": "NAB-480", "id": "480"},
+        }
+        self.assertEqual(writer.issue_key(document), "NAB-480")
+        self.assertIsNone(
+            writer.failure_from_document(document, "jira_create_issue", expect="key")
+        )
+
+    def test_a_create_response_without_any_key_still_reports_missing_key(self):
+        document = {"message": "Issue created successfully", "issue": {"id": "480"}}
+        self.assertIsNone(writer.issue_key(document))
+        failure = writer.failure_from_document(
+            document, "jira_create_issue", expect="key"
+        )
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure.error_class, writer.UNKNOWN)
+        self.assertEqual(failure.reason, "missing_key")
+
+    def test_a_flat_get_issue_is_read_without_the_fields_wrapper(self):
+        issue = {
+            "key": "NAB-480",
+            "summary": "Ship part 1",
+            "description": "Nabat-Draft-ID: jane.doe-T1",
+            "assignee": {"name": "jane.doe"},
+            "reporter": {"name": "alice.admin"},
+            "status": {"name": "To Do"},
+        }
+        self.assertEqual(writer.issue_summary(issue), "Ship part 1")
+        self.assertEqual(
+            writer.issue_description(issue), "Nabat-Draft-ID: jane.doe-T1"
+        )
+        self.assertEqual(writer.issue_assignee(issue), "jane.doe")
+        self.assertEqual(writer.issue_reporter(issue), "alice.admin")
+        self.assertEqual(writer.issue_status(issue), "To Do")
+
+    def test_the_fields_wrapper_still_wins_when_both_shapes_appear(self):
+        issue = {"key": "NAB-1", "summary": "flat", "fields": {"summary": "wrapped"}}
+        self.assertEqual(writer.issue_summary(issue), "wrapped")
+
+
 class AuditTest(WriterHarness):
     def test_audit_reports_consent_marker_and_write_state(self):
         self.seed([self.task(hours=6)])

@@ -188,12 +188,16 @@ def failure_from_document(
             str(message), error_class=error_class, reason=reason, document=detail
         )
     if expect and expect not in document:
-        return JiraWriteFailure(
-            f"{tool} returned no {expect}",
-            error_class=UNKNOWN,
-            reason=f"missing_{expect}",
-            document=detail,
-        )
+        # The MCP create_issue tool nests the created issue one level down
+        # ({"message": ..., "issue": {"key": ...}}); a nested hit counts.
+        nested = document.get("issue")
+        if not _text(nested.get(expect) if isinstance(nested, Mapping) else None):
+            return JiraWriteFailure(
+                f"{tool} returned no {expect}",
+                error_class=UNKNOWN,
+                reason=f"missing_{expect}",
+                document=detail,
+            )
     return None
 
 
@@ -1100,11 +1104,22 @@ def _text(value: Any) -> str | None:
 
 def _fields(issue: Mapping[str, Any]) -> Mapping[str, Any]:
     fields = issue.get("fields")
-    return fields if isinstance(fields, Mapping) else {}
+    if isinstance(fields, Mapping):
+        return fields
+    # The MCP get_issue tool answers with a flat issue object (no "fields").
+    return issue
 
 
 def issue_key(issue: Mapping[str, Any]) -> str | None:
-    return _text(issue.get("key"))
+    key = _text(issue.get("key"))
+    if key:
+        return key
+    # The MCP create_issue tool answers with {"message": ..., "issue": {...}};
+    # the created issue (and its key) is nested one level down.
+    nested = issue.get("issue")
+    if isinstance(nested, Mapping):
+        return _text(nested.get("key"))
+    return None
 
 
 def issue_summary(issue: Mapping[str, Any]) -> str | None:
