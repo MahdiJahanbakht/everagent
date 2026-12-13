@@ -12,10 +12,6 @@
 # =============================================================================
 
 developers:
-- name: سید مهدی جهان‌بخت
-  username: m.jahanbakht
-  preferred_dm_hours: 09:00-17:00
-  role: admin
 - name: علی مهربانی
   username: a.mehrabani
   preferred_dm_hours: 09:00-17:00
@@ -24,6 +20,10 @@ developers:
   username: e.davoudi
   preferred_dm_hours: 09:00-17:00
   role: developer
+- name: سید مهدی جهان‌بخت
+  username: m.jahanbakht
+  preferred_dm_hours: 09:00-17:00
+  role: admin
 - name: محمد مرادی
   username: m.moradi
   preferred_dm_hours: 09:00-17:00
