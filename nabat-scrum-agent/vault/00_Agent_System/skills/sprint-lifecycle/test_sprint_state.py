@@ -240,6 +240,38 @@ class SprintStateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("only a planned sprint can start", result.stderr)
 
+    def test_start_pins_the_capacity_baseline(self):
+        self.create(start="2026-01-05", end="2026-01-18")
+        started = self.ok(
+            "start", "--number", "1", "--today", "2026-01-05", "--actor", "jane.doe"
+        )
+        baseline = started["sprint"]["capacity_baseline"]
+        self.assertEqual(baseline["hours_per_day"], 9)
+        self.assertEqual(baseline["estimate_hours_per_day"], 8)
+        self.assertEqual(baseline["workdays"], ["sat", "sun", "mon", "tue", "wed"])
+        self.assertEqual(baseline["pinned_by"], "jane.doe")
+        self.assertTrue(baseline["pinned_at"])
+        self.assertEqual(self.load()["sprints"][0]["capacity_baseline"], baseline)
+
+    def test_create_on_its_start_date_pins_the_baseline(self):
+        created = self.create(
+            start="2026-01-05", end="2026-01-18", today="2026-01-06"
+        )
+        self.assertEqual(created["sprint"]["status"], "active")
+        self.assertEqual(created["sprint"]["capacity_baseline"]["hours_per_day"], 9)
+        self.assertEqual(self.load()["sprints"][0]["status"], "active")
+
+    def test_update_that_activates_a_sprint_pins_the_baseline(self):
+        self.create(start="2026-01-05", end="2026-01-18")
+        updated = self.ok(
+            "update", "--number", "1", "--end", "2026-01-20", "--today", "2026-01-06"
+        )
+        self.assertEqual(updated["transitioned_to"], "active")
+        self.assertIn("capacity_baseline", updated["sprint"])
+        self.assertEqual(
+            self.load()["sprints"][0]["capacity_baseline"]["hours_per_day"], 9
+        )
+
     def test_start_on_end_date_is_rejected(self):
         self.create(start="2026-01-05", end="2026-01-18")
         error = self.fail_cli("start", "--number", "1", "--today", "2026-01-18")

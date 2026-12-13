@@ -31,7 +31,8 @@ SKILLS_DIR = Path(__file__).resolve().parents[1]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import language  # noqa: E402
+from tasklib import capacity as capacity_engine  # noqa: E402
+from tasklib import configfile, language  # noqa: E402
 from tasklib.atomic import atomic_write_text  # noqa: E402
 from tasklib.errors import TaskError  # noqa: E402
 from tasklib.locking import lock_for  # noqa: E402
@@ -119,6 +120,13 @@ def _actor(args: argparse.Namespace) -> str:
     return str(getattr(args, "actor", None) or "unknown").strip().lstrip("@") or "unknown"
 
 
+def _capacity_baseline(registry: Path, actor: str) -> dict:
+    """The capacity values in force when a sprint becomes active (D8 story 19)."""
+    vault = Path(registry).parent.parent
+    config = capacity_engine.load_config(configfile.resolve(vault))
+    return capacity_engine.baseline_block(config, actor=actor)
+
+
 # ── Registry I/O ─────────────────────────────────────────────────────────────
 
 
@@ -165,6 +173,11 @@ def _normalise(sprint: dict) -> dict:
     sprint["jira_sprint_id"] = str(sprint.get("jira_sprint_id") or "") or None
     sprint["origin"] = str(sprint.get("origin") or "")
     sprint["carried_from"] = str(sprint.get("carried_from") or "")
+    baseline = sprint.get("capacity_baseline")
+    if baseline is not None:
+        if not isinstance(baseline, dict):
+            raise SprintError(f"sprint {number} has a non-mapping capacity_baseline")
+        sprint["capacity_baseline"] = baseline
     carried = sprint.get("carried_task_keys") or []
     if isinstance(carried, str):
         carried = [part.strip() for part in carried.split(",") if part.strip()]
@@ -467,6 +480,8 @@ def cmd_create(args: argparse.Namespace, data: dict) -> dict:
         "carried_from": "",
         "carried_task_keys": [],
     }
+    if status == "active":
+        sprint["capacity_baseline"] = _capacity_baseline(args.registry, actor)
     data["sprints"].append(sprint)
     save(args.registry, data)
     return {
@@ -509,6 +524,7 @@ def cmd_start(args: argparse.Namespace, data: dict) -> dict:
     sprint["updated_at"] = now
     sprint["updated_by"] = _actor(args)
     sprint["announcements"]["start"] = False
+    sprint["capacity_baseline"] = _capacity_baseline(args.registry, _actor(args))
     save(args.registry, data)
     return {
         "action": "started",
@@ -607,6 +623,9 @@ def cmd_update(args: argparse.Namespace, data: dict) -> dict:
         sprint["status"] = "active"
         sprint["started_at"] = now
         sprint["announcements"]["start"] = False
+        sprint["capacity_baseline"] = _capacity_baseline(
+            args.registry, _actor(args)
+        )
         transitioned_to = "active"
 
     now = _now()

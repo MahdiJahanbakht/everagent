@@ -29,15 +29,17 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 import frontmatter
 import yaml
 
-from . import atomic, config_schema, language, locking, rbac
+from . import atomic, config_schema, configfile, identity, language, locking, rbac
 from .errors import TaskError
+from .transports import gitlab as gitlab_transport
 
 SCHEMA_VERSION = 1
 TEMPLATE_VERSION = 1
@@ -2529,6 +2531,114 @@ def _jira_done_tasks(
     return "ok", found
 
 
+def _team_gitlab_logins(vault: Path) -> dict[str, str]:
+    """GitLab login (lowercased) to team username, from the team mapping."""
+    path = Path(vault) / "00_Agent_System/team-mapping.yaml"
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("developers"), list):
+        return {}
+    logins: dict[str, str] = {}
+    for entry in raw["developers"]:
+        if not isinstance(entry, Mapping):
+            continue
+        username = identity.mattermost_username(entry)
+        login = identity.gitlab_username(entry)
+        if username and login:
+            logins[login.lower()] = normalize_user(username)
+    return logins
+
+
+def _merged_on(value: Any, zone: Any) -> date | None:
+    """The local calendar date of an MR's merge timestamp, if parseable."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(zone).date()
+
+
+def _gitlab_merged_counts(
+    vault: Path,
+    sprint: str,
+    entry: Mapping[str, Any] | None,
+    *,
+    transport: Any = None,
+    projects: Sequence[str] | None = None,
+) -> tuple[str, dict[str, int] | None, list[str]]:
+    """The one close-time GitLab read: merged MRs per author in the window.
+
+    Returns ``(outcome, counts, warnings)``. ``counts`` is ``None`` whenever the
+    count is unknown (skipped or failed); a successful read always returns a
+    mapping, with ``0`` for a person who merged nothing.
+    """
+    try:
+        effective = configfile.load_effective(Path(vault)) if (
+            projects is None or transport is None
+        ) else None
+    except Exception as exc:  # noqa: BLE001 - the close is never blocked by config
+        return "failed", None, [
+            f"خواندن تنظیم GitLab ناموفق ماند ({exc})؛ "
+            "ستون merged MRs این اسپرینت خالی می‌ماند و بسته شدن اسپرینت متوقف نمی‌شود"
+        ]
+    if projects is None:
+        projects = tuple(effective.get("gitlab.projects") or ())
+    else:
+        projects = tuple(str(item) for item in projects if str(item).strip())
+    if not projects:
+        return "skipped", None, []
+    start = _entry_date(entry, "start_date")
+    end = _entry_date(entry, "end_date")
+    if start is None or end is None or end <= start:
+        return "failed", None, [
+            f"تاریخ‌های اسپرینت {sprint} برای خواندن MR معتبر نیست؛ "
+            "ستون merged MRs این اسپرینت خالی می‌ماند"
+        ]
+    if transport is None:
+        base_url = configfile.expand_env(str(effective.get("gitlab.base_url") or ""))
+        transport = gitlab_transport.GitLabTransport(base_url)
+    try:
+        zone = ZoneInfo(_sprint_timezone_name(vault))
+    except Exception:  # noqa: BLE001 - a bad zone name degrades to UTC, never fails
+        zone = timezone.utc
+    logins = _team_gitlab_logins(vault)
+    counts: dict[str, int] = {}
+    for project in projects:
+        try:
+            items = transport.merged_after(
+                project, updated_after=f"{start.isoformat()}T00:00:00"
+            )
+        except Exception as exc:  # noqa: BLE001 - unavailable GitLab is a fact
+            return "failed", None, [
+                f"خواندن MRهای ادغام‌شده از پروژه `{project}` ناموفق ماند ({exc})؛ "
+                "ستون merged MRs این اسپرینت خالی می‌ماند و بسته شدن اسپرینت متوقف نمی‌شود"
+            ]
+        for item in items:
+            merged = _merged_on(item.get("merged_at"), zone)
+            if merged is None or not (start <= merged < end):
+                continue
+            author = item.get("author")
+            login = author.get("username") if isinstance(author, Mapping) else None
+            developer = logins.get(str(login).lower()) if login else None
+            if developer:
+                counts[developer] = counts.get(developer, 0) + 1
+    return "ok", counts, []
+
+
+def _entry_date(entry: Mapping[str, Any] | None, key: str) -> date | None:
+    try:
+        return date.fromisoformat(str((entry or {}).get(key) or ""))
+    except ValueError:
+        return None
+
+
 def _done_events(
     found: Sequence[Mapping[str, Any]],
     *,
@@ -2600,6 +2710,7 @@ def _build_snapshot(
     jira_read: str,
     done_found: Sequence[Mapping[str, Any]],
     merged_mrs: Mapping[str, int] | None = None,
+    gitlab_read: str | None = None,
 ) -> dict[str, Any] | None:
     drafts, events = _gather(vault, sprint)
     total = sum(len(items) for items in events.values())
@@ -2688,6 +2799,7 @@ def _build_snapshot(
         "generated_by": AGENT_NAME,
         "event_count": total,
         "jira_read": jira_read,
+        "gitlab_read": gitlab_read,
         "team": team,
         "developers": rows,
     }
@@ -2700,9 +2812,16 @@ def write_snapshot(
     now: str,
     transport: Any = None,
     merged_mrs: Mapping[str, int] | None = None,
+    gitlab_transport: Any = None,
+    gitlab_projects: Sequence[str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Write the immutable close snapshot once; zero events writes nothing."""
+    """Write the immutable close snapshot once; zero events writes nothing.
+
+    ``merged_mrs`` is for callers that already have the count; otherwise the
+    GitLab read runs here, records its outcome beside ``jira_read``, and never
+    turns an unavailable source into a zero or a failed close.
+    """
     path = snapshot_path(vault, sprint)
     if path.is_file():
         # A crash between the snapshot and the series leaves the series short.
@@ -2733,6 +2852,16 @@ def write_snapshot(
             "dry_run": dry_run,
         }
     entry = _registry_entry(vault, sprint) or {}
+    if merged_mrs is not None:
+        gitlab_read, gitlab_warnings = "ok", []
+    else:
+        gitlab_read, merged_mrs, gitlab_warnings = _gitlab_merged_counts(
+            vault,
+            sprint,
+            entry,
+            transport=gitlab_transport,
+            projects=gitlab_projects,
+        )
     jira_read, done_found = _jira_done_tasks(
         vault, sprint, drafts, transport=transport, entry=entry
     )
@@ -2744,6 +2873,7 @@ def write_snapshot(
         jira_read=jira_read,
         done_found=done_found,
         merged_mrs=merged_mrs,
+        gitlab_read=gitlab_read,
     )
     if snapshot is None:
         return {
@@ -2760,6 +2890,8 @@ def write_snapshot(
             "reason": "dry_run",
             "path": str(path),
             "snapshot": snapshot,
+            "gitlab_read": gitlab_read,
+            "warnings": gitlab_warnings,
             "dry_run": True,
         }
     if jira_read == "ok" and done_found:
@@ -2783,6 +2915,7 @@ def write_snapshot(
                 jira_read=jira_read,
                 done_found=done_found,
                 merged_mrs=merged_mrs,
+                gitlab_read=gitlab_read,
             )
             if refreshed is not None:
                 snapshot = refreshed
@@ -2820,7 +2953,9 @@ def write_snapshot(
         "path": str(path),
         "event_count": snapshot.get("event_count"),
         "jira_read": snapshot.get("jira_read"),
+        "gitlab_read": snapshot.get("gitlab_read"),
         "series": series_written.get("appended") or {},
+        "warnings": gitlab_warnings,
         "dry_run": False,
     }
 
@@ -2914,6 +3049,7 @@ def sprint_metrics(vault: Path, sprint: str, *, now: str | None = None) -> dict[
         "generated_at": snapshot.get("generated_at"),
         "event_count": snapshot.get("event_count"),
         "jira_read": snapshot.get("jira_read"),
+        "gitlab_read": snapshot.get("gitlab_read"),
         "source": source,
         "team": team,
         "team_ratios": _ratios(team.get("capacity_hours"), team.get("planned_hours")),

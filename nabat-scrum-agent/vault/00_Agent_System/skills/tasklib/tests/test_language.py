@@ -545,6 +545,44 @@ def _git_commit_message_expressions(tree: ast.AST) -> list[ast.expr]:
     return found
 
 
+def _list_commit_message_expressions(tree: ast.AST) -> list[ast.expr]:
+    """The same, for ``subprocess.run([..., "commit", "-m", <message>])``."""
+    found: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        for argument in node.args:
+            if not isinstance(argument, (ast.List, ast.Tuple)):
+                continue
+            items = argument.elts
+            literals = [
+                item.value
+                for item in items
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            ]
+            if "commit" not in literals:
+                continue
+            for index, item in enumerate(items[:-1]):
+                if isinstance(item, ast.Constant) and item.value == "-m":
+                    found.append(items[index + 1])
+    return found
+
+
+def _deployment_root(skills: Path) -> Path | None:
+    """The tree that holds the entrypoint and sync helpers, if it is present.
+
+    In a checkout the vault lives under ``nabat-scrum-agent/vault``; in the
+    image the vault is a volume at ``/workspace/vault`` and the deployment is
+    ``/app``. Search both shapes, and let a bare vault checkout skip.
+    """
+    for candidate in (skills, *skills.parents, Path("/app")):
+        if (candidate / "entrypoint.sh").is_file() and (
+            candidate / "sync_keycloak_team.py"
+        ).is_file():
+            return candidate
+    return None
+
+
 class VaultCommitProducerTest(unittest.TestCase):
     """Every commit path asks the helper; none composes a subject itself."""
 
@@ -607,6 +645,57 @@ class VaultCommitProducerTest(unittest.TestCase):
                     self.assertNotIn(
                         english, node.value, f"{path.name} still composes {english!r}"
                     )
+
+    # Deployment-level vault commits are outside D9 by decision (see
+    # `.out-of-scope/deployment-vault-commits.md`). They are allowlisted by
+    # name here, so a new producer fails the build instead of hiding outside
+    # the tasklib scan above.
+    DEPLOYMENT_SUBJECTS = {
+        "entrypoint.sh": ["chore: auto-scaffold Nabat-Scrum-Agent vault structure"],
+        "sync_keycloak_team.py": ["chore: sync team-mapping.yaml from Keycloak"],
+        "sync_mattermost_team.py": [
+            "chore: sync team-mapping.yaml from the Mattermost team directory"
+        ],
+    }
+    SHELL_COMMIT = re.compile(r'\bcommit\s+-m\s+"([^"]+)"')
+
+    def test_deployment_commit_producers_are_an_explicit_english_allowlist(self):
+        deployment = _deployment_root(self.SKILLS)
+        if deployment is None:
+            self.skipTest("the deployment tree is not present beside this vault")
+        found: dict[str, list[str]] = {}
+        for path in sorted(deployment.rglob("*")):
+            if path.suffix not in (".py", ".sh"):
+                continue
+            if any(part.startswith("vault") for part in path.parts):
+                continue
+            if ".git" in path.parts or "__pycache__" in path.parts:
+                continue
+            if path.name.startswith("test_"):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if path.suffix == ".sh":
+                subjects = self.SHELL_COMMIT.findall(source)
+            else:
+                tree = ast.parse(source)
+                nodes = _git_commit_message_expressions(tree) + _list_commit_message_expressions(tree)
+                for node in nodes:
+                    self.assertIsInstance(
+                        node, ast.Constant, f"{path.name} composes a non-literal subject"
+                    )
+                subjects = [node.value for node in nodes]
+            if subjects:
+                found[path.name] = subjects
+        self.assertEqual(
+            set(found),
+            set(self.DEPLOYMENT_SUBJECTS),
+            "a deployment vault-commit producer is missing from the allowlist",
+        )
+        for name, subjects in found.items():
+            self.assertEqual(subjects, self.DEPLOYMENT_SUBJECTS[name], name)
+            for subject in subjects:
+                self.assertTrue(subject.startswith("chore: "), subject)
+                self.assertFalse(self.PERSIAN.search(subject), subject)
 
     def test_every_vault_commit_template_is_persian(self):
         sites = {

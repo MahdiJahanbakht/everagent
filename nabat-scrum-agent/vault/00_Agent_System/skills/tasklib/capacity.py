@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -378,6 +378,73 @@ def config_from_mapping(block: Any) -> CapacityConfig:
         task_hours_step=float(step),
         utilization_decimals=decimals,
     )
+
+
+# ── Sprint baseline (D8 story 19) ──────────────────────────────────────────
+#
+# The capacity family is a ``next sprint`` reload class. The registry pins the
+# values in force when a sprint becomes active; the active sprint computes from
+# that pin, and a differing config warns and applies at the next sprint start.
+# Display-only decimals are not pinned because they cannot change capacity.
+
+BASELINE_FIELDS = (
+    "workdays",
+    "hours_per_day",
+    "ceremony_days",
+    "task_hours_step",
+    "estimate_hours_per_day",
+)
+
+
+def baseline_block(
+    config: CapacityConfig,
+    *,
+    actor: str,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """The registry record for one sprint's frozen capacity baseline."""
+    moment = at or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return {
+        "pinned_at": moment,
+        "pinned_by": str(actor or "system"),
+        "workdays": list(config.workdays),
+        "hours_per_day": config.hours_per_day,
+        "ceremony_days": config.ceremony_days,
+        "task_hours_step": config.task_hours_step,
+        "estimate_hours_per_day": config.estimate_hours_per_day,
+    }
+
+
+def baseline_config(block: Mapping[str, Any] | None) -> CapacityConfig | None:
+    """Read a pinned baseline; ``None`` when it is absent or malformed.
+
+    A malformed pin is treated as absent so the owner can recover by pinning
+    again; it never silently becomes a different, partly-default baseline.
+    """
+    if not isinstance(block, Mapping):
+        return None
+    if any(key not in block for key in BASELINE_FIELDS):
+        return None
+    try:
+        return config_from_mapping({key: block[key] for key in BASELINE_FIELDS})
+    except TaskError:
+        return None
+
+
+def baseline_drift(
+    config: CapacityConfig,
+    pinned: CapacityConfig | None,
+) -> tuple[str, ...]:
+    """The pinned fields whose live config differs, in declaration order."""
+    if pinned is None:
+        return ()
+    differing: list[str] = []
+    for key in BASELINE_FIELDS:
+        live = tuple(config.workdays) if key == "workdays" else getattr(config, key)
+        frozen = tuple(pinned.workdays) if key == "workdays" else getattr(pinned, key)
+        if live != frozen:
+            differing.append(key)
+    return tuple(differing)
 
 
 def calendar_path(vault: Path, sprint_name: str) -> Path:

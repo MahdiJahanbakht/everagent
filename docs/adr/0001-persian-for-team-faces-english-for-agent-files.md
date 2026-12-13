@@ -37,3 +37,9 @@ and stored dates stay Gregorian ISO with a Jalali parenthetical for people.
   and every stage carries a deployment-sync cycle.
 - English error and diagnostic text stays English and is framed by Persian
   prose, so an operator still sees exact provider messages.
+- The vault-commit rule covers sprint artifacts. Deployment commits that write
+  vault scaffold or deployment identity — the entrypoint's auto-scaffold and
+  the Keycloak and Mattermost team-mapping syncs — stay English as operator
+  metadata, and the structural test allowlists those three producers by name
+  so the exception is asserted rather than silently missed
+  (`.out-of-scope/deployment-vault-commits.md`).

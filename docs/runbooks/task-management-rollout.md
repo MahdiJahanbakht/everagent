@@ -496,20 +496,26 @@ sprint-lifecycle suites, `templates verify --all --strict`), `verify.sh
 --self-test` green, `test_cutover_docs::BacklogTest` green, and the five D9
 structural tests runnable as `verify.sh --section policy`.
 
-### Known gaps filed as #87
+### Gaps found during v2 and their resolution (#87)
 
-1. **Merged-MR source.** The leadership digest and the series carry a
-   `merged_mrs` field, but production never supplies a count: no GitLab MR read
-   exists outside tests. The field renders `—` until a source and window are
-   decided (#87, question 1).
-2. **Two deployment-level vault commits are outside the D9 helper.** The vault
-   auto-scaffold in `entrypoint.sh` and the Keycloak team-mapping sync in
-   `sync_keycloak_team.py` compose English operational subjects, and the fixed
-   five-subject vocabulary has no matching kind. They stay as they are until
-   #87 (question 2) decides a sixth subject or declares them out of D9's scope.
-
-Neither gap blocks the rollout; both are recorded rather than decided in code,
-per the backlog's "when a slice is wrong" rule.
+1. **Merged-MR source — resolved.** The leadership digest and the series carry
+   a `merged_mrs` field, and the close now runs one deterministic GitLab read
+   over `nabat.gitlab.projects`, counting MRs authored by each mapped developer
+   and merged inside the sprint window. The snapshot records `gitlab_read`
+   (`ok`, `failed`, `skipped`); a skipped or failed read keeps the count `null`
+   (`—`) and never blocks the close, while a successful empty read is `0`.
+   Absent project scope means no network call (issue #88).
+2. **Deployment-level vault commits are outside the D9 helper — decided.** The
+   vault auto-scaffold and the Keycloak and Mattermost team-mapping syncs write
+   operator metadata, not sprint artifacts, and stay English. The structural
+   test allowlists those three producers by name, so a new producer fails the
+   build instead of hiding; the ruling is recorded in
+   `.out-of-scope/deployment-vault-commits.md` (issue #89).
+3. **Capacity baseline was not pinned — resolved.** A sprint now records the
+   capacity family in its registry entry when it becomes active, computes from
+   that pin until it closes, warns when live config differs, and applies the
+   change at the next sprint start. An active sprint without a pin records one
+   on its first computation (issue #90).
 
 ### Deployment step that follows the PR merge
 
@@ -519,8 +525,8 @@ the live vault both move:
 1. Squash-merge the PR to `main` and push; confirm `main` matches `origin/main`.
 2. Commit the vault content as `hermes` and push `nabat/nabat-knowledge`
    (`GLOSSARY.md`, `backlog.md`, `capabilities.md`, the changed `SKILL.md`
-   files). The commit subject is Persian; no fixed helper kind covers a
-   close-out, which is gap 2 above. Mirror the tracked files back into
+   files). The commit subject is Persian: this is a sprint-artifact content
+   commit, not one of the deployment-level exceptions. Mirror the tracked files back into
    `nabat-scrum-agent/vault/` and confirm the diff shows only runtime-only files.
 3. Rebuild the image (`docker compose build`) and recreate the container
    (`docker compose up -d --force-recreate`), at least a minute after any prior

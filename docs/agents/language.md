@@ -24,10 +24,11 @@ are read by agents and engineers, not by the team.
   `daily-management-report-template`.
 - `vault/Agents/*.md` team-visible knowledge notes.
 - Jira issue prose the agent writes (summary and description text).
-- Vault Git commit messages, composed only by `tasklib/language.vault_commit`:
-  one fixed Persian subject — دریافت برنامه، آغاز اسپرینت، چرخه اسپرینت،
-  گزارش روزانه، ممیزی شبانه — followed by Latin ids, dates, sprint names and
-  paths. No producer and no skill template builds the subject itself.
+- Vault Git commit messages for sprint artifacts, composed only by
+  `tasklib/language.vault_commit`: one fixed Persian subject — دریافت برنامه،
+  آغاز اسپرینت، چرخه اسپرینت، گزارش روزانه، ممیزی شبانه — followed by Latin
+  ids, dates, sprint names and paths. No task-skill producer and no skill
+  template builds the subject itself.
 
 **English:**
 
@@ -38,6 +39,11 @@ are read by agents and engineers, not by the team.
 - `config.yaml`, Python, tests, scripts, `Dockerfile`, `README`, `VERIFICATION`.
 - Root `AGENTS.md`, `GLOSSARY.md`, `docs/**`, ADRs, GitHub issues and PRs.
 - Code-repo Git commit messages.
+- Deployment-level vault commits: the container's vault auto-scaffold and the
+  Keycloak and Mattermost team-mapping syncs write operator metadata, not
+  sprint artifacts, and stay English. The structural test allowlists those
+  three producers by name rather than leaving them unobserved; see
+  `.out-of-scope/deployment-vault-commits.md`.
 
 Machine values are never translated, in either direction: YAML/JSON keys, enum
 and status values, command names, Jira keys, file paths, URLs and log lines.

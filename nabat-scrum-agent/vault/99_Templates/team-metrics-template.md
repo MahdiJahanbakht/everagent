@@ -137,6 +137,7 @@ generated_at: "2026-12-08T00:07:12+03:30"
 generated_by: "nabat-scrum-agent"
 event_count: 412
 jira_read: "ok"                  # ok | failed
+gitlab_read: "ok"                # ok | failed | skipped
 team:
   developers: 5
   capacity_hours: 315
@@ -251,7 +252,12 @@ Rules:
   `SNAPSHOT_ALREADY_WRITTEN`. A sprint with zero events writes no snapshot.
 - Stores counts and sums only; ratios (utilization, averages) are computed at render time.
 - `delivered_hours` is the sum of the estimates of the tasks the close-time Jira read marked
-  done; `merged_mrs` is the close-time GitLab read and is `null` when none ran.
+  done; `merged_mrs` is the close-time GitLab read of MRs authored by the developer and
+  merged inside the sprint window, and is `null` when the read was skipped or failed.
+- `gitlab_read` records that read: `skipped` when no project scope is configured (no
+  network call), `failed` when GitLab was unavailable (the snapshot is still written and the
+  count is `null`), and `ok` when the count is real — zero merged MRs then renders `0`, never
+  `—`.
 - `tasks_done_from_jira` is the single Jira read at close. If Jira is unavailable,
   `jira_read: failed`, the field is `null`, no `task.done` events are emitted, and the
   snapshot is still written.
@@ -402,8 +408,9 @@ The helper validates before and after every write:
    the file.
 4. No free text: reject strings outside the enum tables, except ids and timestamps.
 5. Snapshot: every developer row exists in the roll-up, every counter is a non-negative
-   integer or a sum, `jira_read: failed` implies `tasks_done_from_jira: null`, and the snapshot
-   is byte-identical on a re-read.
+   integer or a sum, `jira_read: failed` implies `tasks_done_from_jira: null`, a
+   `gitlab_read` of `failed` or `skipped` implies `merged_mrs: null`, and the snapshot is
+   byte-identical on a re-read.
 6. Series: exactly the series fields, deterministic `point_id`, an ISO `closed_at`, counts and
    sums only (no ratio key), nullable `delivered_hours`/`merged_mrs`, one point per
    sprint/developer, and its `sprint` resolves.

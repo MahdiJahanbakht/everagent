@@ -158,8 +158,12 @@ class Field:
 
 
 def _field(path: str, kind: str, default: Any, reload: str, reader: str, doc: str,
-           *, v1: str | None = None, minimum: float | None = None,
+           *, v1: str | None = None, legacy: bool = True,
+           minimum: float | None = None,
            maximum: float | None = None, code: str = "INVALID_CONFIG") -> Field:
+    # ``legacy=False`` marks a v2-only key whose path would otherwise collide
+    # with a Hermes zone of the same name (top-level ``gitlab``), so the v1
+    # compatibility gate must not look for a twin there.
     return Field(
         path=path,
         kind=kind,
@@ -167,7 +171,7 @@ def _field(path: str, kind: str, default: Any, reload: str, reader: str, doc: st
         reload=reload,
         reader=reader,
         doc=doc,
-        v1=v1 or path,
+        v1=(v1 or path) if legacy else None,
         minimum=minimum,
         maximum=maximum,
         code=code,
@@ -284,6 +288,15 @@ FIELDS: tuple[Field, ...] = (
            "Comma-separated board alias=target pairs."),
     _field("jira.cancel_status", "nullable_str", None, LIVE, "tasklib.writer",
            "Optional transition name used to cancel an issue."),
+    # GitLab read-side — the close snapshot's merged-MR count. Absent projects
+    # means no read and a null count; the token stays in the environment.
+    _field("gitlab.base_url", "nullable_str", None, LIVE, "tasklib.metrics",
+           "GitLab base URL; keep it in the environment and name it here.",
+           legacy=False),
+    _field("gitlab.projects", "project_keys", (), LIVE, "tasklib.metrics",
+           "GitLab projects whose merged MRs feed the close metrics: ids or "
+           "group/project paths, a comma-separated string or a list. Absent "
+           "means no read and a null count.", legacy=False),
 )
 
 for _schedule in SCHEDULE_DEFAULTS:
