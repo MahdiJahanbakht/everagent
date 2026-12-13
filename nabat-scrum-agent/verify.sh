@@ -457,6 +457,17 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "mattermos
         fail "MATTERMOST_URL is not set"
     fi
 
+    # Hermes strips MATTERMOST_* from sandboxed tool processes, so entrypoint.sh
+    # mirrors the URL into NABAT_MATTERMOST_URL for skill-driven tasklib runs.
+    if [ -n "${MATTERMOST_URL:-}" ] && [ -f /.dockerenv ]; then
+        if tr '\0' '\n' < /proc/1/environ 2>/dev/null \
+            | grep -q '^NABAT_MATTERMOST_URL=https\?://'; then
+            pass "Gateway exports NABAT_MATTERMOST_URL (sandboxed tasklib runs can post)"
+        else
+            fail "NABAT_MATTERMOST_URL is missing from the gateway environment"
+        fi
+    fi
+
     if [ -n "${MATTERMOST_BOT_TOKEN:-}" ]; then
         pass "MATTERMOST_BOT_TOKEN is set"
     else

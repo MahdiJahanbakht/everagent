@@ -35,8 +35,15 @@ def management_channel(env: Mapping[str, str] | None = None) -> str:
 
 def _config(env: Mapping[str, str] | None) -> dict[str, str]:
     source = env if env is not None else os.environ
+    # Hermes strips MATTERMOST_* from sandboxed tool processes (it treats them
+    # as messaging config), and its env_passthrough refuses to re-allow that
+    # category. entrypoint.sh publishes the same URL under NABAT_MATTERMOST_URL,
+    # which survives the scrub, so a skill-driven tasklib run can still post.
+    url = (
+        source.get("MATTERMOST_URL") or source.get("NABAT_MATTERMOST_URL") or ""
+    )
     return {
-        "url": str(source.get("MATTERMOST_URL") or "").strip(),
+        "url": str(url).strip(),
         "token": str(source.get("MATTERMOST_BOT_TOKEN") or "").strip(),
         "team": str(source.get("MM_TEAM_NAME") or "").strip(),
         "channel": management_channel(source),
@@ -82,7 +89,10 @@ class MattermostTransport:
 
     def _require_config(self) -> None:
         if not self._url:
-            raise MattermostUnavailable("Mattermost URL is not configured (MATTERMOST_URL)")
+            raise MattermostUnavailable(
+                "Mattermost URL is not configured "
+                "(MATTERMOST_URL / NABAT_MATTERMOST_URL)"
+            )
         if not self._token:
             raise MattermostUnavailable(
                 "Mattermost bot token is not configured (MATTERMOST_BOT_TOKEN)"

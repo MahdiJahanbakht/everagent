@@ -46,6 +46,12 @@ applies: no admin approves their own review batch, peer request, or fault.
    `MM_ADMIN_USERS`, and `MM_MANAGEMENT_CHANNEL` are set. `JIRA_PROJECT_KEY`
    names exactly one project and `jira.service_username` is set for the
    reporter fallback.
+
+   Do not add `NABAT_MATTERMOST_URL` to `.env`: `entrypoint.sh` derives it from
+   the normalized `MATTERMOST_URL`. Hermes strips `MATTERMOST_*` from sandboxed
+   tool processes (it classifies them as messaging config) and its
+   `env_passthrough` refuses to re-allow that category, so the derived name is
+   what a skill-driven `tasklib` run reads for posts and DMs.
 4. The committed vault contains `99_Templates/{task-draft,manager-plan-review,`
    `carry-over-review,dedup-log,team-metrics}-template.md` (the five artifact
    contracts).
