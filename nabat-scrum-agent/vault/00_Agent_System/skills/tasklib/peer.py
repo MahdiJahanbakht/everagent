@@ -45,6 +45,13 @@ DEFAULT_CANCELLATION_REASONS = (
     "target_removed",
 )
 
+# D4: the closed reason catalogue and the coarse band each code projects to the
+# creator. One definition, owned by the model; only the code and note stay in
+# the target's Draft, while the creator reads the band.
+DECLINE_REASONS = model.DECLINE_REASONS
+DECLINE_BANDS = model.DECLINE_BANDS
+CONTEST_OUTCOMES = model.CONTEST_OUTCOMES
+
 
 class RequestError(Exception):
     """A pure-model peer-request rule violation carrying a manifest code."""
@@ -70,7 +77,222 @@ def empty_counter() -> dict[str, Any]:
 
 
 def empty_decline() -> dict[str, Any]:
-    return {"at": None, "reason_code": None, "note": None}
+    """The creator-side decline record: band and deadline only, never the code."""
+    return {
+        "at": None,
+        "reason_band": None,
+        "contest_deadline": None,
+        "appealable": False,
+    }
+
+
+def empty_contest() -> dict[str, Any]:
+    return {
+        "by": None,
+        "at": None,
+        "reason": None,
+        "outcome": "pending",
+        "decided_by": None,
+        "decided_at": None,
+        "note": None,
+    }
+
+
+def decline_band(reason_code: str | None) -> str | None:
+    """The coarse band for one catalogued code, or ``None`` when unknown."""
+    return DECLINE_REASONS.get(str(reason_code or "").strip().lower())
+
+
+def decline_fields(
+    *,
+    at: str,
+    reason_band: str | None,
+    contest_deadline: str | None,
+    appealable: bool,
+) -> dict[str, Any]:
+    """The creator's copy of a decline: no exact code and no note, ever."""
+    return {
+        "at": at,
+        "reason_band": reason_band,
+        "contest_deadline": contest_deadline,
+        "appealable": appealable,
+    }
+
+
+def peer_decline_entry(
+    *,
+    request_id: str,
+    sprint: str,
+    creator: str,
+    title: str | None,
+    at: str,
+    reason_code: str,
+    note: str | None,
+) -> dict[str, Any]:
+    """The target's own record: the exact code and note live only here."""
+    return {
+        "request_id": request_id,
+        "sprint": sprint,
+        "creator": creator,
+        "title": title,
+        "at": at,
+        "reason_code": reason_code,
+        "note": note,
+    }
+
+
+INFERRED_BAND = "unspecified"
+
+
+def reason_band_of(request: Mapping[str, Any]) -> str:
+    """The band a reader is allowed to see; a legacy decline reads unspecified."""
+    decline = request.get("decline")
+    if isinstance(decline, Mapping):
+        band = decline.get("reason_band")
+        if band in DECLINE_BANDS:
+            return str(band)
+    return INFERRED_BAND
+
+
+def decline_view(request: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The creator- and admin-safe decline record: band and deadline only."""
+    decline = request.get("decline")
+    if not isinstance(decline, Mapping):
+        return None
+    return {
+        "at": decline.get("at"),
+        "reason_band": reason_band_of(request),
+        "contest_deadline": decline.get("contest_deadline"),
+        "appealable": bool(decline.get("appealable")),
+    }
+
+
+def contest_view(request: Mapping[str, Any]) -> dict[str, Any] | None:
+    contest = request.get("contest")
+    if not isinstance(contest, Mapping):
+        return None
+    return dict(contest)
+
+
+def contest_deadline_moment(
+    request: Mapping[str, Any], now: datetime
+) -> datetime | None:
+    decline = request.get("decline")
+    if not isinstance(decline, Mapping):
+        return None
+    return _parse_moment(decline.get("contest_deadline"), now)
+
+
+def is_contestable(request: Mapping[str, Any], now: datetime) -> bool:
+    """A fresh decline, no deciding contest yet, and a deadline still open."""
+    if request.get("state") != "target_declined":
+        return False
+    decline = request.get("decline")
+    if not isinstance(decline, Mapping) or decline.get("appealable") is not True:
+        return False
+    contest = request.get("contest")
+    if isinstance(contest, Mapping) and contest.get("outcome") not in (None, "pending"):
+        return False
+    deadline = contest_deadline_moment(request, now)
+    return deadline is not None and now <= deadline
+
+
+def contest_deadline(
+    now: datetime,
+    *,
+    window: str,
+    workdays: Sequence[str],
+    holidays: Iterable[date] = (),
+    sprint_end: date | None = None,
+) -> datetime:
+    """Close of the next working day's window, capped at sprint close.
+
+    The team calendar decides, not the target's personal days off: the creator
+    is the party who has to act inside the window.
+    """
+    _start, end = _bounds(window)
+    day = _next_working(
+        now.date() + timedelta(days=1),
+        workdays=workdays,
+        holidays=holidays,
+        full_offs=(),
+    )
+    candidate = datetime.combine(day, end, tzinfo=now.tzinfo)
+    if sprint_end is not None:
+        cap = datetime.combine(
+            sprint_end, calendar.DEFAULT_DEADLINE_TIME, tzinfo=now.tzinfo
+        )
+        if candidate > cap:
+            return cap
+    return candidate
+
+
+def mark_contest(request: dict[str, Any], *, by: str, reason: str, at: str) -> None:
+    """Reopen the existing escalation as a ``declined``-sourced case."""
+    request["state"] = "escalated"
+    request["escalation_source"] = "declined"
+    request["escalated_at"] = at
+    request["contest"] = {
+        "by": by,
+        "at": at,
+        "reason": reason,
+        "outcome": "pending",
+        "decided_by": None,
+        "decided_at": None,
+        "note": None,
+    }
+    request["updated_at"] = at
+
+
+def mark_contest_decided(
+    request: dict[str, Any],
+    *,
+    outcome: str,
+    by: str,
+    at: str,
+    note: str | None = None,
+) -> None:
+    """One contest has exactly one outcome; the decline keeps its band."""
+    if outcome not in CONTEST_OUTCOMES:
+        raise RequestError(
+            "INVALID_VALUE",
+            language.failure(
+                f"نتیجه اعتراض `{outcome}` شناخته‌شده نیست",
+                "یکی از نتایج مجاز را بفرستید و دوباره تلاش کنید",
+            ),
+            details={"outcome": outcome, "accepted": list(CONTEST_OUTCOMES)},
+        )
+    contest = request.get("contest")
+    block = dict(contest) if isinstance(contest, Mapping) else empty_contest()
+    block["outcome"] = outcome
+    block["decided_by"] = by
+    block["decided_at"] = at
+    block["note"] = note
+    request["contest"] = block
+    request["updated_at"] = at
+
+
+def close_decline_window(request: dict[str, Any], *, at: str) -> None:
+    """The one-day window passed with no contest: final and unappealable."""
+    decline = request.get("decline")
+    if not isinstance(decline, Mapping):
+        return
+    block = dict(decline)
+    block["appealable"] = False
+    request["decline"] = block
+    request["updated_at"] = at
+
+
+def declined_entry(
+    metadata: Mapping[str, Any] | None, request_id: str
+) -> Mapping[str, Any] | None:
+    """The target's own decline record for one request, if it has one."""
+    if not isinstance(metadata, Mapping):
+        return None
+    for entry in metadata.get("peer_declines") or []:
+        if isinstance(entry, Mapping) and str(entry.get("request_id")) == str(request_id):
+            return entry
+    return None
 
 
 def new_request(
@@ -110,6 +332,8 @@ def new_request(
         "override": None,
         "question": None,
         "decline": None,
+        "contest": None,
+        "escalation_source": None,
         "manager_consent": "not_requested",
         "manager_consent_by": None,
         "manager_consent_at": None,
@@ -214,7 +438,11 @@ def validate_content(fields: Mapping[str, Any]) -> None:
     if missing:
         raise RequestError(
             "TASK_INCOMPLETE",
-            "a peer request needs the same content as a task: " + ", ".join(missing),
+            language.failure(
+                "درخواست همتا باید همان محتوای یک تسک را داشته باشد",
+                "این فیلدها را کامل کنید: "
+                + "، ".join(f"`{field}`" for field in missing),
+            ),
             details={"missing_fields": missing},
         )
 
@@ -318,7 +546,11 @@ def _next_working(
         current += timedelta(days=1)
     raise RequestError(
         "INVALID_CALENDAR",
-        "no working day found within a year; check capacity.workdays",
+        language.failure(
+            "no working day found within a year; check capacity.workdays",
+            "مقدار `capacity.workdays` و تعطیلات تقویم را بررسی کنید؛ این خطا را به مدیر سیستم بگویید",
+            reader="operator",
+        ),
         details={"workdays": list(workdays)},
     )
 
@@ -405,19 +637,29 @@ def counter_fields(
     if not intake.hours_accepted(hours_value):
         raise RequestError(
             "INVALID_HOURS",
-            "a counter needs hours in steps of 0.5",
+            language.failure(
+                "ساعت پیشنهاد متقابل عدد معتبری نیست",
+                "یک عدد مثبت با گام 0.5 بفرستید",
+            ),
             details={"field": "hours_needed", "value": hours},
         )
     note = str(scope_note or "").strip() or None
     if hours is None and note is None:
         raise RequestError(
             "INVALID_VALUE",
-            "a counter needs changed hours or a scope note",
+            language.failure(
+                "پیشنهاد متقابل بدون تغییر ساعت یا یادداشت دامنه ثبت نمی‌شود",
+                "`--hours` و/یا `--scope-note` را بفرستید",
+            ),
             details={"accepted": "--hours <n> and/or --scope-note <text>"},
         )
     solution = request.get("proposed_solution")
     if note:
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "hours_needed": hours_value,
         "scope_note": note,
@@ -436,7 +678,11 @@ def accepted_task_fields(
     solution = request.get("proposed_solution")
     if accepted and accepted.get("scope_note"):
         note = str(accepted.get("scope_note"))
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "title": request.get("title"),
         "assignee": target,
@@ -462,7 +708,10 @@ def dedup_fields(request: Mapping[str, Any]) -> dict[str, Any]:
     if status != "clear" or (candidates and resolution is None):
         raise RequestError(
             "DEDUP_REQUIRED",
-            "the peer request's dedup is not settled; it cannot be accepted",
+            language.failure(
+                "تکراری‌زدایی این درخواست همتا هنوز روشن نشده است",
+                "نخست تداخل را با مدیر حل کنید، بعد درخواست را بپذیرید",
+            ),
             details={"dedup_status": status, "candidates": candidates},
         )
     return {
@@ -478,11 +727,6 @@ def dedup_fields(request: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def decline_fields(*, at: str) -> dict[str, Any]:
-    """A decline is terminal and carries no reason the creator can read."""
-    return {"at": at, "reason_code": "declined", "note": None}
-
-
 def override_task_fields(
     request: Mapping[str, Any],
     *,
@@ -492,6 +736,7 @@ def override_task_fields(
     phase: str,
     admin: str,
     reason: str,
+    after_decline: bool = False,
 ) -> dict[str, Any]:
     """A manager override: a task with manager consent, never target consent."""
     counter = request.get("counter") if isinstance(request.get("counter"), Mapping) else None
@@ -500,7 +745,11 @@ def override_task_fields(
     solution = request.get("proposed_solution")
     if accepted and accepted.get("scope_note"):
         note = str(accepted.get("scope_note"))
-        solution = f"{solution}\n\nCounter scope: {note}" if solution else f"Counter scope: {note}"
+        solution = (
+            f"{solution}\n\nدامنه پیشنهاد متقابل: {note}"
+            if solution
+            else f"دامنه پیشنهاد متقابل: {note}"
+        )
     return {
         "title": request.get("title"),
         "creator": creator,
@@ -519,10 +768,13 @@ def override_task_fields(
         "override_by": admin,
         "override_at": at,
         "override_reason": reason,
+        "override_after_decline": bool(after_decline),
         "manager_consent": "approved",
         "manager_consent_by": admin,
         "manager_consent_at": at,
-        "consent_source": "peer_override",
+        "consent_source": (
+            "peer_override_after_decline" if after_decline else "peer_override"
+        ),
         "self_consented": False,
         "assignee_confirmation": {"state": "not_required", "at": None, "note": None},
         "at": at,
@@ -544,6 +796,8 @@ def mark_overridden(
     request["manager_consent"] = "approved"
     request["manager_consent_by"] = admin
     request["manager_consent_at"] = at
+    if isinstance(request.get("contest"), Mapping):
+        mark_contest_decided(request, outcome="overridden", by=admin, at=at, note=reason)
     request["updated_at"] = at
 
 
@@ -559,6 +813,16 @@ def mark_manager_cancelled(request: dict[str, Any], *, reason: str, at: str) -> 
     request["state"] = "cancelled"
     request["cancellation_reason"] = "manager_cancelled"
     request["note"] = reason
+    request["updated_at"] = at
+
+
+def mark_self_decided(
+    request: dict[str, Any], *, roles: Sequence[str], at: str
+) -> None:
+    """D3: the deciding admin is the creator or the target; the conflict is marked."""
+    request["self_decided"] = True
+    request["conflict_roles"] = list(dict.fromkeys(roles))
+    request["self_decided_at"] = at
     request["updated_at"] = at
 
 
@@ -650,8 +914,11 @@ def extend_deadline(
     current = target_deadline(request, now)
     if current is None:
         raise RequestError(
-            "the peer request has no deadline to extend",
-            code="REQUEST_NOT_OPEN",
+            "REQUEST_NOT_OPEN",
+            language.failure(
+                "این درخواست همتا مهلتی برای تمدید ندارد",
+                "وضعیت آن را با `request status` ببینید و در صورت نیاز با مدیر هماهنگ کنید",
+            ),
             details={"request_id": request.get("id")},
         )
     day = _next_working(
@@ -721,6 +988,10 @@ def cancellation_reason(
     """Why an open request must be cancelled by the world changing, if at all."""
     if request.get("state") not in OPEN_STATES:
         return None
+    # A contested decline expires as ``expired`` at close; it is never
+    # cancelled by the sprint ending.
+    if request.get("escalation_source") == "declined":
+        return None
     if method and method != "scrum":
         return "kanban"
     if status == "completed" or (end_date is not None and now.date() >= end_date):
@@ -766,13 +1037,12 @@ def request_summary(
         "manager_consent": request.get("manager_consent"),
         "cancellation_reason": request.get("cancellation_reason"),
         "note": request.get("note"),
+        "escalation_source": request.get("escalation_source"),
         "dedup_status": request.get("dedup_status"),
         "dedup_resolution": request.get("dedup_resolution"),
     }
-    if reveal_decline and isinstance(request.get("decline"), Mapping):
-        summary["decline"] = {"at": request["decline"].get("at")}
-    else:
-        summary["decline"] = None
+    summary["decline"] = decline_view(request) if reveal_decline else None
+    summary["contest"] = contest_view(request) if reveal_decline else None
     if capacity_preview is not None:
         summary["capacity_preview"] = dict(capacity_preview)
     return summary
@@ -814,7 +1084,8 @@ def render_dm(
             "",
             f"پذیرش: request accept --request-id {request_id}",
             f'پیشنهاد متقابل: request counter --request-id {request_id} --hours <n> --scope-note "<note>"',
-            f"رد: request decline --request-id {request_id}",
+            f'رد: request decline --request-id {request_id} --reason-code <code> [--note "<note>"]',
+            "کد دلیل رد الزامی است: capacity | conflict | skills | scope_unclear | other",
             f"ref: nabat-peer/{request_id}",
         ]
     )
@@ -851,6 +1122,7 @@ def render_override_dm(
     capacity: Mapping[str, Any] | None,
     reason: str,
     gate_reason: str | None = None,
+    self_decided: bool = False,
 ) -> str:
     """The manager override notice: content, capacity impact, and the reason."""
     criteria = [
@@ -862,15 +1134,23 @@ def render_override_dm(
         f"از تو خواسته شده مالک این کار باشی: {request.get('title')}",
         "",
         f"ساعت: {_hours(request.get('hours_needed'))}",
-        "",
-        "علت",
-        str(request.get("cause") or "—"),
-        "",
-        "راه‌حل پیشنهادی",
-        str(request.get("proposed_solution") or "—"),
-        "",
-        "معیارهای پذیرش",
     ]
+    if self_decided:
+        lines.append(
+            "توجه: تصمیم‌گیرنده یکی از طرف‌های همین درخواست است؛ این تصمیم شخصی است."
+        )
+    lines.extend(
+        [
+            "",
+            "علت",
+            str(request.get("cause") or "—"),
+            "",
+            "راه‌حل پیشنهادی",
+            str(request.get("proposed_solution") or "—"),
+            "",
+            "معیارهای پذیرش",
+        ]
+    )
     lines.extend(f"- {criterion}" for criterion in criteria)
     lines.extend(
         [
@@ -893,6 +1173,130 @@ def render_override_dm(
             f"ref: nabat-peer-override/{request.get('id')}",
         ]
     )
+    return "\n".join(lines)
+
+
+def render_decline_notice(
+    request: Mapping[str, Any],
+    *,
+    creator_display: str,
+    target: str,
+    contest_deadline_at: str | None,
+) -> str:
+    """The creator learns the band and the deadline, never the target's reason."""
+    preview = decline_view(request) or {}
+    request_id = str(request.get("id") or "")
+    lines = [
+        f"پاسخ {target} به درخواست همتا {request_id}: رد شد.",
+        f"کار: {request.get('title')}",
+        f"باند دلیل: {preview.get('reason_band') or INFERRED_BAND}",
+        f"مهلت اعتراض: {language.format_moment(contest_deadline_at)}",
+    ]
+    if preview.get("reason_band") == "wrong_ask":
+        lines.append(
+            "این باند یعنی کار برای مسئول نامناسب است؛ جایگزینی مدیر روی آن مجاز نیست."
+        )
+    lines.extend(
+        [
+            "",
+            "اگر رد را ناعادلانه می‌دانید، تا مهلت بالا اعتراض کنید:",
+            f'request contest --request-id {request_id} --reason "<why>"',
+            f"بازخوانی: request status --request-id {request_id}",
+            f"ref: nabat-peer-decline/{request_id}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_uphold_notice(
+    request: Mapping[str, Any], *, admin: str, creator_display: str
+) -> str:
+    """The manager agreed with the decline; the creator is told plainly."""
+    request_id = str(request.get("id") or "")
+    return "\n".join(
+        [
+            f"اعتراض شما روی درخواست همتا {request_id} بررسی شد.",
+            f"کار: {request.get('title')}",
+            f"تصمیم {admin}: رد مسئول به قوت خود می‌ماند.",
+            "هیچ تسکی ساخته نشد. اگر کار را تغییر داده‌اید، درخواست تازه‌ای بسازید.",
+            f"ref: nabat-peer-uphold/{request_id}",
+        ]
+    )
+
+
+def render_after_decline_override_notice(
+    request: Mapping[str, Any], *, admin: str, task_id: str
+) -> str:
+    """The creator is told the contest ended in a manager-assigned task."""
+    request_id = str(request.get("id") or "")
+    return "\n".join(
+        [
+            f"اعتراض شما روی درخواست همتا {request_id} پذیرفته شد.",
+            f"کار: {request.get('title')}",
+            f"تصمیم {admin}: کار به‌صورت تسک واگذارشده ساخته شد ({task_id}).",
+            "مسئول می‌تواند تأیید کند، تغییر بخواهد یا رد کند؛ تأیید اضافه‌بار همچنان "
+            "تصمیم خود اوست.",
+            f"ref: nabat-peer-decline-override/{request_id}",
+        ]
+    )
+
+
+def render_contest_expired_notice(
+    request: Mapping[str, Any], *, sprint: str
+) -> str:
+    """An open contest expires with the sprint; the decline still stands."""
+    request_id = str(request.get("id") or "")
+    return "\n".join(
+        [
+            f"اعتراض شما روی درخواست همتا {request_id} با بسته شدن {sprint} منقضی شد.",
+            "رد مسئول به قوت خود می‌ماند و هیچ تسکی ساخته نشد.",
+            "برای اسپرینت بعد، اگر کار را تغییر داده‌اید، درخواست تازه‌ای بسازید.",
+            f"ref: nabat-peer-contest-expired/{request_id}",
+        ]
+    )
+
+
+def render_contest_dm(
+    request: Mapping[str, Any],
+    *,
+    creator: str,
+    target: str,
+    capacity: Mapping[str, Any] | None,
+    decline_code: str | None,
+    decline_note: str | None,
+    contest: Mapping[str, Any] | None,
+) -> str:
+    """The private admin case for a contested decline, with the exact facts."""
+    request_id = str(request.get("id") or "")
+    block = dict(contest or {})
+    band = reason_band_of(request)
+    deadline = (decline_view(request) or {}).get("contest_deadline")
+    lines = [
+        f"یک درخواست همتا رد شده و اعتراض دارد: {request_id}",
+        f"{creator} → {target} · {_hours(request.get('hours_needed'))}",
+        f"کار: {request.get('title')}",
+        "",
+        render_capacity_preview(capacity),
+        "",
+        f"کد دلیل رد: {decline_code or '—'} · باند: {band}",
+        f"یادداشت مسئول: {decline_note or '—'}",
+        f"مهلت اعتراض: {language.format_moment(deadline)}",
+        f"اعتراض‌کننده: {block.get('by') or '—'}",
+        f"دلیل اعتراض: {block.get('reason') or '—'}",
+        "",
+        "این پیام خصوصی ادمین‌هاست؛ مسئول از اعتراض باخبر نمی‌شود.",
+    ]
+    if band == "wrong_ask":
+        lines.append(
+            f"جایگزینی روی این باند مجاز نیست؛ گزینه: request uphold --request-id {request_id} --reason \"<why>\""
+        )
+    else:
+        lines.append(
+            f"تصمیم: request override --request-id {request_id} --reason \"<why>\" "
+            f"یا request uphold --request-id {request_id} --reason \"<why>\""
+        )
+    lines.append("تمدید پس از رد ممکن نیست.")
+    lines.append(f"ref: nabat-peer-contest/{request_id}")
     return "\n".join(lines)
 
 
@@ -926,9 +1330,25 @@ __all__ = (
     "ACCEPTED_STATES",
     "CONTENT_FIELDS",
     "DEFAULT_CANCELLATION_REASONS",
+    "DECLINE_REASONS",
+    "DECLINE_BANDS",
+    "CONTEST_OUTCOMES",
     "RequestError",
     "empty_counter",
     "empty_decline",
+    "empty_contest",
+    "decline_band",
+    "decline_view",
+    "contest_view",
+    "reason_band_of",
+    "peer_decline_entry",
+    "declined_entry",
+    "contest_deadline",
+    "contest_deadline_moment",
+    "is_contestable",
+    "mark_contest",
+    "mark_contest_decided",
+    "close_decline_window",
     "new_request",
     "find_request",
     "request_order",
@@ -970,4 +1390,9 @@ __all__ = (
     "render_counter_dm",
     "render_override_dm",
     "render_question_dm",
+    "render_decline_notice",
+    "render_uphold_notice",
+    "render_after_decline_override_notice",
+    "render_contest_expired_notice",
+    "render_contest_dm",
 )

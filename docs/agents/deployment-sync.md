@@ -59,7 +59,7 @@ the feature switch with `git checkout`: it is not tracked, so re-run
    docker compose up -d --force-recreate
    ```
 
-   `docker compose build` stops at the `runtime` target: the 845-test suite is a
+   `docker compose build` stops at the `runtime` target: the unit suite is a
    `gate` stage that CI and `verify.sh` run, so it is not on the deploy path.
    Build it explicitly when you want the image-layout proof (a few seconds when
    everything else is warm, ~90s cold):

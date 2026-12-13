@@ -8,7 +8,7 @@ record lock, Draft writes, the review record, and the Mattermost post.
 from __future__ import annotations
 
 import copy
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -18,11 +18,13 @@ import yaml
 from .. import (
     atomic,
     capacity as capacity_engine,
+    configfile,
     dedup,
     diagnostics,
     envelope,
     feature,
     intake,
+    language,
     locking,
     metrics as metrics_engine,
     model,
@@ -57,6 +59,55 @@ ROUND_CAP_REACHED = "ROUND_CAP_REACHED"
 OVERLOAD_CONSENT_REQUIRED = "OVERLOAD_CONSENT_REQUIRED"
 
 
+# ── Person-facing copy (S4 voice) ───────────────────────────────────────────
+
+# Every person-reader failure in this module speaks «problem؛ action» through
+# ``language.failure``; operator diagnostics keep their exact English text and
+# the ``--flag`` usage errors stay English for the agent (ADR 0004). These
+# helpers exist only because the same sentence is raised from several commands.
+
+
+def _no_review(sprint_name: str) -> str:
+    """No manager-review record exists yet for this sprint."""
+    return language.failure(
+        f"برای `{sprint_name}` هنوز بازبینی مدیری ثبت نشده است",
+        "اول `review open` را برای این اسپرینت اجرا کنید",
+    )
+
+
+def _record_unreadable() -> str:
+    """The stored review record cannot be parsed; an operator repairs it."""
+    return language.failure(
+        "the stored manager-review record cannot be parsed or has no frontmatter",
+        "این خطا را به مدیر سیستم بگویید تا سند بازبینی را بررسی کند",
+        reader="operator",
+    )
+
+
+def _already_decided(subject: str, reason: Any) -> str:
+    """A batch holding ``subject`` already carries a decision."""
+    return language.failure(
+        f"{subject} قبلاً `{reason}` شده است",
+        "اولین تصمیم معتبر همین است؛ با `review show` وضعیت دسته‌ها را ببینید",
+    )
+
+
+def _invalid_draft(action: str) -> str:
+    """The write would leave the Draft invalid, so nothing is written."""
+    return language.failure(
+        f"این {action} پیش‌نویس را نامعتبر می‌ساخت و چیزی نوشته نشد",
+        "این خطا را به مدیر سیستم بگویید تا پیش‌نویس را بررسی کند",
+    )
+
+
+def _stale_revision() -> str:
+    """The Draft moved under the caller's ``--base-revision``."""
+    return language.failure(
+        "پیش‌نویس پس از خواندن شما تغییر کرده است",
+        "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+    )
+
+
 # ── Paths ───────────────────────────────────────────────────────────────────
 
 
@@ -89,15 +140,17 @@ def load_review(path: Path) -> dict[str, Any] | None:
         document = frontmatter.loads(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise TaskError(
-            "the manager-review record is unreadable; ask an operator to repair it",
+            _record_unreadable(),
             code="REVIEW_NOT_FOUND",
+            reader="operator",
             details={"path": str(path), "error": str(exc)},
         ) from exc
     metadata = document.metadata if isinstance(document.metadata, dict) else {}
     if not metadata:
         raise TaskError(
-            "the manager-review record has no frontmatter; ask an operator to repair it",
+            _record_unreadable(),
             code="REVIEW_NOT_FOUND",
+            reader="operator",
             details={"path": str(path)},
         )
     return model.jsonable(metadata)
@@ -159,7 +212,7 @@ def sprint_context(
     ref = capacity_commands._resolve_sprint(vault, sprint)
     raw = _raw_sprint(vault, str(ref["name"]))
     config_file = capacity_engine.resolve_config_path(vault, config_path)
-    timezone_name = capacity_commands._timezone(
+    timezone_name = configfile.sprint_timezone_name(
         vault, str(raw.get("timezone") or "").strip() or None, config_file
     )
     from zoneinfo import ZoneInfo
@@ -197,6 +250,19 @@ def parse_now(value: str | None, timezone: Any) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone)
     return parsed
+
+
+def _parse_moment(value: Any, timezone: Any) -> datetime | None:
+    """Lenient read for an optional stored timestamp; ``None`` when unusable."""
+    if not value or not str(value).strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone)
+    return moment
 
 
 # ── Drafts and the active set ───────────────────────────────────────────────
@@ -304,6 +370,9 @@ def _batch_data(batch: Mapping[str, Any]) -> dict[str, Any]:
         "plan_version": batch.get("plan_version"),
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
         "decision": batch.get("decision"),
+        "state": batch.get("state"),
+        "paused": _paused_batch(batch),
+        "opened_at": batch.get("opened_at"),
     }
 
 
@@ -435,13 +504,280 @@ def _nudge_primary_admins(
     for result in results:
         if result.get("status") == "failed":
             warnings.append(
-                f"the primary-report nudge to {result.get('recipient')} failed: "
+                f"یادآور گزارش اصلی برای {result.get('recipient')} فرستاده نشد: "
                 f"{result.get('error')}"
             )
     return warnings
 
 
 # ── open ────────────────────────────────────────────────────────────────────
+
+
+def proposal_ref(review_id: Any) -> str:
+    return f"nabat-proposal/{review_id}"
+
+
+def _post_proposal_notice(
+    vault: Path,
+    path: Path,
+    batch: Mapping[str, Any],
+    text: str,
+    *,
+    at: datetime,
+    env: Mapping[str, str] | None,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """Post the proposal notice and record its id inside the batch lock.
+
+    The clock that matters starts before this call: the task and the batch are
+    already committed. A channel failure is a loud warning and never a silent
+    success; a retry adopts the existing post by its ref instead of posting
+    twice.
+    """
+    review_id = batch.get("review_id")
+    report = batch.get("report") if isinstance(batch.get("report"), Mapping) else {}
+    if report.get("message_id"):
+        return dict(report)
+    notice = {
+        "message_id": None,
+        "channel_id": None,
+        "permalink": None,
+        "posted_at": None,
+        "post_error": None,
+    }
+    body = str(text).rstrip() + f"\n\nref: {proposal_ref(review_id)}"
+    posted: Mapping[str, Any] | None = None
+    if report.get("post_error"):
+        try:
+            transport = mattermost.transport_for(dict(env) if env is not None else None)
+            posted = transport.find_channel_post(proposal_ref(review_id))
+        except mattermost.MattermostUnavailable:
+            posted = None
+    if posted is None:
+        try:
+            transport = mattermost.transport_for(dict(env) if env is not None else None)
+            posted = transport.send_report(body)
+        except mattermost.MattermostUnavailable as exc:
+            notice["post_error"] = str(exc)
+            warnings.append(
+                "ارسال پیشنهاد به کانال مدیریت ناموفق بود "
+                f"({exc})؛ پیام‌های خصوصی ادمین‌ها هنوز تلاش می‌شوند"
+            )
+            _record_notice(path, review_id, notice)
+            return notice
+    notice.update(
+        {
+            "message_id": posted.get("id"),
+            "channel_id": posted.get("channel_id"),
+            "permalink": posted.get("permalink"),
+            "posted_at": _iso(at),
+        }
+    )
+    _record_notice(path, review_id, notice)
+    return notice
+
+
+def _record_notice(path: Path, review_id: Any, notice: Mapping[str, Any]) -> None:
+    with locking.lock_for(path):
+        record = load_review(path)
+        if record is None:
+            return
+        for item in record.get("batches") or []:
+            if isinstance(item, dict) and str(item.get("review_id")) == str(review_id):
+                report = item.get("report") if isinstance(item.get("report"), dict) else {}
+                report.update({key: notice.get(key) for key in (
+                    "message_id",
+                    "channel_id",
+                    "permalink",
+                    "posted_at",
+                    "post_error",
+                )})
+                item["report"] = report
+                break
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+
+def _paused_batch(batch: Mapping[str, Any]) -> bool:
+    return bool(batch.get("paused")) or str(batch.get("state") or "") == "awaiting_consent"
+
+
+def _notified_section(vault: Path, sprint: str, record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Who was told, when, and how: the channel post, then each private DM.
+
+    It joins the review record with the notification ledger, so the section is
+    evidence rather than a promise: a ``pending`` row names its real due slot, a
+    ``failed`` row carries its last error, and a self-decision shows ``skipped``.
+    """
+    try:
+        entries = notify.NotificationLedger(vault, sprint).load()
+    except notify.NotificationError:
+        entries = []
+    decisions_by_review: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        if str(entry.get("kind")) != "review_decision":
+            continue
+        payload = entry.get("payload") if isinstance(entry.get("payload"), Mapping) else {}
+        ids = [str(payload.get("review_id") or "")]
+        ids.extend(str(item) for item in payload.get("review_ids") or [])
+        row = {
+            "recipient": entry.get("recipient"),
+            "action": payload.get("action"),
+            "task_id": payload.get("task_id"),
+            "state": entry.get("state"),
+            "due_at": entry.get("due_at"),
+            "sent_at": entry.get("sent_at"),
+            "message_id": entry.get("message_id"),
+            "skip_reason": entry.get("skip_reason"),
+            "attempts": entry.get("attempts"),
+            "last_error": entry.get("last_error"),
+        }
+        for review_id in dict.fromkeys(item for item in ids if item):
+            decisions_by_review.setdefault(review_id, []).append(dict(row))
+    rows: list[dict[str, Any]] = []
+    for batch in record.get("batches") or []:
+        if not isinstance(batch, Mapping):
+            continue
+        review_id = str(batch.get("review_id"))
+        adhoc = str(batch.get("kind")) == "adhoc"
+        report = batch.get("report") if isinstance(batch.get("report"), Mapping) else {}
+        admins = []
+        if adhoc:
+            for entry in entries:
+                if entry.get("kind") != "adhoc_consent":
+                    continue
+                payload = entry.get("payload") if isinstance(entry.get("payload"), Mapping) else {}
+                if str(payload.get("review_id") or "") != review_id:
+                    continue
+                admins.append(
+                    {
+                        "recipient": entry.get("recipient"),
+                        "sequence": entry.get("sequence"),
+                        "state": entry.get("state"),
+                        "due_at": entry.get("due_at"),
+                        "sent_at": entry.get("sent_at"),
+                        "message_id": entry.get("message_id"),
+                        "skip_reason": entry.get("skip_reason"),
+                        "attempts": entry.get("attempts"),
+                        "last_error": entry.get("last_error"),
+                    }
+                )
+        admins.sort(key=lambda item: (str(item.get("recipient")), str(item.get("sequence"))))
+        decisions = decisions_by_review.get(review_id, [])
+        decisions.sort(key=lambda item: (str(item.get("recipient")), str(item.get("due_at"))))
+        rows.append(
+            {
+                "review_id": review_id,
+                "developer": batch.get("developer"),
+                "state": batch.get("state"),
+                "paused": _paused_batch(batch),
+                "channel": {
+                    "posted_at": report.get("posted_at") or report.get("sent_at"),
+                    "message_id": report.get("message_id"),
+                    "channel_id": report.get("channel_id"),
+                    "permalink": report.get("permalink"),
+                    "error": report.get("post_error"),
+                }
+                if adhoc
+                else None,
+                "admins": admins,
+                "decisions": decisions,
+            }
+        )
+    return rows
+
+
+def _unsent_notices(vault: Path, sprint: str, *, now: datetime) -> list[dict[str, Any]]:
+    """Decision notices still undelivered after the sweep, for the daily report."""
+    try:
+        entries = notify.NotificationLedger(vault, sprint).load()
+    except notify.NotificationError:
+        return []
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        if str(entry.get("kind")) != "review_decision":
+            continue
+        state = str(entry.get("state") or "")
+        if state not in ("pending", "failed", "sending"):
+            continue
+        due = _parse_moment(entry.get("due_at"), now.tzinfo)
+        overdue = due is None or due <= now
+        if state != "failed" and not overdue:
+            continue
+        payload = entry.get("payload") if isinstance(entry.get("payload"), Mapping) else {}
+        rows.append(
+            {
+                "key": entry.get("key"),
+                "recipient": entry.get("recipient"),
+                "action": payload.get("action"),
+                "review_id": payload.get("review_id"),
+                "state": state,
+                "due_at": entry.get("due_at"),
+                "attempts": entry.get("attempts"),
+                "last_error": entry.get("last_error"),
+            }
+        )
+    rows.sort(key=lambda item: (str(item.get("recipient")), str(item.get("due_at"))))
+    return rows
+
+
+def _proposal_rows(
+    context: Mapping[str, Any],
+    record: Mapping[str, Any],
+    *,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """One row per undecided proposal, for the daily report.
+
+    ``escalated`` is true once one full working day passed without a decision;
+    there is no artificial deadline, so ``close_date`` is the only terminal.
+    """
+    rows: list[dict[str, Any]] = []
+    for batch in record.get("batches") or []:
+        if not isinstance(batch, Mapping) or batch.get("decision") is not None:
+            continue
+        if str(batch.get("kind")) != "adhoc":
+            continue
+        report = batch.get("report") if isinstance(batch.get("report"), Mapping) else {}
+        opened = _parse_moment(
+            batch.get("opened_at") or report.get("posted_at") or report.get("sent_at"),
+            context["timezone"],
+        )
+        elapsed = (
+            calendar.working_days_elapsed(
+                opened,
+                now,
+                workdays=context["workdays"],
+                holidays=context["holidays"],
+            )
+            if opened is not None
+            else 0
+        )
+        tasks = [item for item in batch.get("tasks") or [] if isinstance(item, Mapping)]
+        hours = sum(
+            float(item.get("hours") or 0)
+            for item in tasks
+            if isinstance(item.get("hours"), (int, float))
+            and not isinstance(item.get("hours"), bool)
+        )
+        rows.append(
+            {
+                "review_id": batch.get("review_id"),
+                "developer": batch.get("developer"),
+                "kind": batch.get("kind"),
+                "state": "awaiting_consent" if _paused_batch(batch) else "awaiting_decision",
+                "task_ids": [str(item.get("id")) for item in tasks],
+                "hours": round(hours, 2),
+                "waiting_since": opened.replace(microsecond=0).isoformat()
+                if opened is not None
+                else None,
+                "working_days": elapsed,
+                "escalated": elapsed >= 1 and now.time() >= calendar.MORNING_SLOT,
+                "close_date": context["end_date"].isoformat(),
+            }
+        )
+    rows.sort(key=lambda item: (str(item.get("developer")), str(item.get("review_id"))))
+    return rows
 
 
 def _open_core(
@@ -491,8 +827,12 @@ def _open_core(
     requested = rbac.normalize(developer) if developer else None
     if requested and requested in escalated:
         raise TaskError(
-            f"{requested} reached the {review_engine.MAX_REFINEMENT_ROUNDS}-refinement cap; "
-            "an admin must accept, edit, or cancel the batch",
+            language.failure(
+                f"دور اصلاح `{requested}` به سقف "
+                f"{review_engine.MAX_REFINEMENT_ROUNDS} دور رسیده است",
+                "دسته را با `review accept`، `review edit` یا `review cancel-task` "
+                "تعیین تکلیف کنید",
+            ),
             code=ROUND_CAP_REACHED,
             details={
                 "sprint": sprint_name,
@@ -505,7 +845,10 @@ def _open_core(
         )
     if requested and requested in already and requested not in reopenable:
         raise TaskError(
-            f"{requested} already has a review batch for this sprint",
+            language.failure(
+                f"برای `{requested}` در این اسپرینت دسته بازبینی باز شده است",
+                "دسته موجود را با `review status` ببینید یا پس از تصمیم دوباره تلاش کنید",
+            ),
             code=ALREADY_REPORTED,
             details={
                 "sprint": sprint_name,
@@ -544,7 +887,10 @@ def _open_core(
     if developer and readiness and readiness[0].status == "exception":
         first = readiness[0]
         raise TaskError(
-            f"{first.developer} is not ready for a supplemental batch: {first.detail}",
+            language.failure(
+                f"`{first.developer}` برای دسته تکمیلی آماده نیست: {first.detail}",
+                "علت را برطرف کنید و دوباره `review open` را اجرا کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={
                 "developer": first.developer,
@@ -596,8 +942,10 @@ def _open_core(
 
     if send_at is None:
         raise TaskError(
-            "the review gate is waiting: not every developer is ready and the T-1 fallback "
-            "has not arrived",
+            language.failure(
+                "دروازه بازبینی هنوز منتظر است و مهلت جایگزین `T-1` نرسیده",
+                "آماده‌شدن توسعه‌دهنده‌ها را بررسی کنید و دوباره تلاش کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={
                 **base_data,
@@ -635,7 +983,7 @@ def _open_core(
                     text,
                     env=env,
                     primary=True,
-                    failure_note="the report was stored but not sent",
+                    failure_note="گزارش ذخیره شد اما ارسال نشد",
                 )
                 if transport_status == "partial":
                     return envelope.ok(
@@ -661,8 +1009,11 @@ def _open_core(
                     warnings=warnings,
                 )
         raise TaskError(
-            "a primary report already exists for this sprint; open a supplemental batch with "
-            "--developer after a developer becomes ready",
+            language.failure(
+                "گزارش اصلی این اسپرینت قبلاً ثبت شده است",
+                "برای توسعه‌دهنده‌ای که تازه آماده شده دسته تکمیلی را با "
+                "`review open --developer <name>` باز کنید",
+            ),
             code=ALREADY_REPORTED,
             details={**base_data, "existing": _record_data(path, record)},
         )
@@ -828,8 +1179,7 @@ def _open_core(
             env=env,
             primary=(kind == "primary"),
             failure_note=(
-                "the review record and batch were stored, but the management post failed; "
-                "retry the report"
+                "سند بازبینی و دسته ذخیره شدند اما ارسال به کانال مدیریت ناموفق بود"
             ),
             batches=batches,
         )
@@ -966,42 +1316,24 @@ def open_review(
 # ── ad-hoc review ───────────────────────────────────────────────────────────
 
 
-def _self_decision_roles(
+def _self_consent_roles(
     admin: str, *, developer: str, tasks: Sequence[Mapping[str, Any]]
 ) -> list[str]:
-    """The ways one admin is also the subject of a batch (D17)."""
+    """The ways one admin is also the subject of a batch (D2).
+
+    Own work is developer or assignee. Being the creator alone no longer
+    excludes or marks a decision: an admin who assigned a task to someone else
+    approves it like any other admin.
+    """
     roles: list[str] = []
     if admin and admin == rbac.normalize(developer):
         roles.append("developer")
     for task in tasks:
         if not isinstance(task, Mapping):
             continue
-        if admin and admin == rbac.normalize(task.get("creator")):
-            roles.append("creator")
-        if admin and admin == rbac.normalize(task.get("assignee")):
+        if admin and admin == rbac.normalize(task.get("assignee")) and "assignee" not in roles:
             roles.append("assignee")
     return roles
-
-
-def _require_no_self_decision(
-    admin: str,
-    *,
-    developer: str,
-    tasks: Sequence[Mapping[str, Any]],
-    env: Mapping[str, str] | None,
-    subject: str,
-) -> None:
-    """Refuse a decision when the admin owns the work; report a deadlock."""
-    rbac.refuse_self_decision(
-        admin,
-        _self_decision_roles(admin, developer=developer, tasks=tasks),
-        subject=subject,
-        env=env,
-        details={"developer": developer, "subject": subject},
-        deadlock_outcome=(
-            "nothing is approved automatically and the batch stays open"
-        ),
-    )
 
 
 def _batch_task_rows(
@@ -1079,17 +1411,21 @@ def _adhoc_guard(
     *,
     developer: str,
 ) -> None:
-    if (_open_batch_for(record, developer)) is not None:
-        raise TaskError(
-            f"{developer} already has an open review batch; decide it before opening another",
-            code=ALREADY_REPORTED,
-            details={"developer": developer, "reason": "developer_already_in_batch"},
-        )
+    """Refuse a batch the developer cannot open; one open batch is no refusal.
+
+    Each mid-sprint proposal opens its own batch holding only its task. The
+    kind-agnostic "a batch is already open" guard no longer applies on this
+    path: `review accept-all` clears a queue in one action. The refinement cap
+    still refuses.
+    """
     review = metadata.get("review") if isinstance(metadata.get("review"), Mapping) else {}
     if review.get("escalated"):
         raise TaskError(
-            f"{developer} is escalated at the refinement cap; an admin must accept, "
-            "edit, or cancel the batch",
+            language.failure(
+                f"دسته `{developer}` در سقف دور اصلاح ارجاع شده است",
+                "با `review accept`، `review edit` یا `review cancel-task` "
+                "تصمیم نهایی را بگیرید",
+            ),
             code=ROUND_CAP_REACHED,
             details={"developer": developer, "reason": "round_cap"},
         )
@@ -1100,18 +1436,26 @@ def _adhoc_gate(
     selected: Sequence[Mapping[str, Any]],
     *,
     developer: str,
-) -> None:
+    allow_paused: bool = False,
+) -> list[str]:
+    """Validate the gate and return the overload reasons to pause on."""
     if not selected:
         raise TaskError(
-            f"{developer} has no ready ad-hoc task to review",
+            language.failure(
+                f"`{developer}` تسک آماده‌ای برای بازبینی موردی ندارد",
+                "تسک را با `task edit` آماده کنید و دوباره تلاش کنید",
+            ),
             code=REVIEW_NOT_READY,
             details={"developer": developer, "reason": "no_tasks"},
         )
     for task in selected:
         if task.get("state") != "ready":
             raise TaskError(
-                f"task {task.get('id')} is {task.get('state')}; only a ready task can enter "
-                "an ad-hoc review",
+                language.failure(
+                    f"تسک `{task.get('id')}` در وضعیت `{task.get('state')}` است و فقط "
+                    "تسک آماده وارد بازبینی موردی می‌شود",
+                    "تسک را آماده کنید و دوباره تلاش کنید",
+                ),
                 code=REVIEW_NOT_READY,
                 details={
                     "developer": developer,
@@ -1122,21 +1466,35 @@ def _adhoc_gate(
         missing = intake.missing_fields(task, developer)
         if missing:
             raise TaskError(
-                f"task {task.get('id')} still needs {', '.join(missing)}",
+                language.failure(
+                    f"تسک `{task.get('id')}` هنوز این فیلدها را ندارد: "
+                    + ", ".join(f"`{name}`" for name in missing),
+                    "فیلدها را با `task edit` کامل کنید",
+                ),
                 code="TASK_INCOMPLETE",
                 details={"task_id": task.get("id"), "missing_fields": missing},
             )
         reasons = dedup.blocking_reasons(task)
         if reasons:
             raise TaskError(
-                f"task {task.get('id')} has unsettled dedup ({', '.join(reasons)})",
+                language.failure(
+                    f"تسک `{task.get('id')}` تکراری‌زدایی حل‌نشده دارد ("
+                    + ", ".join(f"`{reason}`" for reason in reasons)
+                    + ")",
+                    "تصمیم تکراری‌زدایی را با `dedup decide` بگیرید",
+                ),
                 code="DEDUP_REQUIRED",
                 details={"task_id": task.get("id"), "reasons": reasons},
             )
-    gate = plan_engine.review_gate(metadata, selected)
+    # The overload question is about the whole plan, not only this batch: a
+    # 4h proposal can push a 54h plan past a 54h capacity.
+    gate = plan_engine.review_gate(metadata)
     if plan_engine.GATE_ZERO_CAPACITY in gate.reasons:
         raise TaskError(
-            "the sprint leaves zero capacity and the ad-hoc work cannot be reviewed",
+            language.failure(
+                "ظرفیت اسپرینت صفر است و کار موردی قابل بازبینی نیست",
+                "ظرفیت را اصلاح کنید یا تسک را لغو کنید",
+            ),
             code="REVIEW_BLOCKED",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1149,9 +1507,12 @@ def _adhoc_gate(
             plan_engine.GATE_CONSENT_STALE,
         )
     ]
-    if overload:
+    if overload and not allow_paused:
         raise TaskError(
-            "the ad-hoc work is over capacity; consent to the gap or cut the hours first",
+            language.failure(
+                "کار موردی از ظرفیت اسپرینت بیشتر است",
+                "با `consent overload` اضافه‌بار را تأیید کنید یا ساعت‌ها را کم کنید",
+            ),
             code=OVERLOAD_CONSENT_REQUIRED,
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1167,7 +1528,10 @@ def _adhoc_gate(
     ]
     if capacity_reasons:
         raise TaskError(
-            "capacity is not computed for the ad-hoc plan; compute it before review",
+            language.failure(
+                "ظرفیت برنامه موردی محاسبه نشده است",
+                "با `capacity compute` آن را محاسبه کنید و دوباره تلاش کنید",
+            ),
             code="STALE_CAPACITY",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
@@ -1176,10 +1540,14 @@ def _adhoc_gate(
     ]
     if other:
         raise TaskError(
-            "the ad-hoc review gate is blocked: " + ", ".join(other),
+            language.failure(
+                "دروازه بازبینی موردی مسدود است: " + ", ".join(other),
+                "علت‌های فهرست‌شده را برطرف کنید و دوباره تلاش کنید",
+            ),
             code="REVIEW_BLOCKED",
             details={"developer": developer, "reasons": gate.reasons, "gate": gate.to_dict()},
         )
+    return overload
 
 
 def _build_adhoc(
@@ -1228,20 +1596,57 @@ def _build_adhoc(
     return batch, text
 
 
+def _persian_hours(value: Any) -> str:
+    """Team copy spells hours in Persian: «8 ساعت» with Latin digits (D7)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "—"
+    number = float(value)
+    label = f"{int(number)}" if number.is_integer() else f"{number:g}"
+    return f"{label} ساعت"
+
+
 def _adhoc_dm_text(
-    sprint: str, developer: str, batch: Mapping[str, Any]
+    sprint: str,
+    developer: str,
+    batch: Mapping[str, Any],
+    *,
+    paused: bool = False,
 ) -> str:
     lines = [
         f"Nabat · {sprint} بازبینی موردی",
         f"{developer} در میانه اسپرینت فعال کار اضافه کرد:",
     ]
     for item in batch.get("tasks") or []:
-        lines.append(f"- {item.get('id')} · {_hours_text(item.get('hours'))}")
-    lines.append(
-        "به‌صورت خصوصی تصمیم بگیرید: review accept --developer "
-        f"{developer} | review edit | review send-back | review cancel-task. "
-        "هرگز در کانال تیم منتشر نمی‌شود."
-    )
+        lines.append(f"- {item.get('id')} · {_persian_hours(item.get('hours'))}")
+    if paused:
+        lines.append(
+            f"این پیشنهاد تا تأیید اضافه‌بار {developer} تصمیم‌پذیر نیست؛ "
+            f"{developer} با `consent overload` آن را تأیید می‌کند و پس از آن "
+            "پیام «آماده تصمیم» می‌آید. تا آن زمان تصمیمی لازم نیست."
+        )
+    else:
+        lines.append(
+            "به‌صورت خصوصی تصمیم بگیرید: `review accept --developer "
+            f"{developer}` | `review edit` | `review send-back` | `review cancel-task`. "
+            "هرگز در کانال تیم منتشر نمی‌شود."
+        )
+    return "\n".join(lines)
+
+
+def _adhoc_channel_text(
+    sprint: str, developer: str, batch: Mapping[str, Any], *, paused: bool = False
+) -> str:
+    """The management post that starts the latency clock."""
+    lines = [f"Nabat · {sprint} پیشنهاد میان‌اسپرینت · {developer}"]
+    for item in batch.get("tasks") or []:
+        lines.append(f"- {item.get('id')} · {_persian_hours(item.get('hours'))}")
+    if paused:
+        lines.append(
+            f"در انتظار تأیید اضافه‌بار {developer}؛ پس از `consent overload` "
+            "دسته باز می‌شود و تصمیم مدیر لازم است."
+        )
+    else:
+        lines.append("منتظر تصمیم مدیر. تصمیم در پیام خصوصی است، نه در کانال تیم.")
     return "\n".join(lines)
 
 
@@ -1266,13 +1671,18 @@ def open_adhoc(
     env: dict[str, str] | None = None,
     require_admin: bool = True,
     preview: Mapping[str, Any] | None = None,
+    allow_paused: bool = False,
 ) -> envelope.Envelope:
-    """Open one developer's ad-hoc consent batch and post the ad-hoc report.
+    """Open one developer's ad-hoc proposal batch and post its notice.
 
     Reused by ``adhoc request`` (the developer creates the task and the batch in
     one step) and by ``review open --kind adhoc`` (an admin opens it later). It
     never approves: the manager's ``review accept`` is the consent, and the
     batch carries only its own tasks, capacity snapshot hash, and task hashes.
+
+    ``allow_paused`` is the proposal path: over capacity, the batch is still
+    created so both notices go out, but it is marked ``awaiting_consent`` and
+    cannot be decided until the developer runs ``consent overload``.
     """
     actor_name = (
         rbac.require_admin(actor, env)
@@ -1289,8 +1699,11 @@ def open_adhoc(
     sprint_name = str(context["name"])
     if str(context.get("status") or "").lower() in ("completed", "closed"):
         raise TaskError(
-            f"{sprint_name} is {context.get('status')}; an ad-hoc review cannot open for a "
-            "completed sprint",
+            language.failure(
+                f"اسپرینت `{sprint_name}` در وضعیت `{context.get('status')}` است و "
+                "بازبینی موردی برای آن باز نمی‌شود",
+                "برای اسپرینت جاری یا برنامه‌ریزی‌شده درخواست بدهید",
+            ),
             code="ADHOC_NOT_OPEN",
             details={
                 "sprint": sprint_name,
@@ -1302,6 +1715,28 @@ def open_adhoc(
     at = _iso(moment)
     path = review_path(vault, sprint_name)
     draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+    deadline = calendar.deadline_end(context["end_date"], context["timezone"])
+
+    def prepare(
+        metadata: Mapping[str, Any], record: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, list[str]]:
+        selected = _adhoc_selection(metadata, task_ids)
+        _adhoc_guard(metadata, record, developer=developer_name)
+        overload = _adhoc_gate(
+            metadata, selected, developer=developer_name, allow_paused=allow_paused
+        )
+        batch, text = _build_adhoc(
+            context, metadata, record, developer=developer_name, selected=selected, at=at
+        )
+        body_sha = review_engine.digest_text(text)
+        batch["report"]["sent_at"] = at
+        batch["report"]["body_sha256"] = body_sha
+        batch["opened_at"] = at
+        if overload:
+            batch["paused"] = True
+            batch["state"] = "awaiting_consent"
+            batch["paused_reasons"] = list(overload)
+        return batch, text, list(overload)
 
     if preview is not None:
         metadata = copy.deepcopy(dict(preview))
@@ -1317,16 +1752,9 @@ def open_adhoc(
     record.setdefault("batches", [])
     record.setdefault("report_log", [])
 
-    selected = _adhoc_selection(metadata, task_ids)
-    _adhoc_guard(metadata, record, developer=developer_name)
-    _adhoc_gate(metadata, selected, developer=developer_name)
-    batch, text = _build_adhoc(
-        context, metadata, record, developer=developer_name, selected=selected, at=at
-    )
-    body_sha = review_engine.digest_text(text)
-    batch["report"]["sent_at"] = at
-    batch["report"]["body_sha256"] = body_sha
-
+    batch, text, overload = prepare(metadata, record)
+    paused = bool(overload)
+    recipients = rbac.admins(dict(env) if env is not None else None)
     planned = {
         "action": "open_adhoc_review",
         "path": str(draft_file),
@@ -1334,9 +1762,15 @@ def open_adhoc(
         "review_id": batch["review_id"],
         "developer": developer_name,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
+        "paused": paused,
+        "would_post": _adhoc_channel_text(
+            sprint_name, developer_name, batch, paused=paused
+        ),
         "would_dm": {
-            "recipients": rbac.admins(dict(env) if env is not None else None),
-            "text": _adhoc_dm_text(sprint_name, developer_name, batch),
+            "recipients": recipients,
+            "text": _adhoc_dm_text(
+                sprint_name, developer_name, batch, paused=paused
+            ),
         },
     }
     base_data = {
@@ -1348,7 +1782,8 @@ def open_adhoc(
         "task_ids": planned["task_ids"],
         "report": text,
         "report_text": text,
-        "report_sha256": body_sha,
+        "report_sha256": batch["report"]["body_sha256"],
+        "paused": paused,
     }
     if effective_dry_run:
         return envelope.ok(
@@ -1372,21 +1807,19 @@ def open_adhoc(
             metadata, _body = draft_commands.load_draft(draft_file)
         else:
             metadata = copy.deepcopy(dict(preview))
-        selected = _adhoc_selection(metadata, task_ids)
-        _adhoc_guard(metadata, record, developer=developer_name)
-        _adhoc_gate(metadata, selected, developer=developer_name)
-        batch, text = _build_adhoc(
-            context, metadata, record, developer=developer_name, selected=selected, at=at
-        )
-        body_sha = review_engine.digest_text(text)
-        batch["report"]["sent_at"] = at
-        batch["report"]["body_sha256"] = body_sha
+        batch, text, overload = prepare(metadata, record)
+        paused = bool(overload)
         review_engine.apply_open(metadata, batch, developer=developer_name, actor=actor_name)
+        # The ad-hoc batch freezes only its own task, but the overload consent
+        # is about the whole plan. The Draft's review record must bind to the
+        # same plan version the consent uses, or a valid consent reads as stale.
+        plan_review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
+        plan_review["plan_version"] = plan_engine.review_gate(metadata).plan_version
+        metadata["review"] = plan_review
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the ad-hoc review would write an invalid Draft: {first.message}",
+                _invalid_draft("بازبینی موردی"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -1407,15 +1840,56 @@ def open_adhoc(
         save_review(path, record)
 
     warnings: list[str] = []
+    # The notice comes first: a channel failure is a warning, never a silent
+    # success, and the admin DMs are still attempted.
+    notice = _post_proposal_notice(
+        vault,
+        path,
+        batch,
+        _adhoc_channel_text(sprint_name, developer_name, batch, paused=paused)
+        + "\n\n"
+        + text,
+        at=moment,
+        env=env,
+        warnings=warnings,
+    ) if send else {
+        "message_id": None,
+        "channel_id": None,
+        "permalink": None,
+        "posted_at": None,
+        "post_error": None,
+    }
+
+    mapping = draft_commands.load_team_mapping(vault)
+    dm_text = _adhoc_dm_text(sprint_name, developer_name, batch, paused=paused)
+    delivery: dict[str, dict[str, Any]] = {}
     transport_status = "not_sent"
-    posted: dict[str, Any] | None = None
-    recipients = rbac.admins(dict(env) if env is not None else None)
-    dm_text = _adhoc_dm_text(sprint_name, developer_name, batch)
     if send and recipients:
         transport = mattermost.transport_for(dict(env) if env is not None else None)
-        delivered = 0
-        failed = 0
+        counts = {"sent": 0, "queued": 0, "failed": 0, "skipped": 0}
+        sole_admin = len(recipients) == 1
         for admin in recipients:
+            if admin == developer_name and not sole_admin:
+                notify.skip_notice(
+                    vault,
+                    sprint=sprint_name,
+                    recipient=admin,
+                    kind="adhoc_consent",
+                    body=dm_text,
+                    now=moment,
+                    deadline=deadline,
+                    sequence=f"first:{batch.get('review_id')}",
+                    reason="developer",
+                    payload={
+                        "action": "adhoc_consent",
+                        "developer": developer_name,
+                        "review_id": batch.get("review_id"),
+                        "paused": paused,
+                    },
+                )
+                delivery[admin] = {"status": "skipped", "reason": "developer"}
+                counts["skipped"] += 1
+                continue
             result = notify.deliver_dm(
                 vault,
                 sprint=sprint_name,
@@ -1423,35 +1897,54 @@ def open_adhoc(
                 kind="adhoc_consent",
                 body=dm_text,
                 now=moment,
-                deadline=calendar.deadline_end(moment.date(), context["timezone"]),
+                deadline=deadline,
                 transport=transport,
-                window=calendar.preferred_window(
-                    draft_commands.load_team_mapping(vault).get(admin)
-                ),
+                window=calendar.preferred_window(mapping.get(admin)),
                 defer_outside_window=True,
-                payload={"action": "adhoc_consent", "developer": developer_name},
+                sequence=f"first:{batch.get('review_id')}",
+                workdays=context["workdays"],
+                holidays=context["holidays"],
+                payload={
+                    "action": "adhoc_consent",
+                    "developer": developer_name,
+                    "review_id": batch.get("review_id"),
+                    "paused": paused,
+                },
             )
-            status = result.get("status")
+            status = str(result.get("status"))
             if status in ("sent", "recovered", "already_sent"):
-                delivered += 1
-                posted = posted or result.get("post")
-            elif status in ("failed", "ledger_error"):
-                failed += 1
+                counts["sent"] += 1
+                delivery[admin] = {
+                    "status": "sent",
+                    "message_id": (result.get("entry") or {}).get("message_id"),
+                }
+            elif status == "queued":
+                counts["queued"] += 1
+                delivery[admin] = {
+                    "status": "queued",
+                    "due_at": result.get("due_at"),
+                    "key": result.get("key"),
+                }
+            elif status == "in_flight":
+                counts["sent"] += 1
+                delivery[admin] = {"status": "sent", "message_id": None}
+            else:
+                counts["failed"] += 1
+                delivery[admin] = {"status": "failed", "error": result.get("error")}
                 warnings.append(
-                    f"the ad-hoc review DM to {admin} failed: {result.get('error')}"
+                    f"پیام خصوصی پیشنهاد موردی برای {admin} فرستاده نشد: "
+                    f"{result.get('error')}"
                 )
-        if delivered and not failed:
+        if counts["sent"] and not counts["failed"] and not counts["queued"]:
             transport_status = "sent"
-        elif delivered or failed:
+        elif counts["sent"] and counts["failed"]:
             transport_status = "partial"
-        if posted is not None:
-            batch.setdefault("report", {})
-            batch["report"]["message_id"] = posted.get("id")
-            batch["report"]["permalink"] = posted.get("permalink")
-            batch["report"]["channel_id"] = posted.get("channel_id")
-            record["updated_at"] = model.now_iso()
-            with locking.lock_for(path):
-                save_review(path, record)
+        elif counts["failed"] and not counts["sent"] and not counts["queued"]:
+            transport_status = "failed"
+        elif counts["queued"] or counts["failed"]:
+            transport_status = "queued" if not counts["sent"] else "partial"
+        else:
+            transport_status = "skipped"
 
     diagnostics.log(
         "review.adhoc_opened",
@@ -1460,29 +1953,286 @@ def open_adhoc(
         review_id=batch.get("review_id"),
         tasks=len(planned["task_ids"]),
         transport=transport_status,
+        paused=paused,
     )
     data = {
         **base_data,
         "status": "opened",
         "review_path": str(path),
         "send_at": at,
-        "sent": transport_status == "sent",
+        "sent": transport_status in ("sent", "partial", "queued"),
         "transport_status": transport_status,
-        "message_id": (posted or {}).get("id"),
-        "permalink": (posted or {}).get("permalink"),
+        "message_id": notice.get("message_id"),
+        "permalink": notice.get("permalink"),
+        "notice": dict(notice),
+        "delivery": delivery,
         "batch": _batch_data(batch),
         "review": _batch_data(batch),
     }
-    message = (
-        f"{sprint_name}: بازبینی موردی برای {developer_name} با "
-        f"{len(planned['task_ids'])} تسک باز شد"
-    )
-    if transport_status == "partial":
-        message += "؛ یک یا چند پیام مدیر ناموفق بود و دوباره تلاش می‌شود"
+    if paused:
+        message = (
+            f"{sprint_name}: پیشنهاد میان‌اسپرینت {developer_name} با "
+            f"{len(planned['task_ids'])} تسک ثبت شد؛ در انتظار تأیید اضافه‌بار توسعه‌دهنده"
+        )
+    else:
+        message = (
+            f"{sprint_name}: بازبینی موردی برای {developer_name} با "
+            f"{len(planned['task_ids'])} تسک باز شد"
+        )
     return envelope.ok(message, data=data, warnings=warnings)
 
 
 # ── accept ──────────────────────────────────────────────────────────────────
+
+
+def _find_paused_batches(
+    record: Mapping[str, Any], developer: str
+) -> list[Mapping[str, Any]]:
+    return [
+        batch
+        for batch in record.get("batches") or []
+        if isinstance(batch, Mapping)
+        and str(batch.get("developer")) == developer
+        and batch.get("decision") is None
+        and _paused_batch(batch)
+    ]
+
+
+def open_consented(
+    vault: Path,
+    *,
+    sprint: str,
+    developer: str,
+    now_value: str | None = None,
+    dry_run: bool = False,
+    config_path: str | None = None,
+    env: dict[str, str] | None = None,
+) -> envelope.Envelope:
+    """Open every overload-gated proposal whose consent just landed.
+
+    Called by ``consent overload``. The manual ``review open`` step is gone: the
+    batch becomes decidable, a short "ready to decide" line goes to the
+    management channel, and each admin gets the matching private DM through the
+    ledger (immediate inside the window, queued outside it).
+    """
+    _state, effective_dry_run = feature.gate(vault, dry_run)
+    context = sprint_context(vault, sprint, config_path=config_path)
+    sprint_name = str(context["name"])
+    developer_name = rbac.normalize(developer)
+    path = review_path(vault, sprint_name)
+    draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
+    moment = parse_now(now_value, context["timezone"])
+    at = _iso(moment)
+    record = load_review(path)
+    if record is None:
+        return envelope.ok(
+            f"{sprint_name}: پیشنهاد منتظر تأیید اضافه‌باری برای {developer_name} نیست",
+            data={"sprint": sprint_name, "developer": developer_name, "batches": []},
+        )
+    paused = _find_paused_batches(record, developer_name)
+    if not paused:
+        return envelope.ok(
+            f"{sprint_name}: پیشنهاد منتظری برای {developer_name} باز نشد",
+            data={"sprint": sprint_name, "developer": developer_name, "batches": []},
+        )
+    metadata, _body = draft_commands.load_draft(draft_file)
+    opened: list[dict[str, Any]] = []
+    for batch in paused:
+        live = _live_batch_tasks(metadata, batch)
+        if _overload_reasons(metadata, None):
+            # Consent is not bound to the current plan version: the pause stays.
+            continue
+        opened.append(
+            {
+                "review_id": batch.get("review_id"),
+                "task_ids": [
+                    item.get("id") for item in batch.get("tasks") or []
+                ],
+                "path": str(draft_file),
+            }
+        )
+    data = {
+        "sprint": sprint_name,
+        "developer": developer_name,
+        "batches": opened,
+        "paused": not opened,
+    }
+    if not opened:
+        return envelope.ok(
+            f"{sprint_name}: تأیید اضافه‌بار به نسخه فعلی برنامه گره نخورد؛ پیشنهاد "
+            f"{developer_name} بسته ماند",
+            data=data,
+        )
+    if effective_dry_run:
+        return envelope.ok(
+            f"اجرای آزمایشی: {len(opened)} پیشنهاد {developer_name} برای تصمیم باز می‌شد",
+            code="DRY_RUN",
+            dry_run=True,
+            details={"planned": opened},
+            data={**data, "dry_run": True},
+        )
+
+    with locking.lock_for(path):
+        record = load_review(path) or {}
+        for item in opened:
+            target = _record_batch(record, item["review_id"])
+            if target is None:
+                continue
+            target["paused"] = False
+            target["paused_reasons"] = []
+            target["state"] = "open"
+            target["opened_at"] = at
+            record.setdefault("report_log", []).append(
+                review_engine.report_log_entry(
+                    review_id=str(item["review_id"]),
+                    at=at,
+                    kind="adhoc_ready",
+                    text=f"تأیید اضافه‌بار {developer_name} ثبت شد",
+                )
+            )
+        record["updated_at"] = model.now_iso()
+        save_review(path, record)
+
+    warnings: list[str] = []
+    if record:
+        for item in opened:
+            target = _record_batch(record, item["review_id"])
+            if target is None:
+                continue
+            _post_ready_notice(
+                vault,
+                path,
+                target,
+                (
+                    f"Nabat · {sprint_name} پیشنهاد میان‌اسپرینت · {developer_name}\n"
+                    "تأیید اضافه‌بار ثبت شد؛ پیشنهاد آماده تصمیم است. "
+                    "تصمیم در پیام خصوصی است، نه در کانال تیم."
+                ),
+                at=moment,
+                env=env,
+                warnings=warnings,
+            )
+        mapping = draft_commands.load_team_mapping(vault)
+        dm_text = (
+            f"Nabat · {sprint_name} بازبینی موردی\n"
+            f"{developer_name} تأیید اضافه‌بار را ثبت کرد؛ پیشنهاد آماده تصمیم است. "
+            "هرچه زودتر تصمیم بگیرید تا تسک پیش از پایان اسپرینت در Jira نوشته شود."
+        )
+        recipients = rbac.admins(dict(env) if env is not None else None)
+        sole_admin = len(recipients) == 1
+        if recipients:
+            transport = mattermost.transport_for(dict(env) if env is not None else None)
+            deadline = calendar.deadline_end(context["end_date"], context["timezone"])
+            for admin in recipients:
+                if admin == developer_name and not sole_admin:
+                    notify.skip_notice(
+                        vault,
+                        sprint=sprint_name,
+                        recipient=admin,
+                        kind="adhoc_consent",
+                        body=dm_text,
+                        now=moment,
+                        deadline=deadline,
+                        sequence=f"ready:{opened[0].get('review_id')}",
+                        reason="developer",
+                        payload={"action": "adhoc_consent", "developer": developer_name},
+                    )
+                    continue
+                result = notify.deliver_dm(
+                    vault,
+                    sprint=sprint_name,
+                    recipient=admin,
+                    kind="adhoc_consent",
+                    body=dm_text,
+                    now=moment,
+                    deadline=deadline,
+                    transport=transport,
+                    window=calendar.preferred_window(mapping.get(admin)),
+                    defer_outside_window=True,
+                    sequence=(
+                        f"ready:{opened[0].get('review_id')}"
+                        if len(opened) == 1
+                        else "ready"
+                    ),
+                    workdays=context["workdays"],
+                    holidays=context["holidays"],
+                    payload={
+                        "action": "adhoc_consent",
+                        "developer": developer_name,
+                        **(
+                            {"review_id": opened[0].get("review_id")}
+                            if len(opened) == 1
+                            else {}
+                        ),
+                    },
+                )
+                if result.get("status") == "failed":
+                    warnings.append(
+                        f"پیام «آماده تصمیم» برای {admin} فرستاده نشد: "
+                        f"{result.get('error')}"
+                    )
+    diagnostics.log(
+        "review.adhoc_ready",
+        sprint=sprint_name,
+        developer=developer_name,
+        batches=len(opened),
+    )
+    return envelope.ok(
+        f"{sprint_name}: {len(opened)} پیشنهاد {developer_name} آماده تصمیم شد",
+        data={**data, "status": "opened"},
+        warnings=warnings,
+    )
+
+
+def _post_ready_notice(
+    vault: Path,
+    path: Path,
+    batch: Mapping[str, Any],
+    text: str,
+    *,
+    at: datetime,
+    env: Mapping[str, str] | None,
+    warnings: list[str],
+) -> dict[str, Any]:
+    review_id = batch.get("review_id")
+    report = batch.get("ready_notice") if isinstance(batch.get("ready_notice"), Mapping) else {}
+    if report.get("message_id"):
+        return dict(report)
+    notice = {
+        "message_id": None,
+        "channel_id": None,
+        "permalink": None,
+        "posted_at": None,
+        "post_error": None,
+    }
+    try:
+        transport = mattermost.transport_for(dict(env) if env is not None else None)
+        posted = transport.send_report(
+            str(text).rstrip() + f"\n\nref: nabat-proposal-ready/{review_id}"
+        )
+    except mattermost.MattermostUnavailable as exc:
+        warnings.append(
+            f"ارسال پیام «آماده تصمیم» به کانال مدیریت ناموفق بود ({exc})؛ "
+            "پیام‌های خصوصی ادمین‌ها هنوز تلاش می‌شوند"
+        )
+        notice["post_error"] = str(exc)
+        return notice
+    notice.update(
+        {
+            "message_id": posted.get("id"),
+            "channel_id": posted.get("channel_id"),
+            "permalink": posted.get("permalink"),
+            "posted_at": _iso(at),
+        }
+    )
+    with locking.lock_for(path):
+        fresh = load_review(path)
+        target = _record_batch(fresh, review_id) if fresh is not None else None
+        if target is not None:
+            target["ready_notice"] = dict(notice)
+            fresh["updated_at"] = model.now_iso()
+            save_review(path, fresh)
+    return notice
 
 
 def _open_batch(record: Mapping[str, Any], developer: str) -> tuple[Mapping[str, Any], str | None]:
@@ -1554,7 +2304,9 @@ _OVERLOAD_REASONS = frozenset(
 )
 
 
-def _overload_reasons(metadata: Mapping[str, Any], tasks: Sequence[Mapping[str, Any]]) -> list[str]:
+def _overload_reasons(
+    metadata: Mapping[str, Any], tasks: Sequence[Mapping[str, Any]] | None = None
+) -> list[str]:
     gate = plan_engine.review_gate(metadata, tasks)
     return [reason for reason in gate.reasons if reason in _OVERLOAD_REASONS]
 
@@ -1583,7 +2335,11 @@ def _rebuild_batch_bundle(
             item["task_hash"] = hashes[identifier]
             item["hours"] = hours.get(identifier)
     review = metadata.get("review") if isinstance(metadata.get("review"), dict) else {}
-    review["plan_version"] = bundle["plan_version"]
+    review["plan_version"] = (
+        plan_engine.review_gate(metadata).plan_version
+        if str(target.get("kind")) == "adhoc"
+        else bundle["plan_version"]
+    )
     metadata["review"] = review
     return target, bundle
 
@@ -1595,7 +2351,9 @@ def _batch_state(metadata: Mapping[str, Any], batch: Mapping[str, Any]) -> str:
     live = _live_batch_tasks(metadata, batch)
     if not live:
         return "closed"
-    if _overload_reasons(metadata, live):
+    if _overload_reasons(
+        metadata, None if str(batch.get("kind")) == "adhoc" else live
+    ):
         return "overload_consent_required"
     return "open"
 
@@ -1675,6 +2433,287 @@ def _decision_notice(
     )
 
 
+# ── Decision notices (D7) ───────────────────────────────────────────────────
+
+
+def _notice_status(raw: Any) -> str:
+    """Collapse the ledger outcome to the envelope's three honest states."""
+    status = str(raw or "")
+    if status in ("sent", "recovered", "already_sent", "in_flight"):
+        return "sent"
+    if status in ("deferred", "queued"):
+        return "deferred"
+    return "failed"
+
+
+def _notice_deadline(moment: datetime, context: Mapping[str, Any]) -> datetime:
+    """The end of the next working day: never skip the first eligible window."""
+    following = calendar.next_working_date(
+        moment.date() + timedelta(days=1),
+        workdays=context["workdays"],
+        holidays=context["holidays"],
+    )
+    return calendar.deadline_end(following, context["timezone"])
+
+
+def _notice_window(vault: Path, developer: str) -> str:
+    mapping = draft_commands.load_team_mapping(vault)
+    return calendar.preferred_window(mapping.get(developer))
+
+
+def deliver_decision_notice(
+    vault: Path,
+    *,
+    context: Mapping[str, Any],
+    developer: str,
+    payload: Mapping[str, Any],
+    at: datetime,
+    force_defer: bool = False,
+    env: Mapping[str, str] | None = None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Ledger and send one ``review_decision`` DM; never raises.
+
+    The command builds the text, the ledger keeps only the event and its
+    payload. Inside the recipient's window the message goes now — an off-day
+    midday message is allowed — otherwise a ``pending`` row is due at the next
+    eligible slot and the result says ``deferred``. A send failure is a warning
+    for the caller, never a command failure.
+    """
+    sprint_name = str(context["name"])
+    filled = {**dict(payload), "sprint": sprint_name}
+    body = review_engine.render_decision_notice(filled)
+    key = review_engine.decision_notice_key(
+        review_id=filled.get("review_id"),
+        action=str(filled.get("action") or ""),
+        task_id=filled.get("task_id"),
+        at=_iso(at),
+        body=body,
+    )
+    window = _notice_window(vault, developer)
+    inline = (not force_defer) and calendar.window_contains(window, at)
+    try:
+        sender = transport or mattermost.transport_for(
+            dict(env) if env is not None else None
+        )
+        result = notify.deliver_notice(
+            vault,
+            sprint=sprint_name,
+            recipient=developer,
+            kind="review_decision",
+            text=body,
+            now=at,
+            deadline=_notice_deadline(at, context),
+            transport=sender,
+            sequence=key,
+            window=window,
+            inline=inline,
+            event_key=key,
+            payload=filled,
+            workdays=context["workdays"],
+            holidays=context["holidays"],
+        )
+    except Exception as exc:  # noqa: BLE001 - a notice never fails the decision
+        return {
+            "status": "failed",
+            "key": key,
+            "due_at": None,
+            "sent_at": None,
+            "message_id": None,
+            "recipient": developer,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    entry = result.get("entry") if isinstance(result.get("entry"), Mapping) else {}
+    record = {
+        "status": _notice_status(result.get("status")),
+        "key": str(result.get("key") or key),
+        "due_at": result.get("due_at") or entry.get("due_at"),
+        "sent_at": entry.get("sent_at") or result.get("sent_at"),
+        "message_id": entry.get("message_id") or result.get("message_id"),
+        "recipient": developer,
+    }
+    if result.get("error"):
+        record["error"] = str(result["error"])
+    return record
+
+
+def skip_decision_notice(
+    vault: Path,
+    *,
+    context: Mapping[str, Any],
+    developer: str,
+    payload: Mapping[str, Any],
+    at: datetime,
+    reason: str,
+) -> dict[str, Any]:
+    """Record a deliberate quiet decision (the admin is the subject)."""
+    sprint_name = str(context["name"])
+    filled = {**dict(payload), "sprint": sprint_name}
+    body = review_engine.render_decision_notice(filled)
+    key = review_engine.decision_notice_key(
+        review_id=filled.get("review_id"),
+        action=str(filled.get("action") or ""),
+        task_id=filled.get("task_id"),
+        at=_iso(at),
+        body=body,
+    )
+    try:
+        notify.skip_notice(
+            vault,
+            sprint=sprint_name,
+            recipient=developer,
+            kind="review_decision",
+            body="",
+            now=at,
+            deadline=_notice_deadline(at, context),
+            sequence=key,
+            reason=reason,
+            payload=filled,
+            event_key=key,
+        )
+    except notify.NotificationError:
+        pass
+    return {
+        "status": "skipped",
+        "key": key,
+        "due_at": None,
+        "sent_at": None,
+        "message_id": None,
+        "recipient": developer,
+        "reason": reason,
+    }
+
+
+def _notice_clause(notice: Mapping[str, Any], developer: str) -> str:
+    """The envelope sentence: told / queued for a real slot / failed and retry."""
+    status = notice.get("status")
+    if status == "sent":
+        return f"؛ به {developer} اطلاع داده شد"
+    if status == "deferred":
+        slot = str(notice.get("due_at") or "نوبت بعد").replace("T", " ")[:16]
+        return f"؛ اطلاع به {developer} برای {slot} در صف است"
+    if status == "failed":
+        return f"؛ اطلاع به {developer} ناموفق بود و دوباره تلاش می‌شود"
+    return ""
+
+
+def _notice_warnings(notice: Mapping[str, Any], developer: str) -> list[str]:
+    if notice.get("status") != "failed":
+        return []
+    return [
+        f"اطلاع تصمیم به {developer} فرستاده نشد: "
+        f"{notice.get('error') or 'خطای ناشناخته در ارسال'}؛ این خطا را به مدیر سیستم "
+        "بگویید تا ارسال را بررسی کند"
+    ]
+
+
+def _log_notice_text(
+    vault: Path, path: Path, *, review_id: Any, at: str, text: str
+) -> None:
+    """Keep the decision text in the record's report log (never the Draft)."""
+    try:
+        record = load_review(path)
+    except TaskError:
+        return
+    if record is None:
+        return
+    _decision_notice(record, review_id=review_id, at=at, text=text)
+    record["updated_at"] = model.now_iso()
+    with locking.lock_for(path):
+        save_review(path, record)
+
+
+def rebuild_decision_notice(
+    vault: Path, *, sprint: str, entry: Mapping[str, Any]
+) -> str | None:
+    """Recompose a deferred or crash-recovered decision DM (D7).
+
+    The ledger stores no body. The payload frozen at decision time carries the
+    outcome; when a fact is missing, this reads it back from the review record
+    and the Draft so the notice is rebuilt rather than dropped.
+    """
+    if str(entry.get("kind") or "") != "review_decision":
+        return None
+    payload = entry.get("payload")
+    if not isinstance(payload, Mapping) or not payload.get("action"):
+        return None
+    filled = dict(payload)
+    filled.setdefault("sprint", sprint)
+    action = str(filled.get("action"))
+    review_id = str(filled.get("review_id") or "")
+    batch: Mapping[str, Any] | None = None
+    if action in ("accept", "edit", "send-back", "cancel-task"):
+        try:
+            record = load_review(review_path(vault, sprint))
+        except TaskError:
+            record = None
+        for item in (record or {}).get("batches") or []:
+            if isinstance(item, Mapping) and str(item.get("review_id")) == review_id:
+                batch = item
+                break
+    if batch is not None:
+        developer = rbac.normalize(batch.get("developer"))
+        filled.setdefault("developer", developer)
+        filled.setdefault("admin", batch.get("decided_by"))
+        if action == "send-back":
+            filled.setdefault("note", batch.get("notes"))
+            filled.setdefault("round", batch.get("round"))
+            filled.setdefault(
+                "escalated",
+                (batch.get("escalation") or {}).get("reason") == "round_cap",
+            )
+            if filled.get("refinement_rounds") is None:
+                try:
+                    metadata, _body = draft_commands.load_draft(
+                        draft_commands.draft_path(vault, sprint, developer)
+                    )
+                    review_meta = (
+                        metadata.get("review")
+                        if isinstance(metadata.get("review"), Mapping)
+                        else {}
+                    )
+                    filled["refinement_rounds"] = review_meta.get("refinement_rounds")
+                except TaskError:
+                    filled["refinement_rounds"] = None
+            filled.setdefault("cap", review_engine.MAX_REFINEMENT_ROUNDS)
+        elif action == "cancel-task":
+            filled.setdefault("reason", batch.get("notes"))
+            filled.setdefault("closed", batch.get("decision") == "cancelled")
+        elif action == "edit":
+            edits = batch.get("edits") or []
+            last = edits[-1] if edits and isinstance(edits[-1], Mapping) else {}
+            filled.setdefault("task_id", last.get("task_id"))
+            filled.setdefault("field", last.get("field"))
+            filled.setdefault("old", last.get("from"))
+            filled.setdefault("new", last.get("to"))
+    if action == "accept" and not filled.get("tasks") and batch is not None:
+        hours: dict[str, Any] = {}
+        draft_file = draft_commands.draft_path(vault, sprint, str(filled.get("developer")))
+        try:
+            metadata, _body = draft_commands.load_draft(draft_file)
+            hours = {
+                str(task.get("id")): task.get("hours")
+                for task in metadata.get("tasks") or []
+                if isinstance(task, Mapping)
+            }
+        except TaskError:
+            hours = {}
+        rows: list[dict[str, Any]] = []
+        for task in batch.get("tasks") or []:
+            if not isinstance(task, Mapping):
+                continue
+            task_id = str(task.get("id"))
+            rows.append(
+                {
+                    "id": task_id,
+                    "hours": hours.get(task_id, task.get("hours")),
+                    "write": {"status": "pending"},
+                }
+            )
+        filled["tasks"] = rows
+    return review_engine.render_decision_notice(filled)
+
+
 
 def _verify_batch(
     metadata: Mapping[str, Any], batch: Mapping[str, Any], *, path: Path
@@ -1682,7 +2721,10 @@ def _verify_batch(
     tasks = review_engine.batch_tasks_by_id(metadata, batch)
     if not tasks:
         raise TaskError(
-            "the batch has no tasks in the Draft; the plan changed after the report",
+            language.failure(
+                "دسته هیچ تسکی در پیش‌نویس ندارد و برنامه بعد از گزارش تغییر کرده است",
+                "گزارش را با `review open` دوباره باز کنید",
+            ),
             code=STALE_PLAN,
             details={"path": str(path), "review_id": batch.get("review_id")},
         )
@@ -1690,8 +2732,10 @@ def _verify_batch(
         plan_engine.verify_bundle(metadata, review_engine.internal_bundle(batch), tasks)
     except plan_engine.PlanError as exc:
         raise TaskError(
-            "the plan changed after the manager report; the batch cannot be accepted until "
-            "it is reviewed again",
+            language.failure(
+                "برنامه بعد از گزارش مدیر تغییر کرده و دسته تا بازبینی دوباره قابل تأیید نیست",
+                "دسته را دوباره باز کنید و از نو تصمیم بگیرید",
+            ),
             code=STALE_PLAN,
             details={
                 "path": str(path),
@@ -1706,13 +2750,20 @@ def _require_no_overload_pause(
     metadata: Mapping[str, Any], batch: Mapping[str, Any], *, path: Path
 ) -> None:
     live = _live_batch_tasks(metadata, batch)
-    reasons = _overload_reasons(metadata, live)
+    # An ad-hoc batch freezes only its task; the overload consent is whole-plan.
+    reasons = _overload_reasons(
+        metadata, None if str(batch.get("kind")) == "adhoc" else live
+    )
     if not reasons:
         return
-    gate = plan_engine.review_gate(metadata, live)
+    gate = plan_engine.review_gate(
+        metadata, None if str(batch.get("kind")) == "adhoc" else live
+    )
     raise TaskError(
-        "the batch is paused until the developer consents to the new plan version or the "
-        "hours drop within capacity",
+        language.failure(
+            "دسته تا تأیید اضافه‌بار توسعه‌دهنده یا کاهش ساعت‌ها متوقف است",
+            "از توسعه‌دهنده بخواهید با `consent overload` تأیید کند یا ساعت‌ها را کم کنید",
+        ),
         code=OVERLOAD_CONSENT_REQUIRED,
         details={"path": str(path), "review_id": batch.get("review_id"), "gate": gate.to_dict()},
     )
@@ -1739,6 +2790,8 @@ def _decision_data(
         "sprint_started_at": sprint_started_at,
         "task_ids": [item.get("id") for item in batch.get("tasks") or []],
         "consent": review_engine.consent_from_bundle(review_engine.internal_bundle(batch)),
+        "self_consented": bool(batch.get("self_consented")),
+        "self_consent_roles": list(batch.get("self_consent_roles") or []),
     }
 
 
@@ -1880,6 +2933,53 @@ def _write_adhoc_batch(
     }
 
 
+def _accept_write_state(
+    result: Mapping[str, Any] | None, write: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """One task's truthful write line, composed after the immediate attempt."""
+    if write is None:
+        # No immediate write is due: the consent waits for the sprint-start flow.
+        return {"status": "scheduled"}
+    if "skipped" in write:
+        # The new flow does not own this sprint: the sprint-start flow writes it.
+        return {"status": "sprint_start"}
+    if result is None:
+        return {"status": "pending"}
+    status = str(result.get("status") or "")
+    key = result.get("jira_key")
+    if status == "written":
+        return {"status": "written", "key": key}
+    if status == "partial":
+        # The issue exists when the writer returned a key; the rest is retried.
+        return {"status": "written", "key": key} if key else {"status": "pending"}
+    if status == "failed":
+        return {"status": "failed"}
+    return {"status": "pending"}
+
+
+def _accept_notice_tasks(
+    decided: Mapping[str, Any], write: Mapping[str, Any] | None
+) -> list[dict[str, Any]]:
+    results = {
+        str(item.get("task_id")): item
+        for item in (write or {}).get("results") or []
+        if isinstance(item, Mapping)
+    }
+    rows: list[dict[str, Any]] = []
+    for item in decided.get("tasks") or []:
+        if not isinstance(item, Mapping):
+            continue
+        task_id = str(item.get("id"))
+        rows.append(
+            {
+                "id": task_id,
+                "hours": item.get("hours"),
+                "write": _accept_write_state(results.get(task_id), write),
+            }
+        )
+    return rows
+
+
 def accept(
     vault: Path,
     *,
@@ -1902,20 +3002,23 @@ def accept(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _open_batch(record, developer_name)
     if reason == "missing":
         raise TaskError(
-            f"{developer_name} has no batch in the {context['name']} review",
+            language.failure(
+                f"`{developer_name}` در بازبینی `{context['name']}` دسته‌ای ندارد",
+                "با `review status` دسته‌های باز را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "developer": developer_name},
         )
     if reason is not None:
         raise TaskError(
-            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            _already_decided(f"دسته `{developer_name}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": reason},
         )
@@ -1925,7 +3028,7 @@ def accept(
     current = metadata.get("revision")
     if base_revision is not None and base_revision != current:
         raise TaskError(
-            "the Draft changed since you read it; re-read it and retry",
+            _stale_revision(),
             code="STALE_REVISION",
             details={
                 "path": str(draft_file),
@@ -1935,12 +3038,10 @@ def accept(
         )
     _verify_batch(metadata, batch, path=draft_file)
     _require_no_overload_pause(metadata, batch, path=draft_file)
-    _require_no_self_decision(
+    self_consent_roles = _self_consent_roles(
         admin_name,
         developer=developer_name,
         tasks=_batch_task_rows(metadata, batch),
-        env=env,
-        subject=f"review batch {batch.get('review_id')}",
     )
     at = model.now_iso()
     moment = parse_now(now_value, context["timezone"])
@@ -1957,6 +3058,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         decided = _decide_record(
             report,
@@ -1965,6 +3067,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         return envelope.ok(
             f"اجرای آزمایشی: {developer_name} · {context['name']} تأیید می‌شد",
@@ -2006,32 +3109,33 @@ def accept(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {context['name']} yet",
+                _no_review(str(context["name"])),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _open_batch(record, developer_name)
         if reason is not None:
             raise TaskError(
-                f"{developer_name} has no open batch to accept",
+                language.failure(
+                    f"`{developer_name}` دسته بازی برای تأیید ندارد",
+                    "با `review show` وضعیت دسته‌ها را ببینید",
+                ),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "developer": developer_name, "winner": reason},
             )
         metadata, _body = draft_commands.load_draft(draft_file)
         if base_revision is not None and base_revision != metadata.get("revision"):
             raise TaskError(
-                "the Draft changed since you read it; re-read it and retry",
+                _stale_revision(),
                 code="STALE_REVISION",
                 details={"path": str(draft_file), "base_revision": base_revision},
             )
         _verify_batch(metadata, batch, path=draft_file)
         _require_no_overload_pause(metadata, batch, path=draft_file)
-        _require_no_self_decision(
+        self_consent_roles = _self_consent_roles(
             admin_name,
             developer=developer_name,
             tasks=_batch_task_rows(metadata, batch),
-            env=env,
-            subject=f"review batch {batch.get('review_id')}",
         )
         at = model.now_iso()
         moment = parse_now(now_value, context["timezone"])
@@ -2044,6 +3148,7 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         decided = _decide_record(
             record,
@@ -2052,12 +3157,12 @@ def accept(
             at=at,
             late=late,
             sprint_started_at=sprint_started_at,
+            self_consent_roles=self_consent_roles,
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the accept would write an invalid Draft: {first.message}",
+                _invalid_draft("تأیید"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -2092,13 +3197,59 @@ def accept(
             late=late,
         )
         data["write"] = write
+    notice_payload = {
+        "action": "accept",
+        "review_id": decided.get("review_id"),
+        "admin": admin_name,
+        "developer": developer_name,
+        "at": _iso(moment),
+        "tasks": _accept_notice_tasks(decided, write),
+    }
+    if _self_consent_roles(
+        admin_name,
+        developer=developer_name,
+        tasks=_batch_task_rows(metadata, decided),
+    ):
+        notice = skip_decision_notice(
+            vault,
+            context=context,
+            developer=developer_name,
+            payload=notice_payload,
+            at=moment,
+            reason="self_decision",
+        )
+    else:
+        notice = deliver_decision_notice(
+            vault,
+            context=context,
+            developer=developer_name,
+            payload=notice_payload,
+            at=moment,
+            env=env,
+        )
+    data["notice"] = {
+        key: notice.get(key)
+        for key in ("status", "key", "due_at", "sent_at", "message_id")
+    }
+    warning_list = _notice_warnings(notice, developer_name)
     message = (
         f"{developer_name} · {context['name']}: تأیید شد؛ "
         f"{len(decided.get('tasks') or [])} تسک تأیید و رکورد تأیید ثبت شد"
     )
     if write is not None:
         message += f"؛ نوشتن فوری {write['status']}"
-    return envelope.ok(message, data=data)
+    message += _notice_clause(notice, developer_name)
+    if notice.get("status") != "skipped":
+        _log_notice_text(
+            vault,
+            path,
+            review_id=decided.get("review_id"),
+            at=at,
+            text=review_engine.render_decision_notice(
+                {**notice_payload, "sprint": str(context["name"])}
+            ),
+        )
+    return envelope.ok(message, data=data, warnings=warning_list)
 
 
 def _decide_record(
@@ -2109,6 +3260,7 @@ def _decide_record(
     at: str,
     late: bool,
     sprint_started_at: str | None = None,
+    self_consent_roles: Sequence[str] = (),
 ) -> dict[str, Any]:
     review_id = str(batch.get("review_id"))
     target: dict[str, Any] | None = None
@@ -2126,6 +3278,11 @@ def _decide_record(
     target["consent_at"] = at
     target["sprint_started_at"] = sprint_started_at
     target["state"] = "closed"
+    if self_consent_roles:
+        # D2: the record shows the missing second pair of eyes beside the
+        # decision; the same mark rides on the accepted tasks in the Draft.
+        target["self_consented"] = True
+        target["self_consent_roles"] = list(dict.fromkeys(self_consent_roles))
     target["consent"] = review_engine.consent_from_bundle(
         review_engine.internal_bundle(target)
     )
@@ -2143,6 +3300,7 @@ def accept_all(
     *,
     sprint: str,
     admin: str,
+    now_value: str | None = None,
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
@@ -2151,11 +3309,12 @@ def accept_all(
     _state, effective_dry_run = feature.gate(vault, dry_run)
     context = sprint_context(vault, sprint, config_path=config_path)
     sprint_name = str(context["name"])
+    moment = parse_now(now_value, context["timezone"])
     path = review_path(vault, sprint_name)
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
@@ -2166,23 +3325,12 @@ def accept_all(
     ]
     if not open_batches:
         raise TaskError(
-            f"the {sprint_name} review has no open batch to accept",
+            language.failure(
+                f"بازبینی `{sprint_name}` دسته بازی برای تأیید ندارد",
+                "با `review show` وضعیت دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path)},
-        )
-
-    # D17 is a whole-command gate: a partial accept-all could otherwise let an
-    # admin approve their own batch while the rest fails.
-    for batch in open_batches:
-        developer_name = rbac.normalize(batch.get("developer"))
-        draft_file = draft_commands.draft_path(vault, sprint_name, developer_name)
-        metadata, _body = draft_commands.load_draft(draft_file)
-        _require_no_self_decision(
-            admin_name,
-            developer=developer_name,
-            tasks=_batch_task_rows(metadata, batch),
-            env=env,
-            subject=f"review batch {batch.get('review_id')}",
         )
 
     sprint_started_at = _sprint_started_at(context)
@@ -2206,6 +3354,11 @@ def accept_all(
                     }
                 )
                 continue
+            self_consent_roles = _self_consent_roles(
+                admin_name,
+                developer=developer_name,
+                tasks=_batch_task_rows(metadata, batch),
+            )
             decided = _decide_record(
                 planned_record,
                 batch,
@@ -2213,6 +3366,7 @@ def accept_all(
                 at=model.now_iso(),
                 late=False,
                 sprint_started_at=sprint_started_at,
+                self_consent_roles=self_consent_roles,
             )
             results.append(
                 {
@@ -2220,6 +3374,7 @@ def accept_all(
                     "review_id": batch.get("review_id"),
                     "ok": True,
                     "consent": decided.get("consent"),
+                    "self_consented": bool(self_consent_roles),
                 }
             )
         return envelope.ok(
@@ -2233,11 +3388,12 @@ def accept_all(
     results: list[dict[str, Any]] = []
     first_failure: TaskError | None = None
     accepted_adhoc: list[tuple[str, Mapping[str, Any], bool]] = []
+    accepted_decision: list[tuple[str, Mapping[str, Any]]] = []
     with locking.lock_for(path):
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
@@ -2253,7 +3409,12 @@ def accept_all(
                 _verify_batch(metadata, batch, path=draft_file)
                 _require_no_overload_pause(metadata, batch, path=draft_file)
                 at = model.now_iso()
-                late = parse_now(None, context["timezone"]) >= _sprint_start_moment(context)
+                late = moment >= _sprint_start_moment(context)
+                self_consent_roles = _self_consent_roles(
+                    admin_name,
+                    developer=developer_name,
+                    tasks=_batch_task_rows(metadata, batch),
+                )
                 review_engine.apply_accept(
                     metadata,
                     batch,
@@ -2261,11 +3422,12 @@ def accept_all(
                     at=at,
                     late=late,
                     sprint_started_at=sprint_started_at,
+                    self_consent_roles=self_consent_roles,
                 )
                 review_report = model.validate_draft(metadata)
                 if not review_report.valid:
                     raise TaskError(
-                        f"the accept would write an invalid Draft: {review_report.errors[0].message}",
+                        _invalid_draft("تأیید"),
                         code="DRAFT_INVALID",
                         details={"path": str(draft_file), **review_report.to_data()},
                     )
@@ -2276,6 +3438,7 @@ def accept_all(
                     at=at,
                     late=late,
                     sprint_started_at=sprint_started_at,
+                    self_consent_roles=self_consent_roles,
                 )
                 draft_commands.save_draft(draft_file, metadata)
                 results.append(
@@ -2286,8 +3449,10 @@ def accept_all(
                         "ok": True,
                         "task_ids": [item.get("id") for item in decided.get("tasks") or []],
                         "consent": decided.get("consent"),
+                        "self_consented": bool(self_consent_roles),
                     }
                 )
+                accepted_decision.append((developer_name, decided))
                 if _writes_on_accept(vault, context, decided, late=late):
                     accepted_adhoc.append((developer_name, decided, late))
             except TaskError as exc:
@@ -2319,19 +3484,90 @@ def accept_all(
             if item.get("review_id") == decided_batch.get("review_id"):
                 item["write"] = write
 
+    notice_warnings: list[str] = []
+    notice_by_review = {
+        str(item.get("review_id")): item for item in results if item.get("ok")
+    }
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for developer_name, decided_batch in accepted_decision:
+        grouped.setdefault(developer_name, []).append(decided_batch)
+    for developer_name, decided_batches in grouped.items():
+        # accept-all is one notice per accepted developer, covering every batch
+        # it accepted for them; a self batch is skipped, never the others.
+        review_ids = [str(batch.get("review_id")) for batch in decided_batches]
+        tasks: list[dict[str, Any]] = []
+        for decided_batch in decided_batches:
+            review_id = str(decided_batch.get("review_id"))
+            result = notice_by_review.get(review_id) or {}
+            tasks.extend(_accept_notice_tasks(decided_batch, result.get("write")))
+        payload = {
+            "action": "accept",
+            "review_id": review_ids[0],
+            "review_ids": review_ids,
+            "admin": admin_name,
+            "developer": developer_name,
+            "at": _iso(moment),
+            "tasks": tasks,
+        }
+        self_decided = any(
+            bool((notice_by_review.get(review_id) or {}).get("self_consented"))
+            for review_id in review_ids
+        )
+        if self_decided:
+            # The decider's own batch stays quiet; other developers still hear.
+            notice = skip_decision_notice(
+                vault,
+                context=context,
+                developer=developer_name,
+                payload=payload,
+                at=moment,
+                reason="self_decision",
+            )
+        else:
+            notice = deliver_decision_notice(
+                vault,
+                context=context,
+                developer=developer_name,
+                payload=payload,
+                at=moment,
+                env=env,
+            )
+        for result in notice_by_review.values():
+            if result.get("developer") != developer_name:
+                continue
+            result["notice"] = {
+                key: notice.get(key)
+                for key in ("status", "key", "due_at", "sent_at", "message_id")
+            }
+        notice_warnings.extend(_notice_warnings(notice, developer_name))
+        _log_notice_text(
+            vault,
+            path,
+            review_id=review_ids[0],
+            at=model.now_iso(),
+            text=review_engine.render_decision_notice(
+                {**payload, "sprint": sprint_name}
+            ),
+        )
+
     data = {"review_path": str(path), "results": results}
     if first_failure is not None:
         return envelope.failure(
             first_failure.code,
-            f"{sum(1 for item in results if item['ok'])} of {len(results)} batch(es) accepted; "
-            "the rest need review",
+            language.failure(
+                f"{sum(1 for item in results if item['ok'])} از {len(results)} دسته تأیید شد "
+                "و بقیه نیاز به بازبینی دارند",
+                "دسته‌های ناموفق را برطرف کنید و دوباره `review accept-all` را اجرا کنید",
+            ),
             details={**first_failure.details, "results": results},
             data=data,
+            warnings=notice_warnings,
         )
     diagnostics.log("review.accepted_all", sprint=sprint_name, batches=len(results))
     return envelope.ok(
         f"همه دسته‌های باز تأیید شد · {sprint_name} ({len(results)} توسعه‌دهنده)",
         data=data,
+        warnings=notice_warnings,
     )
 
 
@@ -2377,7 +3613,10 @@ def _apply_edit(
     task = intake.find_task(metadata, task_id)
     if task is None:
         raise TaskError(
-            f"task {task_id!r} is not in this Draft",
+            language.failure(
+                f"تسک `{task_id}` در این پیش‌نویس نیست",
+                "شناسه تسک را بررسی کنید و دوباره بفرستید",
+            ),
             code="TASK_NOT_FOUND",
             details={"task_id": task_id},
         )
@@ -2464,6 +3703,7 @@ def edit(
     field: str,
     value: str,
     base_revision: int | None = None,
+    now_value: str | None = None,
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
@@ -2473,8 +3713,10 @@ def edit(
     field = str(field or "").strip()
     if field not in review_engine.EDITABLE_CONTENT_FIELDS:
         raise TaskError(
-            f"{field!r} is not a manager-editable content field; reassignment is a "
-            "cancel plus a new manager-assigned task",
+            language.failure(
+                f"فیلد `{field}` قابل ویرایش توسط مدیر نیست",
+                "برای جابه‌جایی مسئولیت، تسک را لغو و تسک مدیرمحور تازه‌ای بسازید",
+            ),
             code=FIELD_NOT_EDITABLE,
             details={
                 "field": field,
@@ -2483,24 +3725,28 @@ def edit(
         )
     context = sprint_context(vault, sprint, config_path=config_path)
     sprint_name = str(context["name"])
+    moment = parse_now(now_value, context["timezone"])
     path = review_path(vault, sprint_name)
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _find_open_batch_for_task(record, task_id)
     if reason == "missing":
         raise TaskError(
-            f"task {task_id} is not in the {sprint_name} review",
+            language.failure(
+                f"تسک `{task_id}` در بازبینی `{sprint_name}` نیست",
+                "شناسه تسک را بررسی کنید یا با `review show` دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "task_id": task_id},
         )
     if reason is not None:
         raise TaskError(
-            f"the batch holding {task_id} is already {reason}; first valid decision wins",
+            _already_decided(f"دسته حاوی `{task_id}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "task_id": task_id, "winner": reason},
         )
@@ -2509,14 +3755,6 @@ def edit(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    edited_task = intake.find_task(metadata, task_id)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer,
-        tasks=[edited_task] if edited_task is not None else [],
-        env=env,
-        subject=f"task {task_id}",
-    )
     parsed = _parse_content(field, value, task_id=task_id)
     at = model.now_iso()
 
@@ -2566,14 +3804,14 @@ def edit(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _find_open_batch_for_task(record, task_id)
         if reason is not None:
             raise TaskError(
-                f"the batch holding {task_id} is already {reason}; first valid decision wins",
+                _already_decided(f"دسته حاوی `{task_id}`", reason),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "task_id": task_id, "winner": reason},
             )
@@ -2595,9 +3833,8 @@ def edit(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the edit would write an invalid Draft: {first.message}",
+                _invalid_draft("ویرایش"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -2605,6 +3842,55 @@ def edit(
         record["updated_at"] = model.now_iso()
         save_review(path, record)
 
+    notice_payload = {
+        "action": "edit",
+        "review_id": (outcome.get("target") or {}).get("review_id"),
+        "admin": admin_name,
+        "developer": developer,
+        "at": _iso(moment),
+        "task_id": task_id,
+        "field": field,
+        "old": model.jsonable(outcome["diff"]["from"]),
+        "new": model.jsonable(outcome["diff"]["to"]),
+        "paused": bool(outcome["paused"]),
+    }
+    if _self_consent_roles(
+        admin_name,
+        developer=developer,
+        tasks=_batch_task_rows(metadata, batch),
+    ):
+        notice = skip_decision_notice(
+            vault,
+            context=context,
+            developer=developer,
+            payload=notice_payload,
+            at=moment,
+            reason="self_decision",
+        )
+    else:
+        notice = deliver_decision_notice(
+            vault,
+            context=context,
+            developer=developer,
+            payload=notice_payload,
+            at=moment,
+            env=env,
+        )
+    data = _edit_data(draft_file=draft_file, metadata=metadata, outcome=outcome)
+    data["notice"] = {
+        key: notice.get(key)
+        for key in ("status", "key", "due_at", "sent_at", "message_id")
+    }
+    if notice.get("status") != "skipped":
+        _log_notice_text(
+            vault,
+            path,
+            review_id=(outcome.get("target") or {}).get("review_id"),
+            at=at,
+            text=review_engine.render_decision_notice(
+                {**notice_payload, "sprint": sprint_name}
+            ),
+        )
     diagnostics.log(
         "review.edited",
         sprint=sprint_name,
@@ -2615,8 +3901,10 @@ def edit(
     )
     return envelope.ok(
         f"{task_id} {field} برای {developer} ویرایش شد · {sprint_name}"
-        + ("؛ دسته برای تأیید تازه اضافه‌بار متوقف شد" if outcome["paused"] else ""),
-        data=_edit_data(draft_file=draft_file, metadata=metadata, outcome=outcome),
+        + ("؛ دسته برای تأیید تازه اضافه‌بار متوقف شد" if outcome["paused"] else "")
+        + _notice_clause(notice, developer),
+        data=data,
+        warnings=_notice_warnings(notice, developer),
     )
 
 
@@ -2733,6 +4021,7 @@ def send_back(
     developer: str,
     note: str,
     base_revision: int | None = None,
+    now_value: str | None = None,
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
@@ -2744,6 +4033,7 @@ def send_back(
         raise UsageError("--note is required to send a batch back", details={"note": note})
     context = sprint_context(vault, sprint, config_path=config_path)
     sprint_name = str(context["name"])
+    moment = parse_now(now_value, context["timezone"])
     developer_name = rbac.normalize(developer)
     if not developer_name:
         raise UsageError("--developer must not be empty", details={"developer": developer})
@@ -2751,26 +4041,29 @@ def send_back(
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason = _open_batch(record, developer_name)
     if reason == "missing":
         raise TaskError(
-            f"{developer_name} has no batch in the {sprint_name} review",
+            language.failure(
+                f"`{developer_name}` در بازبینی `{sprint_name}` دسته‌ای ندارد",
+                "با `review status` دسته‌های باز را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "developer": developer_name},
         )
     if reason is not None:
         raise TaskError(
-            f"the {developer_name} batch is already {reason}; first valid decision wins",
+            _already_decided(f"دسته `{developer_name}`", reason),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": reason},
         )
     if (batch.get("escalation") or {}).get("reason") == "round_cap":
         raise TaskError(
-            f"the {developer_name} batch is already escalated at the round cap",
+            _already_decided(f"دسته `{developer_name}`", "escalated"),
             code="ALREADY_DECIDED",
             details={"path": str(path), "developer": developer_name, "winner": "escalated"},
         )
@@ -2778,13 +4071,6 @@ def send_back(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer_name,
-        tasks=_batch_task_rows(metadata, batch),
-        env=env,
-        subject=f"review batch {batch.get('review_id')}",
-    )
     round_number = int(batch.get("round") or 1)
     refinement_rounds = _next_refinement(metadata)
     escalate = _escalates(batch, refinement_rounds)
@@ -2832,20 +4118,20 @@ def send_back(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason = _open_batch(record, developer_name)
         if reason is not None:
             raise TaskError(
-                f"the {developer_name} batch is already {reason}; first valid decision wins",
+                _already_decided(f"دسته `{developer_name}`", reason),
                 code="ALREADY_DECIDED" if reason != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "developer": developer_name, "winner": reason},
             )
         if (batch.get("escalation") or {}).get("reason") == "round_cap":
             raise TaskError(
-                f"the {developer_name} batch is already escalated at the round cap",
+                _already_decided(f"دسته `{developer_name}`", "escalated"),
                 code="ALREADY_DECIDED",
                 details={"path": str(path), "developer": developer_name, "winner": "escalated"},
             )
@@ -2868,9 +4154,8 @@ def send_back(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the send-back would write an invalid Draft: {first.message}",
+                _invalid_draft("بازگرداندن"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -2892,12 +4177,62 @@ def send_back(
         "revision": metadata.get("revision"),
         "review_path": str(path),
     }
+    notice_payload = {
+        "action": "send-back",
+        "review_id": outcome.get("review_id"),
+        "admin": admin_name,
+        "developer": developer_name,
+        "at": _iso(moment),
+        "note": text,
+        "round": round_number,
+        "refinement_rounds": refinement_rounds,
+        "cap": review_engine.MAX_REFINEMENT_ROUNDS,
+        "escalated": bool(escalate),
+        "task_ids": outcome.get("task_ids") or [],
+    }
+    if _self_consent_roles(
+        admin_name,
+        developer=developer_name,
+        tasks=_batch_task_rows(metadata, batch),
+    ):
+        notice = skip_decision_notice(
+            vault,
+            context=context,
+            developer=developer_name,
+            payload=notice_payload,
+            at=moment,
+            reason="self_decision",
+        )
+    else:
+        notice = deliver_decision_notice(
+            vault,
+            context=context,
+            developer=developer_name,
+            payload=notice_payload,
+            at=moment,
+            env=env,
+        )
+    data["notice"] = {
+        key: notice.get(key)
+        for key in ("status", "key", "due_at", "sent_at", "message_id")
+    }
+    notice_warnings = _notice_warnings(notice, developer_name)
+    if notice.get("status") != "skipped":
+        _log_notice_text(
+            vault,
+            path,
+            review_id=outcome.get("review_id"),
+            at=at,
+            text=review_engine.render_decision_notice(
+                {**notice_payload, "sprint": sprint_name}
+            ),
+        )
     if escalate:
         return envelope.failure(
             "REFINEMENT_CAP_REACHED",
-            f"Sent back {developer_name} · {sprint_name}: refinement round "
-            f"{refinement_rounds} reached the cap; the batch is escalated for a final "
-            "admin accept, edit, or cancel",
+            f"{developer_name} · {sprint_name}: بازگردانده شد و دور اصلاح "
+            f"{refinement_rounds} به سقف رسید؛ دسته برای تصمیم نهایی مدیر ارجاع شد"
+            + _notice_clause(notice, developer_name),
             details={
                 "developer": developer_name,
                 "review_id": batch.get("review_id"),
@@ -2907,11 +4242,14 @@ def send_back(
                 "escalated": True,
             },
             data=data,
+            warnings=notice_warnings,
         )
     return envelope.ok(
         f"{developer_name} · {sprint_name} بازگردانده شد · دور {round_number} "
-        f"(اصلاح {refinement_rounds} از {review_engine.MAX_REFINEMENT_ROUNDS})",
+        f"(اصلاح {refinement_rounds} از {review_engine.MAX_REFINEMENT_ROUNDS})"
+        + _notice_clause(notice, developer_name),
         data=data,
+        warnings=notice_warnings,
     )
 
 
@@ -2931,7 +4269,10 @@ def _apply_cancel_task(
     task = intake.find_task(metadata, task_id)
     if task is None:
         raise TaskError(
-            f"task {task_id!r} is not in this Draft",
+            language.failure(
+                f"تسک `{task_id}` در این پیش‌نویس نیست",
+                "شناسه تسک را بررسی کنید و دوباره بفرستید",
+            ),
             code="TASK_NOT_FOUND",
             details={"task_id": task_id},
         )
@@ -3010,6 +4351,7 @@ def cancel_task(
     task_id: str,
     reason: str,
     base_revision: int | None = None,
+    now_value: str | None = None,
     dry_run: bool = False,
     config_path: str | None = None,
     env: dict[str, str] | None = None,
@@ -3021,24 +4363,28 @@ def cancel_task(
         raise UsageError("--reason is required to cancel a task", details={"reason": reason})
     context = sprint_context(vault, sprint, config_path=config_path)
     sprint_name = str(context["name"])
+    moment = parse_now(now_value, context["timezone"])
     path = review_path(vault, sprint_name)
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {sprint_name} yet",
+            _no_review(sprint_name),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
     batch, reason_code = _find_open_batch_for_task(record, task_id)
     if reason_code == "missing":
         raise TaskError(
-            f"task {task_id} is not in the {sprint_name} review",
+            language.failure(
+                f"تسک `{task_id}` در بازبینی `{sprint_name}` نیست",
+                "شناسه تسک را بررسی کنید یا با `review show` دسته‌ها را ببینید",
+            ),
             code=REVIEW_BATCH_NOT_FOUND,
             details={"path": str(path), "task_id": task_id},
         )
     if reason_code is not None:
         raise TaskError(
-            f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+            _already_decided(f"دسته حاوی `{task_id}`", reason_code),
             code="ALREADY_DECIDED",
             details={"path": str(path), "task_id": task_id, "winner": reason_code},
         )
@@ -3047,14 +4393,6 @@ def cancel_task(
     metadata, _body = draft_commands.load_draft(draft_file)
     capture_commands.check_base_revision(metadata, draft_file, base_revision)
     _verify_batch(metadata, batch, path=draft_file)
-    cancelled_task = intake.find_task(metadata, task_id)
-    _require_no_self_decision(
-        admin_name,
-        developer=developer,
-        tasks=[cancelled_task] if cancelled_task is not None else [],
-        env=env,
-        subject=f"task {task_id}",
-    )
     at = model.now_iso()
 
     if effective_dry_run:
@@ -3102,14 +4440,14 @@ def cancel_task(
         record = load_review(path)
         if record is None:
             raise TaskError(
-                f"there is no manager review for {sprint_name} yet",
+                _no_review(sprint_name),
                 code=REVIEW_NOT_FOUND,
                 details={"path": str(path)},
             )
         batch, reason_code = _find_open_batch_for_task(record, task_id)
         if reason_code is not None:
             raise TaskError(
-                f"the batch holding {task_id} is already {reason_code}; first valid decision wins",
+                _already_decided(f"دسته حاوی `{task_id}`", reason_code),
                 code="ALREADY_DECIDED" if reason_code != "missing" else REVIEW_BATCH_NOT_FOUND,
                 details={"path": str(path), "task_id": task_id, "winner": reason_code},
             )
@@ -3130,9 +4468,8 @@ def cancel_task(
         )
         report = model.validate_draft(metadata)
         if not report.valid:
-            first = report.errors[0]
             raise TaskError(
-                f"the cancellation would write an invalid Draft: {first.message}",
+                _invalid_draft("لغو"),
                 code="DRAFT_INVALID",
                 details={"path": str(draft_file), **report.to_data()},
             )
@@ -3147,18 +4484,67 @@ def cancel_task(
         admin=admin_name,
         empty=not outcome["remaining"],
     )
+    notice_payload = {
+        "action": "cancel-task",
+        "review_id": outcome.get("review_id"),
+        "admin": admin_name,
+        "developer": developer,
+        "at": _iso(moment),
+        "task_id": task_id,
+        "reason": text,
+        "remaining": outcome.get("remaining") or [],
+        "closed": bool(outcome.get("closed")),
+    }
+    if _self_consent_roles(
+        admin_name,
+        developer=developer,
+        tasks=_batch_task_rows(metadata, batch),
+    ):
+        notice = skip_decision_notice(
+            vault,
+            context=context,
+            developer=developer,
+            payload=notice_payload,
+            at=moment,
+            reason="self_decision",
+        )
+    else:
+        notice = deliver_decision_notice(
+            vault,
+            context=context,
+            developer=developer,
+            payload=notice_payload,
+            at=moment,
+            env=env,
+        )
+    if notice.get("status") != "skipped":
+        _log_notice_text(
+            vault,
+            path,
+            review_id=outcome.get("review_id"),
+            at=at,
+            text=review_engine.render_decision_notice(
+                {**notice_payload, "sprint": sprint_name}
+            ),
+        )
+    data = {
+        key: outcome[key]
+        for key in ("task_id", "reason", "remaining", "review_id", "plan_version", "batch_state", "closed")
+    } | {
+        "path": str(draft_file),
+        "revision": metadata.get("revision"),
+        "review_path": str(path),
+        "notice": {
+            key: notice.get(key)
+            for key in ("status", "key", "due_at", "sent_at", "message_id")
+        },
+    }
     return envelope.ok(
         f"{task_id} لغو شد · {sprint_name}"
-        + ("؛ دسته بسته شد" if not outcome["remaining"] else ""),
-        data={
-            key: outcome[key]
-            for key in ("task_id", "reason", "remaining", "review_id", "plan_version", "batch_state", "closed")
-        }
-        | {
-            "path": str(draft_file),
-            "revision": metadata.get("revision"),
-            "review_path": str(path),
-        },
+        + ("؛ دسته بسته شد" if not outcome["remaining"] else "")
+        + _notice_clause(notice, developer),
+        data=data,
+        warnings=_notice_warnings(notice, developer),
     )
 
 
@@ -3275,6 +4661,7 @@ def expire(
 
     expired_ids: list[str] = []
     expired_tasks: list[str] = []
+    expired_by_developer: dict[str, dict[str, Any]] = {}
     for batch in open_batches:
         developer = rbac.normalize(batch.get("developer"))
         draft_file = draft_commands.draft_path(vault, sprint_name, developer)
@@ -3287,9 +4674,8 @@ def expire(
                 ids = review_engine.apply_expire(metadata, target, at=at, reason="consent_expired")
                 report = model.validate_draft(metadata)
                 if not report.valid:
-                    first = report.errors[0]
                     raise TaskError(
-                        f"the expiry would write an invalid Draft: {first.message}",
+                        _invalid_draft("انقضا"),
                         code="DRAFT_INVALID",
                         details={"path": str(draft_file), **report.to_data()},
                     )
@@ -3306,6 +4692,26 @@ def expire(
                 item["decision"] = "expired"
         expired_ids.append(str(target.get("review_id")))
         expired_tasks.extend(ids)
+        group = expired_by_developer.setdefault(
+            developer,
+            {
+                "task_ids": [],
+                "hours": 0.0,
+                "overload": False,
+                "review_ids": [],
+                "assignee_task_ids": [],
+            },
+        )
+        group["review_ids"].append(str(target.get("review_id")))
+        group["task_ids"].extend(str(item) for item in ids)
+        for task in target.get("tasks") or []:
+            if not isinstance(task, Mapping):
+                continue
+            hours = task.get("hours")
+            if isinstance(hours, (int, float)) and not isinstance(hours, bool):
+                group["hours"] += float(hours)
+        if _paused_batch(batch):
+            group["overload"] = True
 
     assignments_expired = 0
     for item in pending:
@@ -3319,20 +4725,44 @@ def expire(
                 continue
             report = model.validate_draft(metadata)
             if not report.valid:
-                first = report.errors[0]
                 raise TaskError(
-                    f"the expiry would write an invalid Draft: {first.message}",
+                    _invalid_draft("انقضا"),
                     code="DRAFT_INVALID",
                     details={"path": str(draft_file), **report.to_data()},
                 )
             draft_commands.save_draft(draft_file, metadata)
             expired_tasks.extend(expired)
             assignments_expired += len(expired)
+            pending_group = expired_by_developer.setdefault(
+                item["developer"],
+                {
+                    "task_ids": [],
+                    "hours": 0.0,
+                    "overload": False,
+                    "review_ids": [],
+                    "assignee_task_ids": [],
+                },
+            )
+            pending_group["assignee_task_ids"].extend(str(task) for task in expired)
 
     if record is not None:
         record["updated_at"] = model.now_iso()
         with locking.lock_for(path):
             save_review(path, record)
+    warnings: list[str] = []
+    notified: dict[str, str] = {}
+    notices: list[dict[str, Any]] = []
+    if expired_by_developer and not effective_dry_run:
+        notices, notice_warnings = _notify_expiry(
+            vault,
+            sprint_name=sprint_name,
+            context=context,
+            expired=expired_by_developer,
+            path=path,
+            at=moment,
+        )
+        notified = {str(item["developer"]): str(item["status"]) for item in notices}
+        warnings.extend(notice_warnings)
     diagnostics.log(
         "review.expired",
         sprint=sprint_name,
@@ -3342,8 +4772,72 @@ def expire(
     return envelope.ok(
         f"{len(expired_ids)} دسته بی‌تصمیم و "
         f"{len(expired_tasks)} تسک منقضی شد · {sprint_name}",
-        data={**data, "expired": expired_ids, "tasks": expired_tasks},
+        data={
+            **data,
+            "expired": expired_ids,
+            "tasks": expired_tasks,
+            "notified": notified,
+            "notices": notices,
+        },
+        warnings=warnings,
     )
+
+
+def _notify_expiry(
+    vault: Path,
+    *,
+    sprint_name: str,
+    context: Mapping[str, Any],
+    expired: Mapping[str, Mapping[str, Any]],
+    path: Path,
+    at: datetime,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """One grouped DM per developer; a failed notice is a warning, not a rollback.
+
+    The post-expiry notice is always deferred to the next eligible window: in
+    particular the 00:05 close tick never messages anyone at midnight. The row
+    is keyed ``<review_id>:expired`` so the sweep delivers it exactly once.
+    """
+    notices: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for developer in sorted(expired):
+        group = expired[developer]
+        review_ids = [str(item) for item in group.get("review_ids") or []]
+        review_id = review_ids[0] if review_ids else f"{sprint_name}:{developer}:assigned"
+        payload = {
+            "action": "expired",
+            "review_id": review_id,
+            "developer": developer,
+            "at": _iso(at),
+            "task_ids": [str(item) for item in group.get("task_ids") or []],
+            "assignee_task_ids": [
+                str(item) for item in group.get("assignee_task_ids") or []
+            ],
+            "hours": group.get("hours"),
+            "overload": bool(group.get("overload")),
+            "close_date": context["end_date"].isoformat(),
+        }
+        notice = deliver_decision_notice(
+            vault,
+            context=context,
+            developer=developer,
+            payload=payload,
+            at=at,
+            force_defer=True,
+        )
+        notice["developer"] = developer
+        notices.append(notice)
+        warnings.extend(_notice_warnings(notice, developer))
+        _log_notice_text(
+            vault,
+            path,
+            review_id=review_id,
+            at=_iso(at),
+            text=review_engine.render_decision_notice(
+                {**payload, "sprint": sprint_name}
+            ),
+        )
+    return notices, warnings
 
 
 # ── read-only and exemption ─────────────────────────────────────────────────
@@ -3355,18 +4849,22 @@ def show(
     sprint: str,
     developer: str | None = None,
     actor: str | None = None,
+    now_value: str | None = None,
 ) -> envelope.Envelope:
     context = sprint_context(vault, sprint)
     path = review_path(vault, str(context["name"]))
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
+    now = parse_now(now_value, context["timezone"])
     data = _record_data(path, record)
     data["record"] = record
+    data["notified"] = _notified_section(vault, str(context["name"]), record)
+    data["proposals"] = _proposal_rows(context, record, now=now)
     data["developers"] = [
         item.to_data()
         for item in _evaluate(
@@ -3393,22 +4891,26 @@ def status(
     *,
     sprint: str,
     actor: str | None = None,
+    now_value: str | None = None,
 ) -> envelope.Envelope:
     context = sprint_context(vault, sprint)
     path = review_path(vault, str(context["name"]))
     record = load_review(path)
     if record is None:
         raise TaskError(
-            f"there is no manager review for {context['name']} yet",
+            _no_review(str(context["name"])),
             code=REVIEW_NOT_FOUND,
             details={"path": str(path)},
         )
+    now = parse_now(now_value, context["timezone"])
     data = _record_data(path, record)
     primary = data.get("primary_report") or {}
     data["status"] = "awaiting_decision" if data["open_batches"] else "decided"
     data["sent"] = bool(primary.get("message_id"))
     data["message_id"] = primary.get("message_id")
     data["permalink"] = primary.get("permalink")
+    data["proposals"] = _proposal_rows(context, record, now=now)
+    data["unsent_notices"] = _unsent_notices(vault, str(context["name"]), now=now)
     return envelope.ok(
         f"{context['name']}: {data['open_batches']} باز، "
         f"{data['accepted_batches']} تأییدشده، {len(data['exceptions'])} استثنا",

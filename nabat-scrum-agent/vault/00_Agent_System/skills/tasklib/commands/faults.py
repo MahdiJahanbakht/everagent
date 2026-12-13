@@ -10,19 +10,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import envelope, faults, feature, rbac
+from .. import envelope, faults, feature, language, rbac
 from ..errors import TaskError
 
 
 class NotAuthorized(TaskError):
     code = "NOT_AUTHORIZED"
+    reader = "person"
 
 
 def _caller(actor: str | None) -> str:
     name = rbac.normalize(actor)
     if not name:
         raise NotAuthorized(
-            "faults needs the caller's Mattermost username",
+            language.failure(
+                "برای اجرای `faults` نام کاربری Mattermost شما لازم است",
+                "از حساب Mattermost خودتان اجرا کنید یا `--actor` را با نام کاربری بفرستید",
+            ),
             details={"actor": None},
         )
     return name
@@ -32,7 +36,10 @@ def _admin(actor: str | None, env: dict[str, str] | None) -> str:
     caller = _caller(actor)
     if not rbac.is_admin(caller, env):
         raise NotAuthorized(
-            "fault proposals are admin-only; use my metrics for your own record",
+            language.failure(
+                "پیشنهادهای ایراد فقط برای ادمین است",
+                "برای رکورد خودتان `my metrics` را بزنید",
+            ),
             details={"actor": caller, "authority": "MM_ADMIN_USERS"},
         )
     return caller
@@ -43,8 +50,10 @@ def _scheduler_or_admin(actor: str | None, env: dict[str, str] | None) -> str:
     if caller in faults.AGENT_ROLES or rbac.is_admin(caller, env):
         return caller
     raise NotAuthorized(
-        "fault detection is scheduler- or agent-owned; only the daily report or an "
-        "admin may propose",
+        language.failure(
+            "تشخیص ایراد در اختیار زمان‌بند یا عامل است",
+            "فقط گزارش روزانه یا یک ادمین می‌تواند پیشنهاد بسازد",
+        ),
         details={"actor": caller, "authority": "scheduler|agent|MM_ADMIN_USERS"},
     )
 

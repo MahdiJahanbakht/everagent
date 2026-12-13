@@ -191,22 +191,62 @@ class DeclarationValidationTest(unittest.TestCase):
             with self.assertRaises(capacity.CapacityError) as caught:
                 compute("2026-12-05", "2026-12-19", declarations=[bad])
             self.assertEqual(caught.exception.code, "INVALID_DECLARATION", bad)
+            # The developer typed it, so the refusal is Persian speech.
+            self.assertIn("؛", str(caught.exception), bad)
+            self.assertRegex(str(caught.exception), r"[\u0600-\u06FF]", bad)
 
     def test_an_invalid_workweek_is_a_hard_error(self):
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.parse_workdays(["sat", "funday"])
         self.assertEqual(caught.exception.code, "INVALID_WORKWEEK")
+        # An admin repairs this, so the exact English diagnostic stays and a
+        # Persian clause frames it.
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("'funday' is not a weekday name"), message)
+        self.assertRegex(message, r"[\u0600-\u06FF]")
 
-    def test_hours_per_day_is_fixed_at_nine(self):
+    def test_hours_per_day_is_a_range_not_a_fixed_nine(self):
+        result = capacity.compute_capacity(
+            sprint=window("2026-12-05", "2026-12-19"),
+            config=capacity.CapacityConfig(hours_per_day=8),
+            calendar=capacity.CalendarInput(),
+            declarations=[],
+            tasks=[],
+        )
+        self.assertEqual(result.snapshot["counts"]["capacity_hours"], 72)
         with self.assertRaises(capacity.CapacityError) as caught:
             capacity.compute_capacity(
                 sprint=window("2026-12-05", "2026-12-19"),
-                config=capacity.CapacityConfig(hours_per_day=8),
+                config=capacity.CapacityConfig(hours_per_day=25),
                 calendar=capacity.CalendarInput(),
                 declarations=[],
                 tasks=[],
             )
         self.assertEqual(caught.exception.code, "INVALID_HOURS_PER_DAY")
+
+    def test_the_estimate_day_is_pinned_at_or_below_the_nine_hour_day(self):
+        # The nine-hour capacity day stays the default; the eight-hour estimate
+        # day may not exceed it, so a shipped config can never claim more
+        # estimate hours than a capacity day offers.
+        result = capacity.compute_capacity(
+            sprint=window("2026-12-05", "2026-12-19"),
+            config=capacity.CapacityConfig(),
+            calendar=capacity.CalendarInput(),
+            declarations=[],
+            tasks=[],
+        )
+        self.assertEqual(
+            result.snapshot["calendar"]["estimate_hours_per_day"], 8
+        )
+        with self.assertRaises(capacity.CapacityError) as caught:
+            capacity.compute_capacity(
+                sprint=window("2026-12-05", "2026-12-19"),
+                config=capacity.CapacityConfig(estimate_hours_per_day=10),
+                calendar=capacity.CalendarInput(),
+                declarations=[],
+                tasks=[],
+            )
+        self.assertEqual(caught.exception.code, "INVALID_ESTIMATE_HOURS_PER_DAY")
 
 
 class PayloadTest(unittest.TestCase):

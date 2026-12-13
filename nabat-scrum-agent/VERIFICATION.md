@@ -31,6 +31,8 @@ docker compose exec nabat-scrum-agent /app/verify.sh --section mattermost
 docker compose exec nabat-scrum-agent /app/verify.sh --section rbac
 docker compose exec nabat-scrum-agent /app/verify.sh --section llm
 docker compose exec nabat-scrum-agent /app/verify.sh --section tasks
+docker compose exec nabat-scrum-agent /app/verify.sh --section config
+docker compose exec nabat-scrum-agent /app/verify.sh --section policy
 ```
 
 ### Task Helper Gate (`--section tasks`)
@@ -68,10 +70,56 @@ and fails the suite on any red check:
 VAULT_PATH=/workspace/vault ./verify.sh --section tasks
 ```
 
+### Configuration and Cron (`--section config`)
+
+- `config check` validates the deployed `config.yaml` against the one `nabat:`
+  schema and prints every effective value, source and reload class. An unknown,
+  mistyped, out-of-range or non-secret placeholder key fails closed and names
+  the key; a v1 file is read with a deprecation warning.
+- The container `TZ` must equal `nabat.sprint.timezone`.
+- `cron reconcile --dry-run` must plan zero changes: the managed Hermes jobs
+  match `nabat.schedules` in job name, cron, skill and prompt. A schedule change
+  is a config change plus a recreate, never a live reload.
+
+```bash
+docker compose exec -T nabat-scrum-agent sh -lc \
+  'python3 /workspace/vault/00_Agent_System/skills/tasklib/cli.py config check \
+     --config /app/config.yaml --vault /workspace/vault --json'
+VAULT_PATH=/workspace/vault ./verify.sh --section config
+```
+
+### Collaboration Policy (`--section policy`)
+
+This section names the structural tests that keep the v2 policy from drifting.
+The offline gate runs them too; here they are visible one by one:
+
+- **Readers.** Every concrete `TaskError` class declares `person`, `operator` or
+  `agent`, every manifest code carries a reader, and only `DRY_RUN` has none.
+  The AST walk covers every runtime module: a `person` raise or failure
+  envelope whose literal copy contains no Persian fails the build.
+- **Artifact templates.** A fenced block a skill writes into the sprint folder
+  or the daily report contains Persian; shell, YAML, Mermaid and directory-tree
+  blocks stay Latin.
+- **Vault commits.** Every Python producer calls `language.vault_commit`; no
+  module composes a subject itself.
+- **Report empty state.** The daily report skill and its template both write
+  «هیچ»; the metrics section owns its own «—».
+- **Manifest coverage.** Every manifest code is documented in its owning skill
+  and reachable from a test.
+- **Generated reference.** `tests.test_config_schema.GeneratedReferenceTest`
+  proves the README reference equals `render_reference()`; the test skips in the
+  image where `README.md` is absent, and runs in the repo and CI.
+
+```bash
+VAULT_PATH=/workspace/vault ./verify.sh --section policy
+```
+
 Manual additions for the same flow:
 
-- [ ] `01_Sprints/.task-feature.yaml` reads `off` on a fresh deploy and both
-      cron jobs are no-ops.
+- [ ] `01_Sprints/.task-feature.yaml` reads `off` on a fresh deploy and every
+      managed cron job is a no-op.
+- [ ] `config check` is clean and `cron reconcile --dry-run` plans zero changes;
+      `./verify.sh --section config` reports 0 failed.
 - [ ] Run the kill-switch drill in `docs/runbooks/task-management-rollout.md`
       against a vault copy; the switch disables and re-enables cleanly and no
       artifact changes while off.
@@ -257,6 +305,21 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] `feature guard --sprint <name>` reports the new flow at or above the cutover and the legacy path below it or when the feature is off
 - [ ] A Jira permission denial leaves the vault registration and scaffolding committed, reports the partial Jira status, and does not claim the plan was synced
 
+### 6b. Peer Decline and Contest
+
+- [ ] `request decline --reason-code capacity|conflict|skills|scope_unclear|other`
+      is terminal; the creator's Draft carries the coarse band and a
+      one-working-day `contest_deadline`, never the exact code or the `--note`.
+- [ ] The same content cannot return through `task assign` or `request create`
+      for that person in that sprint (`REQUEST_DECLINED_BEFORE` /
+      `ASSIGNMENT_DECLINED`).
+- [ ] `request contest --reason "<why>"` inside the window reopens the existing
+      escalation as `escalation_source: declined`; outside it the command
+      returns `REQUEST_CONTEST_WINDOW_CLOSED`.
+- [ ] `request uphold --admin <admin> --reason "<why>"` finalises the decline;
+      `request override` is refused for the `wrong_ask` band and marked
+      `override_after_decline` in the allowed bands.
+
 ### 7. Nightly Audit (Simulated)
 - [ ] Manually trigger the nightly audit skill
 - [ ] Verify it cross-checks Jira ↔ GitLab correctly
@@ -270,6 +333,14 @@ member of `MM_ADMIN_USERS`, send:
 - [ ] Verify blocker dependency graph appears when blockers exist
 - [ ] Verify developer clarifications are included (not raw silence)
 - [ ] Verify report archived in `02_Daily_Reports/`
+- [ ] Agent Operational Blockers writes «هیچ» when nothing is outstanding; the
+      metrics section keeps its own «—» and the report never promises a removed
+      "No crossed exceptions" line
+- [ ] After the report, `metrics digest --actor scheduler` posts one totals-only
+      team digest with no names, ranking or vault path; it skips a non-working
+      day, an empty/unchanged sprint, and a team below three active developers
+- [ ] A `TEAM_CHANNEL_UNAVAILABLE` appears under Agent Operational Blockers and
+      is not re-posted by hand; fault proposals never appear in the report
 
 ### 9. Agent Backlog Groomer
 - [ ] `backlog add: test idea` creates a new BL-NNN entry

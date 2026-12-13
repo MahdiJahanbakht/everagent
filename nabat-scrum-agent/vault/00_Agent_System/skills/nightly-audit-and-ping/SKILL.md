@@ -2,7 +2,7 @@
 name: nightly-audit-and-ping
 description: Cross-check active Jira tasks against GitLab commits, MRs, and issue links. Send one consolidated, polite Mattermost DM per developer for anomalies. Log audit results and developer replies.
 trigger: scheduled
-schedule: "0 20 * * *"
+schedule: config            # nabat.schedules.nightly-audit
 ---
 
 # Nightly Audit & Ping
@@ -13,7 +13,7 @@ You are executing the **nightly-audit-and-ping** skill. This runs automatically 
 
 1. **One DM per developer per cycle.** Bundle all anomalies for a developer into a single message.
 2. **Never post anomalies in public channels.** All follow-ups are 1-on-1 DMs.
-3. **Respect DM hours.** The default window is `09:00-17:00`; use `preferred_dm_hours` from `team-mapping.yaml` only when it overrides that default. If outside hours, still log the audit but delay the DM until the next day's window.
+3. **Respect DM hours.** The default window is `07:00-20:00`; use `preferred_dm_hours` from `team-mapping.yaml` only when it overrides that default. If outside hours, still log the audit but delay the DM until the next day's window.
 4. **Assume good intent.** Present findings as observations, not accusations.
 5. **Tone reference:** Follow the DM style in `SOUL.md`.
 
@@ -72,7 +72,7 @@ Flag each of these anomaly types:
 
 Group anomalies by **developer** (Jira assignee). For each developer with anomalies:
 
-1. **Check DM hours**: Use the entry's `preferred_dm_hours`, defaulting to `09:00-17:00` when absent. If the current time is outside that window, mark the DM as "deferred" and skip sending (log it for the next cycle).
+1. **Check DM hours**: Use the entry's `preferred_dm_hours`, defaulting to `07:00-20:00` when absent. If the current time is outside that window, mark the DM as "deferred" and skip sending (log it for the next cycle).
 2. **Compose one message** covering all their anomalies. Follow SOUL.md tone:
    - Greeting + acknowledgment
    - Each anomaly as an observation with a question
@@ -86,20 +86,20 @@ Group anomalies by **developer** (Jira assignee). For each developer with anomal
 Append the audit results to the active sprint's `01_Daily_Clarifications.md`:
 
 ```markdown
-## Audit — YYYY-MM-DD 20:00
+## حسابرسی — YYYY-MM-DD 20:00
 
-### Anomalies Detected
-| Task | Developer | Anomaly Type | Detail |
+### ناهمگامی های یافت شده
+| تسک | مسئول | نوع ناهمگامی | جزئیات |
 |------|-----------|-------------|--------|
-| PROJ-42 | jane.doe | stalled | In Progress 30h, no commits |
+| PROJ-42 | jane.doe | stalled | 30 ساعت در وضعیت In Progress، بدون کامیت |
 
-### DMs Sent
-| Developer | Post ID | Anomaly Count | Deferred? |
+### پیام های مستقیم ارسال شده
+| مسئول | شناسه پست | تعداد ناهمگامی | تعویق؟ |
 |-----------|---------|---------------|-----------|
-| jane.doe | abc123 | 2 | No |
+| jane.doe | abc123 | 2 | خیر |
 
-### Developer Replies
-<!-- Populated as replies arrive via gateway -->
+### پاسخ های توسعه دهندگان
+<!-- با رسیدن پاسخ ها از طریق gateway پر می شود -->
 
 ---
 ```
@@ -118,7 +118,7 @@ Check if there are developer replies to DMs from the **previous** audit cycle:
 ### Step 8 — Git Commit & Push
 
 1. `git add 01_Sprints/<Sprint_Name>/01_Daily_Clarifications.md`
-2. `git commit -m "Nightly audit: YYYY-MM-DD"`
+2. `git commit -m "ممیزی شبانه: YYYY-MM-DD"`
 3. `git push` (with rebase-retry on conflict)
 
 ## Error Handling

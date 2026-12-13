@@ -61,7 +61,9 @@ class _LazyCommandModule:
 adhoc_commands = _LazyCommandModule("adhoc")
 capacity_commands = _LazyCommandModule("capacity")
 carry_commands = _LazyCommandModule("carry")
+config_commands = _LazyCommandModule("config")
 consent_commands = _LazyCommandModule("consent")
+cron_commands = _LazyCommandModule("cron")
 dedup_commands = _LazyCommandModule("dedup")
 draft_commands = _LazyCommandModule("draft")
 feature_commands = _LazyCommandModule("feature")
@@ -109,30 +111,23 @@ def _restrict_parser(parser: Parser, allowed: set[str]) -> None:
     """Remove every command the owning skill does not register.
 
     A skill entry point must not be able to dispatch a verb another skill owns;
-    argparse then rejects it as an unknown command before ``dispatch`` runs.
+    argparse then rejects it as an unknown command before ``dispatch`` runs. A
+    nested group (``capacity holiday add``) is pruned level by level, keeping
+    the parent only while one of its leaves survives.
     """
-    root_action = _subparsers(parser)
-    if root_action is None:
-        return
-    for group_name in list(root_action.choices):
-        group_parser = root_action.choices[group_name]
-        verbs_action = _subparsers(group_parser)
-        if verbs_action is None:
-            keep = group_name in allowed
-        else:
-            allowed_verbs = {
-                command.split(" ", 1)[1]
-                for command in allowed
-                if command.startswith(group_name + " ")
-            }
-            for verb in list(verbs_action.choices):
-                if verb not in allowed_verbs:
-                    del verbs_action.choices[verb]
-            _prune_help(verbs_action, set(verbs_action.choices))
-            keep = bool(verbs_action.choices)
-        if not keep:
-            del root_action.choices[group_name]
-    _prune_help(root_action, set(root_action.choices))
+
+    def prune(node: Parser, prefix: str) -> bool:
+        action = _subparsers(node)
+        if action is None:
+            return prefix in allowed
+        for name in list(action.choices):
+            full = f"{prefix} {name}".strip()
+            if not prune(action.choices[name], full):
+                del action.choices[name]
+        _prune_help(action, set(action.choices))
+        return bool(action.choices)
+
+    prune(parser, "")
 
 
 def build_parser(skill: str | None = None) -> Parser:
@@ -175,6 +170,25 @@ def build_parser(skill: str | None = None) -> Parser:
         help="first sprint number owned by the new flow",
     )
     mode.add_argument("--dry-run", action="store_true", help="report the planned change only")
+
+    config = root.add_parser("config", help="validate config.yaml and print its effective values")
+    config_verbs = config.add_subparsers(dest="verb", required=True)
+    config_check = config_verbs.add_parser(
+        "check", help="validate every nabat: key and print the effective value and reload class"
+    )
+    config_check.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    config_check.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    config_check.add_argument("--json", dest="as_json", action="store_true",
+                              help="include the raw nabat: document")
+
+    cron = root.add_parser("cron", help="reconcile the managed Hermes cron jobs")
+    cron_verbs = cron.add_subparsers(dest="verb", required=True)
+    cron_reconcile = cron_verbs.add_parser(
+        "reconcile", help="create, edit in place, or remove jobs to match nabat.schedules"
+    )
+    cron_reconcile.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    cron_reconcile.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    cron_reconcile.add_argument("--dry-run", action="store_true", help="report the plan only")
 
     draft = root.add_parser("draft", help="create, read, or validate a developer Draft")
     draft_verbs = draft.add_subparsers(dest="verb", required=True)
@@ -220,7 +234,11 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_compute.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_compute.add_argument("--developer", required=True, help="developer whose Draft to compute")
     capacity_compute.add_argument("--actor", default=None, help="Mattermost username of the sender")
-    capacity_compute.add_argument("--today", default=None, help="today as YYYY-MM-DD (fixed clock)")
+    capacity_compute.add_argument(
+        "--today",
+        default=None,
+        help="today as YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 (fixed clock)",
+    )
     capacity_compute.add_argument("--timezone", dest="timezone_name", default=None, help="IANA sprint timezone")
     capacity_compute.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     capacity_compute.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
@@ -232,8 +250,17 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_declare.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     capacity_declare.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_declare.add_argument("--developer", required=True, help="developer whose Draft to change")
-    capacity_declare.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
-    capacity_declare.add_argument("--hours", type=float, default=None, help="off hours (default: 9)")
+    capacity_declare.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
+    capacity_declare.add_argument(
+        "--hours",
+        default=None,
+        help="off hours (default: the full capacity day); a day form uses the capacity day",
+    )
     capacity_declare.add_argument("--kind", default=None, help="full | partial")
     capacity_declare.add_argument("--reason", default=None, help="why the day is off")
     capacity_declare.add_argument("--actor", default=None, help="Mattermost username of the sender")
@@ -247,11 +274,44 @@ def build_parser(skill: str | None = None) -> Parser:
     capacity_remove.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     capacity_remove.add_argument("--sprint", required=True, help="registry sprint name or number")
     capacity_remove.add_argument("--developer", required=True, help="developer whose Draft to change")
-    capacity_remove.add_argument("--date", dest="date_value", required=True, help="YYYY-MM-DD")
+    capacity_remove.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
     capacity_remove.add_argument("--actor", default=None, help="Mattermost username of the sender")
     capacity_remove.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     capacity_remove.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     capacity_remove.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    capacity_holiday = capacity_verbs.add_parser(
+        "holiday", help="declare a team off day into the sprint calendar"
+    )
+    capacity_holiday_verbs = capacity_holiday.add_subparsers(
+        dest="holiday_verb", required=True
+    )
+    capacity_holiday_add = capacity_holiday_verbs.add_parser(
+        "add", help="declare one team off day for today or later"
+    )
+    capacity_holiday_add.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    capacity_holiday_add.add_argument("--sprint", required=True, help="registry sprint name or number")
+    capacity_holiday_add.add_argument("--actor", required=True, help="admin username of the declarer")
+    capacity_holiday_add.add_argument(
+        "--date",
+        dest="date_value",
+        required=True,
+        help="YYYY-MM-DD or a Jalali date, e.g. 1405/09/17 or ۱۹ آذر",
+    )
+    capacity_holiday_add.add_argument(
+        "--hours",
+        required=True,
+        help="off hours on that day (default capacity day; a day form converts at the capacity day)",
+    )
+    capacity_holiday_add.add_argument("--reason", required=True, help="why the team is off")
+    capacity_holiday_add.add_argument("--today", default=None, help="fixed clock date for the past-date guard")
+    capacity_holiday_add.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    capacity_holiday_add.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     consent = root.add_parser("consent", help="record a developer's consent for one plan version")
     consent_verbs = consent.add_subparsers(dest="verb", required=True)
@@ -366,7 +426,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    task_add.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_add.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     task_add.add_argument("--assignee", default=None, help="mapped owner (default: the developer)")
     task_add.add_argument(
         "--provisional",
@@ -393,7 +455,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    task_assign.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    task_assign.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     task_assign.add_argument("--now", default=None, help="ISO 8601 moment for the DM window")
     task_assign.add_argument("--no-send", dest="send", action="store_false", help="record without DMs")
     task_assign.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
@@ -482,7 +546,9 @@ def build_parser(skill: str | None = None) -> Parser:
         default=None,
         help="one acceptance criterion (repeatable)",
     )
-    adhoc_request.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    adhoc_request.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     adhoc_request.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     adhoc_request.add_argument(
         "--send", dest="send", action="store_true", default=True, help="post the ad-hoc report (default)"
@@ -512,7 +578,9 @@ def build_parser(skill: str | None = None) -> Parser:
         "--criterion", dest="criteria", action="append", default=None,
         help="one acceptance criterion (repeatable)",
     )
-    request_create.add_argument("--hours", default=None, help="hours needed, in steps of 0.5")
+    request_create.add_argument(
+        "--hours", default=None, help="hours needed in steps of 0.5, or a day form"
+    )
     request_create.add_argument(
         "--dedup", dest="dedup_choice", default=None, help="new | cancel for a candidate question"
     )
@@ -540,7 +608,9 @@ def build_parser(skill: str | None = None) -> Parser:
     request_counter.add_argument("--sprint", required=True, help="sprint name")
     request_counter.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
     request_counter.add_argument("--actor", default=None, help="Mattermost username of the target")
-    request_counter.add_argument("--hours", default=None, help="countered hours in steps of 0.5")
+    request_counter.add_argument(
+        "--hours", default=None, help="countered hours in steps of 0.5, or a day form"
+    )
     request_counter.add_argument("--scope-note", default=None, help="what the scope should say")
     request_counter.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     request_counter.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
@@ -565,11 +635,43 @@ def build_parser(skill: str | None = None) -> Parser:
     request_decline.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     request_decline.add_argument("--sprint", required=True, help="sprint name")
     request_decline.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_decline.add_argument(
+        "--reason-code",
+        default=None,
+        help="required: capacity | conflict | skills | scope_unclear | other",
+    )
+    request_decline.add_argument("--note", default=None, help="optional private note")
     request_decline.add_argument("--actor", default=None, help="Mattermost username of the target")
     request_decline.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     request_decline.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     request_decline.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
     request_decline.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_contest = request_verbs.add_parser(
+        "contest", help="the creator or any admin contests a decline inside its one-day window"
+    )
+    request_contest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_contest.add_argument("--sprint", required=True, help="sprint name")
+    request_contest.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_contest.add_argument("--reason", required=True, help="why the decline is contested")
+    request_contest.add_argument("--actor", default=None, help="Mattermost username of the contestant")
+    request_contest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_contest.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_contest.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_contest.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
+
+    request_uphold = request_verbs.add_parser(
+        "uphold", help="an admin agrees with a contested decline; it becomes final"
+    )
+    request_uphold.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    request_uphold.add_argument("--sprint", required=True, help="sprint name")
+    request_uphold.add_argument("--request-id", required=True, help="request id, e.g. jane.doe-R1")
+    request_uphold.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    request_uphold.add_argument("--reason", required=True, help="why the decline stands")
+    request_uphold.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    request_uphold.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
+    request_uphold.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    request_uphold.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
     request_withdraw = request_verbs.add_parser(
         "withdraw", help="the creator withdraws a request that has no task yet"
@@ -731,7 +833,7 @@ def build_parser(skill: str | None = None) -> Parser:
     tasks_audit.add_argument(
         "--since",
         default=None,
-        help="only tasks touched at/after this ISO date or date-time",
+        help="only tasks touched at/after this ISO date or date-time, a Jalali date, or a month-name date",
     )
     tasks_audit.add_argument(
         "--config", dest="config_path", default=None, help="path to config.yaml"
@@ -887,6 +989,7 @@ def build_parser(skill: str | None = None) -> Parser:
     )
     review_edit.add_argument("--value", required=True, help="the new value")
     review_edit.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_edit.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_edit.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_edit.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -899,6 +1002,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_send_back.add_argument("--developer", required=True, help="developer whose batch is sent back")
     review_send_back.add_argument("--note", required=True, help="what the developer must refine")
     review_send_back.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_send_back.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_send_back.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_send_back.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -911,6 +1015,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_cancel_task.add_argument("--task-id", required=True, help="task id, e.g. jane.doe-T1")
     review_cancel_task.add_argument("--reason", required=True, help="why the task is withdrawn")
     review_cancel_task.add_argument("--base-revision", type=int, default=None, help="compare-and-swap token")
+    review_cancel_task.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_cancel_task.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_cancel_task.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -929,6 +1034,7 @@ def build_parser(skill: str | None = None) -> Parser:
     review_accept_all.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     review_accept_all.add_argument("--sprint", required=True, help="sprint name or number")
     review_accept_all.add_argument("--admin", required=True, help="Mattermost username of the admin")
+    review_accept_all.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
     review_accept_all.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     review_accept_all.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
@@ -937,11 +1043,13 @@ def build_parser(skill: str | None = None) -> Parser:
     review_show.add_argument("--sprint", required=True, help="sprint name or number")
     review_show.add_argument("--developer", default=None, help="show one developer only")
     review_show.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    review_show.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
 
     review_status = review_verbs.add_parser("status", help="read batch and exception counts")
     review_status.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     review_status.add_argument("--sprint", required=True, help="sprint name or number")
     review_status.add_argument("--actor", default=None, help="Mattermost username of the reader")
+    review_status.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
 
     review_exempt = review_verbs.add_parser(
         "exempt", help="admin-only exemption from the review gate, with a reason"
@@ -1044,7 +1152,9 @@ def build_parser(skill: str | None = None) -> Parser:
     carry_propose.add_argument(
         "--kind", required=True, help="valid | reduced | extend | blocked | scope_changed"
     )
-    carry_propose.add_argument("--hours", type=float, default=None, help="hours for reduced or extend")
+    carry_propose.add_argument(
+        "--hours", default=None, help="hours (or a day form) for reduced or extend"
+    )
     carry_propose.add_argument(
         "--note", default=None, help="the blocked reason or the scope note"
     )
@@ -1071,7 +1181,9 @@ def build_parser(skill: str | None = None) -> Parser:
     carry_decide.add_argument(
         "--decision", required=True, help="approve | modify | reject | cancel"
     )
-    carry_decide.add_argument("--hours", type=float, default=None, help="hours for modify")
+    carry_decide.add_argument(
+        "--hours", default=None, help="hours (or a day form) for modify"
+    )
     carry_decide.add_argument("--reason", default=None, help="the reject or cancel reason")
     carry_decide.add_argument(
         "--base-revision", default=None, help="the proposal_version this decision is based on"
@@ -1213,6 +1325,17 @@ def build_parser(skill: str | None = None) -> Parser:
     )
     metrics_prune.add_argument("--dry-run", action="store_true", help="plan only; write nothing")
 
+    metrics_digest = metrics_verbs.add_parser(
+        "digest", help="publish the town-square team-totals digest; loud on failure"
+    )
+    metrics_digest.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
+    metrics_digest.add_argument("--sprint", default=None, help="sprint name or number")
+    metrics_digest.add_argument(
+        "--actor", default="scheduler", help="scheduler or an admin (default: scheduler)"
+    )
+    metrics_digest.add_argument("--now", default=None, help="fixed clock as an ISO date-time")
+    metrics_digest.add_argument("--dry-run", action="store_true", help="plan only; send nothing")
+
     faults_group = root.add_parser(
         "faults", help="admin-only fault proposals, consent, and correction"
     )
@@ -1299,6 +1422,20 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
     if args.group == "admin" and args.verb == "whoami":
         return identity_commands.whoami(vault)
 
+    if args.group == "config" and args.verb == "check":
+        return config_commands.check(
+            vault,
+            config_path=args.config_path,
+            as_json=args.as_json,
+        )
+
+    if args.group == "cron" and args.verb == "reconcile":
+        return cron_commands.reconcile(
+            vault,
+            config_path=args.config_path,
+            dry_run=args.dry_run,
+        )
+
     if args.group == "feature" and args.verb == "show":
         return feature_commands.show(vault)
 
@@ -1380,6 +1517,19 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             actor=args.actor,
             config_path=args.config_path,
             base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "capacity" and args.verb == "holiday":
+        return capacity_commands.holiday_add(
+            vault,
+            sprint=args.sprint,
+            actor=args.actor,
+            date_value=args.date_value,
+            hours=args.hours,
+            reason=args.reason,
+            today=args.today,
+            config_path=args.config_path,
             dry_run=args.dry_run,
         )
 
@@ -1656,6 +1806,34 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             request_id=args.request_id,
             actor=args.actor,
+            reason_code=args.reason_code,
+            note=args.note,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "contest":
+        return peer_commands.contest(
+            vault,
+            sprint=args.sprint,
+            request_id=args.request_id,
+            actor=args.actor,
+            reason=args.reason,
+            now_value=args.now,
+            config_path=args.config_path,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+        )
+
+    if args.group == "request" and args.verb == "uphold":
+        return peer_commands.uphold(
+            vault,
+            sprint=args.sprint,
+            admin=args.admin,
+            request_id=args.request_id,
+            reason=args.reason,
             now_value=args.now,
             config_path=args.config_path,
             base_revision=args.base_revision,
@@ -1901,6 +2079,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             field=args.field,
             value=args.value,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -1913,6 +2092,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             developer=args.developer,
             note=args.note,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -1925,6 +2105,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             task_id=args.task_id,
             reason=args.reason,
             base_revision=args.base_revision,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -1943,6 +2124,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             vault,
             sprint=args.sprint,
             admin=args.admin,
+            now_value=args.now,
             dry_run=args.dry_run,
             config_path=args.config_path,
         )
@@ -1953,6 +2135,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             sprint=args.sprint,
             developer=args.developer,
             actor=args.actor,
+            now_value=args.now,
         )
 
     if args.group == "review" and args.verb == "status":
@@ -1960,6 +2143,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             vault,
             sprint=args.sprint,
             actor=args.actor,
+            now_value=args.now,
         )
 
     if args.group == "review" and args.verb == "exempt":
@@ -2166,6 +2350,15 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             retention=args.retention,
         )
 
+    if args.group == "metrics" and args.verb == "digest":
+        return metrics_commands.digest(
+            vault,
+            actor=args.actor,
+            sprint=args.sprint,
+            now_value=args.now,
+            dry_run=args.dry_run,
+        )
+
     if args.group == "faults" and args.verb == "propose":
         return faults_commands.propose(
             vault,
@@ -2216,15 +2409,20 @@ def _emit_failure(
     registry: manifest.Manifest,
     details: dict | None = None,
     warnings: list[str] | None = None,
+    reader: str | None = None,
 ) -> int:
     try:
         exit_code = registry.exit_code(code)
     except KeyError:
         # A helper raised a code the manifest does not know: that is a helper
-        # bug, not a new exit code. Report it as an internal error.
+        # bug, not a new exit code. Report it as an internal error, whose
+        # reader is the agent's, not whatever the undeclared code claimed.
         diagnostics.log("command.code_undeclared", level="error", code=code)
         code, exit_code = "INTERNAL_ERROR", registry.exit_code("INTERNAL_ERROR")
-    payload = envelope.failure(code, message, details=details, warnings=warnings)
+        reader = None
+    payload = envelope.failure(
+        code, message, details=details, warnings=warnings, reader=reader, registry=registry
+    )
     diagnostics.log("command.failed", level="error", code=code, message=message)
     envelope.emit(payload)
     return exit_code
@@ -2243,6 +2441,7 @@ def main(argv: list[str] | None = None, *, skill: str | None = None) -> int:
             registry=registry,
             details=exc.details,
             warnings=exc.warnings,
+            reader=exc.reader_override,
         )
     except SystemExit as exc:  # --help and friends
         return int(exc.code or 0)
@@ -2256,6 +2455,7 @@ def main(argv: list[str] | None = None, *, skill: str | None = None) -> int:
             registry=registry,
             details=exc.details,
             warnings=exc.warnings,
+            reader=exc.reader_override,
         )
     except Exception:
         traceback.print_exc()

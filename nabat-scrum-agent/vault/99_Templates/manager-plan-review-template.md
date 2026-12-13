@@ -61,7 +61,7 @@ primary_report:
                                     # unregistered | dedup_escalation |
                                     # overload_missing | round_cap | late_batch |
                                     # fault_proposal
-      detail: "task priya.patel-T1 is still drafting"
+      detail: "تسک priya.patel-T1 هنوز در وضعیت drafting است"
 
 batches:
   - review_id: "Sprint-12:jane.doe:R1"

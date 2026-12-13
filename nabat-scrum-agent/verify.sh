@@ -8,7 +8,9 @@
 # Usage:
 #   ./verify.sh              # run all checks
 #   ./verify.sh --section X  # run one section: ssl, posture, git, glab, jira,
-#                            #   mattermost, rbac, llm, tasks
+#                            #   mattermost, rbac, llm, tasks, config, policy
+#   ./verify.sh --section config  # config schema, TZ equality, cron drift
+#   ./verify.sh --section policy  # v2 structural tests and generated reference
 #   ./verify.sh --self-test  # prove the static single-writer check catches a
 #                            #   planted violation and ignores the real transport
 # =============================================================================
@@ -679,6 +681,120 @@ print(f"blocked={blocked} unavailable={gated} other={other_gated}")
     else
         fail "verify.sh --self-test failed"
         printf '%s\n' "${self_output}" | tail -n 8
+    fi
+fi
+
+# ── Configuration and cron ──────────────────────────────────────────────────
+# `config.yaml` owns every knob; `nabat.schedules` is the only cron
+# definition. This section proves the deployed file validates, the container
+# clock equals the configured sprint timezone, and the live Hermes jobs match
+# the config with no drift. It is also `--section config`.
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "config" ]]; then
+    section "Configuration and Cron"
+
+    CONFIG_VAULT="${VAULT_PATH:-/workspace/vault}"
+    CONFIG_SKILLS="${SKILLS_DIR:-${CONFIG_VAULT}/00_Agent_System/skills}"
+    CONFIG_CLI="${CONFIG_SKILLS}/tasklib/cli.py"
+    CONFIG_PYTHON="${PYTHON_BIN:-python3}"
+    CONFIG_TZ="${TZ:-}"
+
+    if [ ! -f "${CONFIG_CLI}" ]; then
+        warn "Task helper CLI missing at ${CONFIG_CLI}; skipping config checks"
+    else
+        config_output=$("${CONFIG_PYTHON}" "${CONFIG_CLI}" config check \
+            --config "${CONFIG_FILE:-/app/config.yaml}" \
+            --vault "${CONFIG_VAULT}" 2>/dev/null || true)
+        config_code=$(printf '%s' "${config_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; print(json.load(sys.stdin).get("code") or "")' 2>/dev/null || true)
+        config_tz=$(printf '%s' "${config_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; print(json.load(sys.stdin).get("data", {}).get("timezone") or "")' 2>/dev/null || true)
+        if [ -z "${config_output}" ] || [ -n "${config_code}" ]; then
+            fail "config check failed (code='${config_code:-unparseable}')"
+            printf '%s\n' "${config_output}" | tail -n 3
+        else
+            pass "config.yaml validates against the one schema"
+            if [ -n "${CONFIG_TZ}" ] && [ "${CONFIG_TZ}" = "${config_tz}" ]; then
+                pass "TZ equals nabat.sprint.timezone (${config_tz})"
+            else
+                fail "TZ='${CONFIG_TZ:-unset}' does not equal nabat.sprint.timezone='${config_tz:-unset}'"
+            fi
+        fi
+
+        cron_output=$("${CONFIG_PYTHON}" "${CONFIG_CLI}" cron reconcile --dry-run \
+            --vault "${CONFIG_VAULT}" 2>/dev/null || true)
+        cron_counts=$(printf '%s' "${cron_output}" | "${CONFIG_PYTHON}" -c \
+            'import json,sys; d=json.load(sys.stdin).get("data", {}); print(len(d.get("created",[])), len(d.get("updated",[])), len(d.get("removed",[])))' 2>/dev/null || true)
+        if [ -z "${cron_counts}" ]; then
+            fail "cron reconcile --dry-run produced no plan"
+        elif [ "${cron_counts}" = "0 0 0" ]; then
+            pass "live Hermes cron jobs match nabat.schedules (no drift)"
+        else
+            fail "cron drift: created/updated/removed = ${cron_counts}"
+        fi
+    fi
+fi
+
+# ── Collaboration policy v2 ─────────────────────────────────────────────────
+# D9's five structural tests and the generated config reference. The offline
+# gate runs the same modules; naming them here makes a policy regression visible
+# in the verify output. Repo-only files (README.md, docs/runbooks) are absent in
+# the image, so those two checks skip there and run in the repo and CI.
+if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "policy" ]]; then
+    section "Collaboration Policy v2"
+
+    POLICY_VAULT="${VAULT_PATH:-/workspace/vault}"
+    POLICY_SKILLS="${SKILLS_DIR:-${POLICY_VAULT}/00_Agent_System/skills}"
+    POLICY_TASKLIB="${POLICY_SKILLS}/tasklib"
+    POLICY_PYTHON="${PYTHON_BIN:-python3}"
+
+    if [ ! -d "${POLICY_TASKLIB}/tests" ]; then
+        warn "Tasklib tests missing at ${POLICY_TASKLIB}/tests; skipping policy checks"
+    else
+        structural_tests=(
+            tests.test_readers.ReaderDeclarationTest
+            tests.test_readers.ManifestReaderTest
+            tests.test_language.TemplateLanguageTest
+            tests.test_language.ArtifactTemplateLanguageTest
+            tests.test_language.VaultCommitProducerTest
+            tests.test_language.ReportEmptyStateTest
+            tests.test_language.AgentInstructionFilesTest
+            tests.test_language.IntakeFlowLanguageTest
+            tests.test_language.ReviewLanguageTest
+            tests.test_language.PersonReaderLanguageTest
+        )
+        if ( cd "${POLICY_TASKLIB}" && "${POLICY_PYTHON}" -m unittest -q \
+                "${structural_tests[@]}" >/dev/null 2>&1 ); then
+            pass "D9 structural tests: readers and person Persian, artifact templates, vault-commit helper, report empty state, manifest coverage"
+        else
+            fail "D9 structural tests failed"
+            ( cd "${POLICY_TASKLIB}" && "${POLICY_PYTHON}" -m unittest -q \
+                "${structural_tests[@]}" 2>&1 | tail -n 12 | sed 's/^/      /' ) || true
+        fi
+
+        if ( cd "${POLICY_TASKLIB}" && "${POLICY_PYTHON}" -m unittest -q \
+                tests.test_config_schema.GeneratedReferenceTest >/dev/null 2>&1 ); then
+            pass "Generated config reference matches the schema (skips in the image without README.md)"
+        else
+            fail "Generated config reference drifted from tasklib/config_schema.py"
+        fi
+    fi
+
+    POLICY_RUNBOOK="${POLICY_REPO:-$(dirname "$0")/..}/docs/runbooks/task-management-rollout.md"
+    if [ -f "${POLICY_RUNBOOK}" ]; then
+        missing_tokens=()
+        for token in "config check" "cron reconcile" "request contest" \
+                     "request uphold" "request decline" "metrics digest" \
+                     "nabat.schedules" "estimate_hours_per_day" "sprint.timezone" \
+                     "config_version"; do
+            grep -qF "${token}" "${POLICY_RUNBOOK}" || missing_tokens+=("${token}")
+        done
+        if [ "${#missing_tokens[@]}" -eq 0 ]; then
+            pass "Runbook inventory names every v2 command and config key"
+        else
+            fail "Runbook inventory is missing: ${missing_tokens[*]}"
+        fi
+    else
+        warn "Runbook not present at ${POLICY_RUNBOOK}; skipping the inventory check (normal in the image)"
     fi
 fi
 

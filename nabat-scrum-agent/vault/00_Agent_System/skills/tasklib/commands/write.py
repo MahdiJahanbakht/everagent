@@ -12,11 +12,11 @@ attach, read-back, overview) lives in :mod:`tasklib.writer`.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import envelope, feature, intake, locking, plan as plan_engine, rbac, writer
+from .. import envelope, feature, intake, language, locking, plan as plan_engine, rbac, writer
 from .. import review as review_engine
 from ..errors import TaskError, UsageError
 from ..transports.jira import JiraUnavailable
@@ -150,7 +150,7 @@ def write(
 
     if task_id is not None and not planned:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -430,13 +430,19 @@ def _parse_since(value: str | None, timezone: Any) -> datetime | None:
     if value is None or not str(value).strip():
         return None
     text = str(value).strip()
+    accepted = ["2026-12-02", "2026-12-02T10:00:00+03:30", "1405/09/11", "۱۱ آذر"]
     try:
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise UsageError(
-            "--since must be an ISO date or date-time, for example 2026-12-02",
-            details={"since": value},
-        ) from exc
+    except ValueError:
+        try:
+            day = language.parse_date(text)
+        except UsageError as exc:
+            raise UsageError(
+                "--since must be an ISO date or date-time, a Jalali date, "
+                "or a Persian month-name date",
+                details={"since": value, "accepted": accepted},
+            ) from exc
+        moment = datetime.combine(day, time.min, tzinfo=timezone)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone)
     return moment
@@ -653,8 +659,8 @@ def post_approve(
     admin_name = rbac.require_admin(admin, env)
     if field not in POST_APPROVAL_FIELDS:
         raise TaskError(
-            f"{field!r} is not a post-approval editable field; only the summary and the "
-            "managed description block can change",
+            f"`{field}` پس از تأیید قابل ویرایش نیست؛ فقط خلاصه و بلوک توضیحات مدیریت "
+            "شده تغییر می کند",
             code="FIELD_NOT_EDITABLE",
             details={"field": field, "accepted": list(POST_APPROVAL_FIELDS)},
         )
@@ -683,7 +689,7 @@ def post_approve(
     path, _metadata, _task = _find_task_draft(vault, context.name, task_id)
     if path is None:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -695,7 +701,7 @@ def post_approve(
         jira = task.get("jira") if isinstance(task.get("jira"), dict) else {}
         if task.get("state") != "written" and not jira.get("written_at"):
             raise TaskError(
-                f"task {task_id} has not been written yet; use review edit before approval",
+                f"تسک `{task_id}` هنوز نوشته نشده است؛ پیش از تأیید از `review edit` استفاده کنید",
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )
@@ -802,7 +808,7 @@ def cancel(
     path, _metadata, _task = _find_task_draft(vault, context.name, task_id)
     if path is None:
         raise TaskError(
-            f"task {task_id!r} is not in any {context.name} Draft",
+            f"تسک `{task_id}` در هیچ پیش نویسی از `{context.name}` نیست",
             code="TASK_NOT_FOUND",
             details={"sprint": context.name, "task_id": task_id},
         )
@@ -824,8 +830,8 @@ def cancel(
             )
         if task.get("state") not in ("approved", "written"):
             raise TaskError(
-                f"task {task_id} is {task.get('state')}; post-approval cancel applies to "
-                "an approved or written task",
+                f"تسک `{task_id}` در وضعیت `{task.get('state')}` است؛ لغو پس از تأیید فقط "
+                "برای تسک تأییدشده یا نوشته شده است",
                 code="TASK_NOT_EDITABLE",
                 details={"task_id": task_id, "state": task.get("state")},
             )

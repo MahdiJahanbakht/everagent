@@ -19,7 +19,7 @@ class TestSyncMattermostTeam(unittest.TestCase):
         devs = {d["username"]: d for d in result["developers"]}
 
         self.assertEqual(devs["m.jahanbakht"]["role"], "admin")
-        self.assertEqual(devs["e.davoudi"]["preferred_dm_hours"], "09:00-17:00")
+        self.assertEqual(devs["e.davoudi"]["preferred_dm_hours"], "07:00-20:00")
         self.assertNotIn("jira_username", devs["e.davoudi"])
         self.assertNotIn("gitlab_username", devs["e.davoudi"])
 
@@ -79,7 +79,7 @@ class TestSyncMattermostTeam(unittest.TestCase):
                             {
                                 "name": "Jane Doe",
                                 "username": "jane.doe",
-                                "preferred_dm_hours": "09:00-17:00",
+                                "preferred_dm_hours": "07:00-20:00",
                                 "role": "developer",
                             }
                         ]
@@ -99,7 +99,7 @@ class TestSyncMattermostTeam(unittest.TestCase):
                             {
                                 "name": "Ali Mehrabani",
                                 "username": "a.mehrabani",
-                                "preferred_dm_hours": "09:00-17:00",
+                                "preferred_dm_hours": "07:00-20:00",
                                 "role": "developer",
                             }
                         ]

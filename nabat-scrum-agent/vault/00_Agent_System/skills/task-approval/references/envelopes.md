@@ -17,6 +17,11 @@
   was attempted by a non-admin/non-scheduler; give one refusal and do not retry.
 - `SNAPSHOT_ALREADY_WRITTEN` — the sprint snapshot is immutable and already
   written by the close tick. Nothing changed; read it with `metrics team`.
+- `TEAM_CHANNEL_UNAVAILABLE` — the team digest or a team announcement could not
+  be posted because `MM_TEAM_CHANNEL` is missing or unreachable. The helper wrote
+  a ledger row, DMed the admins the channel and the fix, and retried on the next
+  run; it never substituted the management channel. Do not re-post team copy by
+  hand.
 - `FAULT_PROPOSAL_NOT_FOUND` — no proposal has that id. Run `faults pending`;
   do not invent one.
 - `FAULT_PROPOSAL_EXPIRED` — the deadline passed or the sprint closed. Nothing
@@ -70,10 +75,16 @@
   it before the sweep escalates it.
 - `REQUEST_ALREADY_EXTENDED` — a peer deadline is extended exactly once. Decide
   override or cancel instead; never edit `deadline_at` by hand.
-- `SELF_DECISION_EXCLUDED` — the admin is the creator or target of the peer
-  request. Another admin must decide it; do not retry as the same person.
-- `ADMIN_DEADLOCK` — the only admin is the creator or target. Leave the request
-  escalated and tell management; never auto-approve or edit `MM_ADMIN_USERS`.
+- `REQUEST_NOT_EXTENDABLE_AFTER_DECLINE` — the request was declined, or the
+  escalation was sourced from a decline. Extending a "no" is meaningless; a
+  materially revised ask is a new request.
+- `REQUEST_OVERRIDE_NOT_ALLOWED_FOR_REASON` — the target's decline band is
+  `wrong_ask` (`details.reason_band`), so override is refused. Use
+  `request uphold` or tell the creator to revise the ask.
+- `REQUEST_NOT_CONTESTABLE` — no fresh, banded decline with an open window is
+  waiting, or its one contest already has an outcome. Read `request status`.
+- `REQUEST_CONTEST_WINDOW_CLOSED` — the one-working-day contest window passed;
+  the decline is final and unappealable.
 - `CONSENT_STALE` — the stored bundle no longer matches the current plan.
 - `CARRY_NOT_FOUND` — no carry-over review exists for the closing sprint yet.
   Run `carry open` on the scheduled working day; do not create the file by hand.
@@ -90,7 +101,3 @@
   `carry status` and decide the current `proposal_version`; nothing changed.
 - `CARRY_NOT_ESTIMATE` — a blocked or scope-changed proposal is report-only.
   Do not approve or modify it; cancel it if the work should not carry.
-- `CARRY_SELF_DECISION` — the admin is the assignee. Ask another admin from
-  `details.other_admins` to decide; do not route around the exclusion.
-- `CARRY_DEADLOCK` — the assignee is the only admin. Report the deadlock to the
-  management channel and add another admin; never auto-approve.

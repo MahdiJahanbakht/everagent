@@ -56,6 +56,8 @@ GATE_CONSENT_STALE = "consent_stale"
 class PlanError(TaskError):
     """A plan-version or consent violation carrying a manifest-shaped code."""
 
+    reader = "person"
+
     def __init__(
         self,
         message: str,

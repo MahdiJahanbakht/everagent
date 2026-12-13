@@ -107,21 +107,23 @@ class FaultHarness(CliTestCase):
 
     def write_root_config(self):
         data = {
-            "sprint": {"timezone": "Asia/Tehran"},
-            "jira": {"project_keys": ["PROJ"]},
-            "metrics": {"enabled": True, "retention_sprints": 12},
-            "faults": {
-                "proposal_hour": 12,
-                "decision_working_days": 2,
-                "reproposal_cooldown_sprints": 2,
-                "types": {
-                    "commitment_pattern": {"min_consecutive_sprints": 2},
-                    "responsiveness_pattern": {"min_sprints": 2},
-                    "peer_pattern": {"min_expired": 2, "min_sprints": 2},
-                },
-                "severity": {
-                    "medium_at_consecutive_sprints": 3,
-                    "high_at_consecutive_sprints": 4,
+            "config_version": 2,
+            "nabat": {
+                "sprint": {"timezone": "Asia/Tehran"},
+                "jira": {"project_keys": ["PROJ"]},
+                "metrics": {"retention_sprints": 12},
+                "faults": {
+                    "decision_working_days": 2,
+                    "reproposal_cooldown_sprints": 2,
+                    "types": {
+                        "commitment_pattern": {"min_consecutive_sprints": 2},
+                        "responsiveness_pattern": {"min_sprints": 2},
+                        "peer_pattern": {"min_expired": 2, "min_sprints": 2},
+                    },
+                    "severity": {
+                        "medium_at_consecutive_sprints": 3,
+                        "high_at_consecutive_sprints": 4,
+                    },
                 },
             },
         }
@@ -726,6 +728,7 @@ class ConsentTest(FaultHarness):
             expect=2,
         )
         self.assertEqual(payload["code"], "FAULT_SELF_DECISION")
+        self.assertIn("خودتان", payload["message"])
         self.assertEqual(self.proposals()[0]["current_state"], "proposed")
 
     def test_record_writes_the_log_and_sends_one_neutral_developer_dm(self):
@@ -760,6 +763,7 @@ class ConsentTest(FaultHarness):
         self.decide(proposal_id, "record", actor=ADMIN)
         payload = self.decide(proposal_id, "dismiss", actor=ADMIN2, expect=2)
         self.assertEqual(payload["code"], "FAULT_ALREADY_DECIDED")
+        self.assertIn("قبلاً", payload["message"])
         self.assertEqual(self.proposals()[0]["current_state"], "recorded")
 
     def test_one_open_proposal_per_subject_and_type(self):
@@ -772,7 +776,9 @@ class ConsentTest(FaultHarness):
 
     def test_pending_lists_the_evidence_and_deadline(self):
         self.proposal_id()
-        payload = self.ok("faults", "pending", "--actor", ADMIN, env=self.env())
+        payload = self.ok(
+            "faults", "pending", "--actor", ADMIN, "--now", NOW, env=self.env()
+        )
         items = payload["data"]["items"]
         self.assertEqual(len(items), 1)
         item = items[0]

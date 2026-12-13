@@ -52,9 +52,10 @@
 ---
 
 ### BL-006: DM Copy and Tone Pass
-- **Status:** proposed
+- **Status:** superseded
 - **Priority:** medium
 - **Description:** Replace the fixed scheduled-message skeletons with a reviewed DM copy and tone pass. User-facing intake, reminder, review, carry, and fault wording should sound like one colleague, not five templates; exact copy was explicitly out of scope for the first task-flow rollout.
+- **Superseded by:** D9 — one voice, three readers (#62) and its Persian sweep (S14–S17). The reader taxonomy and the «problem؛ action» voice now own DM copy and tone; the item stays listed for history until it is retired, and its pinned test stays green.
 - **Requester:** Cutover decision (#41, following the #17 spec)
 - **Created:** 2026-12-08
 
@@ -62,7 +63,7 @@
 
 <!-- Template for new items:
 ### BL-NNN: Title
-- **Status:** proposed | refining | approved | in-progress | done
+- **Status:** proposed | refining | approved | in-progress | done | superseded
 - **Priority:** high | medium | low
 - **Description:** What this improvement does and why it matters.
 - **Requester:** Who asked for it

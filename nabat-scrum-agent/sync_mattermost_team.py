@@ -5,7 +5,7 @@ The team signs in through Keycloak SSO, so Mattermost carries the provisioned
 username that Jira, GitLab and Mattermost all share. The script adds team
 members that are missing from the mapping, keeps hand-written per-service
 overrides and ``role``/``preferred_dm_hours`` values, drops the scaffold's
-example people, and defaults every window to ``09:00-17:00``.
+example people, and defaults every window to ``07:00-20:00``.
 
 Opt-in: exits 0 without touching files when MATTERMOST_URL, MATTERMOST_TOKEN or
 MM_TEAM_NAME is unset.
@@ -34,12 +34,12 @@ TEAM_MAPPING_HEADER = """# =====================================================
 # Auto-populated from the Mattermost team directory; manual role,
 # preferred_dm_hours and per-service handles are preserved.
 #
-# Preferred DM window defaults to 09:00-17:00 for everyone; add the field only
+# Preferred DM window defaults to 07:00-20:00 for everyone; add the field only
 # to override it for one person.
 # =============================================================================
 """
 
-DEFAULT_DM_HOURS = "09:00-17:00"
+DEFAULT_DM_HOURS = "07:00-20:00"
 PLACEHOLDER_NAMES = {"jane doe", "john smith", "alice admin"}
 PLACEHOLDER_HANDLES = {"jane.doe", "john.smith", "alice.admin", "jdoe", "jsmith", "aalice"}
 SERVICE_KEYS = ("jira_username", "gitlab_username", "mattermost_username")

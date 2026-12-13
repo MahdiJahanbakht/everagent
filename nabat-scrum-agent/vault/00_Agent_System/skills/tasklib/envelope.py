@@ -2,12 +2,14 @@
 
 Shape (order is part of the contract)::
 
-    {"ok": true, "code": null, "message": "...", "details": {},
+    {"ok": true, "code": null, "reader": null, "message": "...", "details": {},
      "warnings": [], "data": {}, "dry_run": false}
 
 ``code`` is ``null`` on a plain success and a manifest code on a dry run or an
-error. Exit codes also come from the manifest: 0 success, 2 handled error,
-3 unexpected exception, 4 usage error.
+error. ``reader`` mirrors ``code``: ``null`` on success, else the audience the
+failure is for (``person``, ``operator`` or ``agent``, ADR 0004), taken from
+the manifest entry of the code. Exit codes also come from the manifest: 0
+success, 2 handled error, 3 unexpected exception, 4 usage error.
 """
 
 from __future__ import annotations
@@ -19,13 +21,14 @@ from typing import IO, Any, Mapping, Sequence
 
 from . import manifest as manifest_module
 
-FIELDS = ("ok", "code", "message", "details", "warnings", "data", "dry_run")
+FIELDS = ("ok", "code", "reader", "message", "details", "warnings", "data", "dry_run")
 
 
 @dataclass(frozen=True)
 class Envelope:
     ok: bool = True
     code: str | None = None
+    reader: str | None = None
     message: str = ""
     details: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -36,6 +39,7 @@ class Envelope:
         return {
             "ok": self.ok,
             "code": self.code,
+            "reader": self.reader,
             "message": self.message,
             "details": dict(self.details),
             "warnings": list(self.warnings),
@@ -56,6 +60,7 @@ def ok(
     return Envelope(
         ok=True,
         code=code,
+        reader=None,
         message=message,
         details=dict(details or {}),
         warnings=list(warnings or []),
@@ -72,10 +77,21 @@ def failure(
     warnings: Sequence[str] | None = None,
     data: Mapping[str, Any] | None = None,
     dry_run: bool = False,
+    reader: str | None = None,
+    registry: "manifest_module.Manifest | None" = None,
 ) -> Envelope:
+    """Build an error envelope, taking its reader from the code's manifest entry.
+
+    ``reader`` is only for a code one class raises to two audiences; every
+    other failure names its audience once, in ``manifest.json``.
+    """
+    registry = registry or manifest_module.api()
+    if reader is None:
+        reader = registry.reader(code)
     return Envelope(
         ok=False,
         code=code,
+        reader=reader,
         message=message,
         details=dict(details or {}),
         warnings=list(warnings or []),
@@ -87,6 +103,14 @@ def failure(
 def validate(envelope: Envelope, registry: "manifest_module.Manifest | None" = None) -> None:
     """Fail loudly if an envelope would break the contract or the manifest."""
     registry = registry or manifest_module.api()
+    if envelope.ok:
+        if envelope.reader is not None:
+            raise ValueError("a success envelope carries no reader")
+    elif envelope.reader not in registry.readers():
+        raise ValueError(
+            f"an error envelope needs a reader in {registry.readers()}, "
+            f"got {envelope.reader!r}"
+        )
     if envelope.code is None:
         if not envelope.ok:
             raise ValueError("an error envelope needs a manifest code")

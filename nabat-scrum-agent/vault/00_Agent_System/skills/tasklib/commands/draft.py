@@ -21,7 +21,7 @@ from typing import Any, Mapping
 import frontmatter
 import yaml
 
-from .. import atomic, diagnostics, envelope, feature, identity, locking, model, paths, rbac
+from .. import atomic, diagnostics, envelope, feature, identity, language, locking, model, paths, rbac
 from .. import capacity as capacity_engine
 from .. import intake as intake_engine
 from .. import plan as plan_engine
@@ -154,7 +154,10 @@ def resolve_identity(
     username = rbac.normalize(actor)
     if not username:
         raise Unauthorized(
-            "I need your Mattermost username before I can open a Draft.",
+            language.failure(
+                "برای باز کردن پیش‌نویس به نام کاربری Mattermost شما نیاز دارم",
+                "نام کاربری خود را با `--actor` بفرستید یا از مدیر بخواهید شما را به نگاشت تیم اضافه کند",
+            ),
             details={"reason": "missing_actor", "authority": "team-mapping.yaml"},
         )
 
@@ -163,8 +166,13 @@ def resolve_identity(
     actor_person = _person(mapping, username, admin=admin)
     if not actor_person.mapped and not admin:
         raise Unauthorized(
-            "I can't find you in the team mapping, so I cannot open a Draft. "
-            "Please ask an admin to add your Mattermost username to team-mapping.yaml.",
+            language.failure(
+                "I can't find you in the team mapping, so I cannot open a Draft. "
+                "Please ask an admin to add your Mattermost username to team-mapping.yaml.",
+                "این خطا را به مدیر سیستم بگویید تا نام کاربری شما را به نگاشت تیم اضافه کند",
+                reader="operator",
+            ),
+            reader="operator",
             details={
                 "reason": "unknown_sender",
                 "actor": username or None,
@@ -178,7 +186,10 @@ def resolve_identity(
     target_person = _person(mapping, target_name, admin=admin)
     if target_name != username and not admin:
         raise Unauthorized(
-            "you can only open your own Draft; an admin can read or seed another developer's Draft",
+            language.failure(
+                "هر کس فقط می‌تواند پیش‌نویس خودش را باز کند",
+                "برای پیش‌نویس دیگران از مدیر بخواهید با نقش مدیر آن را باز کند",
+            ),
             details={
                 "reason": "not_your_draft",
                 "actor": username,
@@ -187,14 +198,18 @@ def resolve_identity(
         )
     if not target_person.mapped:
         reason = "admin_not_mapped" if target_name == username and admin else "unknown_sender"
-        message = (
+        message = language.failure(
             "you are an admin, but you are not in the team mapping, so you cannot own a Draft "
             "until an admin adds you"
             if reason == "admin_not_mapped"
-            else "I can't find that developer in the team mapping, so there is no Draft to open"
+            else "I can't find that developer in the team mapping, so there is no Draft to open",
+            "این خطا را به مدیر سیستم بگویید تا نگاشت تیم را اصلاح کند",
+            reader="operator",
         )
+        # Both branches need an admin to edit team-mapping.yaml.
         raise Unauthorized(
             message,
+            reader="operator",
             details={
                 "reason": reason,
                 "actor": username,
@@ -246,13 +261,19 @@ def _registry_sprints(vault: Path) -> list[dict[str, Any]] | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise TaskError(
-            "the sprint registry is unreadable; ask an admin to repair it before opening a Draft",
+            language.failure(
+                "رجیستری اسپرینت خوانا نیست",
+                "پیش از باز کردن پیش‌نویس از مدیر بخواهید رجیستری را اصلاح کند",
+            ),
             code="UNKNOWN_SPRINT",
             details={"reason": "registry_invalid", "path": str(path), "error": str(exc)},
         ) from exc
     if not isinstance(raw, dict) or not isinstance(raw.get("sprints"), list):
         raise TaskError(
-            "the sprint registry must be a mapping with a sprints list; ask an admin to repair it",
+            language.failure(
+                "ساختار رجیستری اسپرینت درست نیست و فهرست `sprints` ندارد",
+                "از مدیر بخواهید رجیستری اسپرینت را اصلاح کند",
+            ),
             code="UNKNOWN_SPRINT",
             details={"reason": "registry_invalid", "path": str(path)},
         )
@@ -274,7 +295,10 @@ def resolve_sprint(vault: Path, name: str, *, provisional: bool = False) -> Spri
         if not provisional:
             candidates = [str(sprint.get("name")) for sprint in sprints if sprint.get("name")]
             raise TaskError(
-                f"sprint {value!r} is not in the registry; choose one of the candidates or pass --provisional",
+                language.failure(
+                    f"اسپرینت `{value}` در رجیستری نیست",
+                    "یکی از کاندیدها را بفرستید یا `--provisional` را اضافه کنید",
+                ),
                 code="UNKNOWN_SPRINT",
                 details={"sprint": value, "candidates": candidates},
             )
@@ -318,11 +342,13 @@ def read_template(vault: Path) -> TemplateRef:
         declared_template = metadata.get("template_version")
         warning = None
         if declared_schema != model.SCHEMA_VERSION or declared_template != model.TEMPLATE_VERSION:
-            warning = (
+            warning = language.failure(
                 f"the Draft template contract declares schema {declared_schema!r} / "
                 f"template {declared_template!r}, but this helper installs "
                 f"schema {model.SCHEMA_VERSION} / template {model.TEMPLATE_VERSION}; "
-                "the helper version is authoritative"
+                "the helper version is authoritative",
+                "این وضعیت را به مدیر سیستم بگویید تا قالب پیش‌نویس را بررسی کند",
+                reader="operator",
             )
         return TemplateRef(
             path=candidate,
@@ -351,7 +377,10 @@ def load_draft(path: Path) -> tuple[dict[str, Any], str]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise TaskError(
-            f"no Draft exists at {path}; run `draft init` first",
+            language.failure(
+                f"پیش‌نویسی در `{path}` نیست",
+                "اول `draft init` را بزنید",
+            ),
             code="DRAFT_NOT_FOUND",
             details={"path": str(path)},
         ) from exc
@@ -359,14 +388,20 @@ def load_draft(path: Path) -> tuple[dict[str, Any], str]:
         document = frontmatter.loads(text)
     except yaml.YAMLError as exc:
         raise TaskError(
-            "the Draft frontmatter is not valid YAML; a hand edit broke it",
+            language.failure(
+                "frontmatter پیش‌نویس YAML معتبر نیست و ویرایش دستی آن را خراب کرده است",
+                "فایل را با `draft init` از نو بسازید یا از مدیر بخواهید آن را بررسی کند",
+            ),
             code="DRAFT_INVALID",
             details={"path": str(path), "error": str(exc)},
         ) from exc
     metadata = document.metadata if isinstance(document.metadata, dict) else {}
     if not metadata:
         raise TaskError(
-            "the Draft has no YAML frontmatter",
+            language.failure(
+                "پیش‌نویس frontmatter ندارد",
+                "فایل را با `draft init` از نو بسازید یا از مدیر بخواهید آن را بررسی کند",
+            ),
             code="DRAFT_INVALID",
             details={"path": str(path)},
         )
@@ -436,6 +471,7 @@ def build_draft(
             "workdays": None,
             "ceremony_days": None,
             "hours_per_day": None,
+            "estimate_hours_per_day": None,
             "declared_off_hours": None,
             "holiday_hours": None,
             "formula": (
@@ -487,6 +523,7 @@ def build_draft(
         },
         "deferred": [],
         "requests": [],
+        "peer_declines": [],
         "tasks": [],
         "audit": [
             {
@@ -572,8 +609,12 @@ def init(
     warnings = list(state.warnings)
     if not template.found:
         warnings.append(
-            f"the Draft template contract is missing at {model.TEMPLATE_RELATIVE}; "
-            f"using the installed version {model.TEMPLATE_VERSION}"
+            language.failure(
+                f"the Draft template contract is missing at {model.TEMPLATE_RELATIVE}; "
+                f"using the installed version {model.TEMPLATE_VERSION}",
+                "این وضعیت را به مدیر سیستم بگویید تا قالب پیش‌نویس را برگرداند",
+                reader="operator",
+            )
         )
     elif template.warning:
         warnings.append(template.warning)
@@ -617,7 +658,10 @@ def init(
             current = metadata.get("revision")
             if base_revision is not None and base_revision != current:
                 raise TaskError(
-                    "the Draft changed since you read it; re-read it and retry",
+                    language.failure(
+                        "پیش‌نویس پس از خواندن شما تغییر کرده است",
+                        "آن را دوباره بخوانید و همین درخواست را تکرار کنید",
+                    ),
                     code="STALE_REVISION",
                     details={
                         "path": str(target),
@@ -627,12 +671,18 @@ def init(
                 )
             if metadata.get("template_version") != template.template_version:
                 warnings.append(
-                    "the stored Draft uses template_version "
-                    f"{metadata.get('template_version')!r}, the installed contract is "
-                    f"{template.template_version}"
+                    language.failure(
+                        "the stored Draft uses template_version "
+                        f"{metadata.get('template_version')!r}, the installed contract is "
+                        f"{template.template_version}",
+                        "این وضعیت را به مدیر سیستم بگویید تا قالب را بررسی کند",
+                        reader="operator",
+                    )
                 )
             if not model.body_matches(metadata, body):
-                warnings.append("the Draft body does not match its frontmatter; the next write regenerates it")
+                warnings.append(
+                    "بدنه پیش‌نویس با frontmatter هم‌خوان نیست؛ نوشتن بعدی آن را بازسازی می‌کند"
+                )
             diagnostics.log(
                 "draft.init.existing",
                 path=str(target),
@@ -647,7 +697,10 @@ def init(
 
         if base_revision is not None and base_revision != 0:
             raise TaskError(
-                "the Draft does not exist, so this base revision cannot match",
+                language.failure(
+                    "پیش‌نویس وجود ندارد، پس این `base-revision` نمی‌تواند هم‌خوان باشد",
+                    "`base-revision` را بردارید یا اول `draft init` را بزنید",
+                ),
                 code="STALE_REVISION",
                 details={
                     "path": str(target),
@@ -663,7 +716,10 @@ def init(
         report = model.validate_draft(metadata)
         if not report.valid:
             raise TaskError(
-                "the helper built a Draft that fails its own contract; nothing was written",
+                language.failure(
+                    f"ساخت پیش‌نویس با قرارداد خودش هم‌خوان نبود و چیزی نوشته نشد: {report.errors[0].message}",
+                    "این خطا را به مدیر سیستم بگویید تا بررسی کند",
+                ),
                 code="DRAFT_INVALID",
                 details=report.to_data(),
             )
@@ -728,8 +784,12 @@ def validate(
         report.warn(
             "TEMPLATE_MISSING",
             "template_version",
-            f"the Draft template contract is missing at {model.TEMPLATE_RELATIVE}; "
-            f"validated against the installed version {model.TEMPLATE_VERSION}",
+            language.failure(
+                f"the Draft template contract is missing at {model.TEMPLATE_RELATIVE}; "
+                f"validated against the installed version {model.TEMPLATE_VERSION}",
+                "این وضعیت را به مدیر سیستم بگویید تا قالب پیش‌نویس را برگرداند",
+                reader="operator",
+            ),
         )
     elif template.warning:
         report.warn("TEMPLATE_VERSION_DRIFT", "template_version", template.warning)
@@ -737,7 +797,7 @@ def validate(
         report.warn(
             "BODY_OUTDATED",
             "body",
-            "the Markdown body does not match the frontmatter; the next write regenerates it",
+            "بدنه Markdown با frontmatter هم‌خوان نیست؛ نوشتن بعدی آن را بازسازی می‌کند",
         )
 
     data = report.to_data()
@@ -759,8 +819,19 @@ def validate(
     if report.errors:
         first = report.errors[0]
         code = first.code if first.code in ("TEMPLATE_OUTDATED", "TEMPLATE_TOO_NEW") else "DRAFT_INVALID"
+        if code in ("TEMPLATE_OUTDATED", "TEMPLATE_TOO_NEW"):
+            message = language.failure(
+                first.message,
+                "از مدیر بخواهید قالب پیش‌نویس را با نسخه نصب‌شده هم‌تراز کند",
+                reader="operator",
+            )
+        else:
+            message = language.failure(
+                f"پیش‌نویس معتبر نیست: {first.message}",
+                "فیلد نامعتبر را اصلاح کنید و `draft validate` را دوباره بزنید",
+            )
         raise TaskError(
-            f"the Draft is invalid: {first.message}",
+            message,
             code=code,
             details={"path": str(path), **report.to_data()},
             warnings=warnings,

@@ -2,7 +2,7 @@
 name: sprint-lifecycle
 description: Create, start, end, and update sprints (number, name, goal, start/end dates). Admin-only commands arrive via Mattermost DM or @mention; a daily 00:05 tick auto-starts and auto-ends sprints, and creates a 14-day rollover with carried tasks when no next sprint exists.
 trigger: admin-only
-schedule: "5 0 * * *"
+schedule: config            # nabat.schedules.sprint-lifecycle-tick
 ---
 
 # Sprint Lifecycle
@@ -18,7 +18,7 @@ Before the first mutation, read `/workspace/vault/00_Agent_System/skills/sprint-
 
 ## Admin check
 
-The admins are the Mattermost usernames in `MM_ADMIN_USERS` (also `gateway.mattermost.rbac.admins` in `config.yaml`). Match the sender's username, ignoring a leading `@`.
+The admins are the Mattermost usernames in `MM_ADMIN_USERS`. Match the sender's username, ignoring a leading `@`.
 
 If you cannot determine the sender or read the admin list, decline. If the sender is not an admin, reply once: "فرمان های چرخه اسپرینت فقط توسط ادمین انجام می شود؛ لطفاً به ادمین مراجعه کنید." Then stop. Do not run the helper.
 
@@ -32,14 +32,14 @@ Helper: `python3 /workspace/vault/00_Agent_System/skills/sprint-lifecycle/sprint
 
 | Intent | Helper call (after the script path) |
 |---|---|
-| Create | `create --start YYYY-MM-DD --end YYYY-MM-DD [--name "..."] [--goal "..."] [--method scrum\|kanban] --actor @admin` |
+| Create | `create --start <date> --end <date> [--name "..."] [--goal "..."] [--method scrum\|kanban] --actor @admin` |
 | Start | `start --number N --actor @admin` |
 | End / close | `end --number N --actor @admin` |
 | Update | `update --number N [--name "..."] [--goal "..."] [--method scrum\|kanban] [--start ...] [--end ...] --actor @admin` |
 
 Always pass `--registry /workspace/vault/01_Sprints/sprint-registry.yaml` and `--timezone <config sprint.timezone>`. If `sprint.timezone` is empty or still contains `${...}`, omit `--timezone`; the helper falls back to `SPRINT_TIMEZONE` or `Asia/Tehran`. Read the JSON result.
 
-**Date rule:** a sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`.
+**Date rule:** a sprint starts at 00:05 on `start_date` and is completed at 00:05 on `end_date`. `end_date` must be after `start_date`. A `--start` or `--end` value may be Gregorian ISO (`2026-12-05`), slashed Gregorian, Jalali numeric (`1404/09/15`), or a month-name date (`۱۵ دی`); a year-less month name resolves around today, nearest first. The helper stores ISO; never convert a Jalali date yourself.
 
 **Create** assigns the next number, so never ask the admin for one. Default the name to `Sprint-<number>` when they don't give one. An empty goal is valid. The iteration method defaults to **scrum**; pass `--method kanban` only when the admin explicitly asks for a kanban iteration. If the admin asks for a specific number, explain that the next number is assigned automatically.
 
@@ -76,7 +76,7 @@ After a successful **start** or **end** (manual), a **create** that returns an a
 
 ### Announcements
 
-Post to the team channel (`gateway.mattermost.listen_channels[0]`).
+Post to the team channel (`MM_TEAM_CHANNEL`).
 Render each date as `YYYY-MM-DD (Jalali)` per `docs/agents/language.md`.
 
 Start:
@@ -120,7 +120,7 @@ After the command's helper call and any `mark-announced`, make one commit:
 
 ```bash
 git -C /workspace/vault add 01_Sprints/sprint-registry.yaml
-git -C /workspace/vault commit -m "Sprint lifecycle: <action> #<number>"
+git -C /workspace/vault commit -m "چرخه اسپرینت: <action> · #<number>"
 git -C /workspace/vault push
 ```
 

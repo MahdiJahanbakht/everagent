@@ -45,9 +45,27 @@ The creator never sees the target's capacity data, only the outcome.
   The creator has one working day to `request accept-counter` (the task uses
   the countered fields) or `request withdraw`; a creator timeout cancels the
   request with `creator_no_response`.
-- `request decline` is terminal. It reveals no reason to anyone but the target,
-  cannot be overridden, and the same content cannot be sent to that target
-  again in the same sprint (`REQUEST_DECLINED_BEFORE`).
+- `request decline` is terminal and needs a catalogued `--reason-code`
+  (`capacity`, `conflict`, `skills`, `scope_unclear`, `other`) plus an optional
+  `--note`. A missing code returns `REQUEST_DECLINE_REASON_REQUIRED`; an unknown
+  one returns `REQUEST_DECLINE_REASON_UNKNOWN` listing the accepted codes. The
+  exact code and note are written only to the target's own Draft
+  (`peer_declines[]`); the creator's Draft records only the coarse band
+  (`capacity`/`conflict` → `not_now`, `skills`/`scope_unclear`/`other` →
+  `wrong_ask`) and a one-working-day `contest_deadline` capped at sprint close.
+  Never repeat the exact code or the note to the creator, to a team channel, or
+  to anyone else; a decline written before the deploy reads as `unspecified`
+  and is never re-rendered. The same content cannot be sent to that target
+  again in the same sprint (`REQUEST_DECLINED_BEFORE`); a materially revised
+  ask is a new request and is allowed.
+- `request contest --reason "<why>"` reopens the declined request as a
+  `declined`-sourced escalation, privately and only inside the window. The
+  creator may contest, and so may any admin on the creator's behalf; the target
+  has no standing and the target is never told. After the deadline it returns
+  `REQUEST_CONTEST_WINDOW_CLOSED`; a request that is not a fresh banded decline
+  returns `REQUEST_NOT_CONTESTABLE`. One contest only. The next sweep DMs every
+  admin the request, the target's capacity snapshot, the exact code and note,
+  and the deadline; there is no second mechanism.
 - `request question` relays a question-only reply to the creator, privately and
   with the deadline unchanged. It is not an answer: the request stays
   `pending_target` (or `target_countered`) and still escalates if the deadline
@@ -61,15 +79,30 @@ becomes `escalated` and every admin is DMed privately with the request and the
 target's capacity snapshot. Managers then override, extend once, or cancel in
 `task-approval`; the target does not act on an escalated request. On an
 override the task appears approved in the target's Draft with manager consent,
-but overload consent is still the target's own decision.
+but overload consent is still the target's own decision. An escalation reached
+by a contest (`escalation_source: declined`) is decided only by `request
+override` in the `not_now` band or by `request uphold`; extending a decline is
+refused with `REQUEST_NOT_EXTENDABLE_AFTER_DECLINE`.
 
 **Withdraw and cancellation.** The creator may `request withdraw` while the
 request is pending, countered, or escalated and no task exists. After
-acceptance it returns `REQUEST_ALREADY_ACCEPTED`. `request status` reads one
-request and lazily cancels open ones when the sprint closed or switched to
-Kanban, the target was exempted or removed, or a counter deadline passed; it
-also refuses a Kanban sprint for every other peer command.
+acceptance it returns `REQUEST_ALREADY_ACCEPTED`. A creator who opened a contest
+may withdraw it the same way: the contest outcome becomes `withdrawn`, the
+request returns to `target_declined`, and the decline stands. `request status`
+reads one request and lazily cancels open ones when the sprint closed or
+switched to Kanban, the target was exempted or removed, or a counter deadline
+passed; it also refuses a Kanban sprint for every other peer command. A contest
+still open at sprint close expires as `expired`, and the decline keeps its band.
+
+**The refusal ledger.** Every decline — peer request or manager-assigned
+`task decline` — is remembered once per person per sprint in
+`01_Sprints/<Sprint>/planning/refusals.yaml`, keyed by the normalised content
+(title, cause, solution, criteria, hours). Never re-send the same content to the
+same person through the other door; change the content materially or choose
+another person. A declined request is excluded from the dedup prompt, so a
+revised ask raises no `DEDUP_REQUIRED` against it.
 
 **Not in scope here.** Reminder delivery, escalation state changes, and the
-manager override/extend/cancel decisions belong to the scheduler and approval
-skills. Never invent those commands, and never send a reminder yourself.
+manager override/extend/cancel/uphold decisions belong to the scheduler and
+approval skills. Never invent those commands, and never send a reminder
+yourself.

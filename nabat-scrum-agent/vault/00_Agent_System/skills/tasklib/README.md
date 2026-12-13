@@ -121,6 +121,7 @@ means the same defaults.
 python3 .../cli.py capacity compute --sprint Sprint-12 --developer jane.doe
 python3 .../cli.py capacity declare --sprint Sprint-12 --developer jane.doe --date 2026-12-06 --hours 4.5
 python3 .../cli.py capacity remove  --sprint Sprint-12 --developer jane.doe --date 2026-12-06
+python3 .../cli.py capacity holiday add --sprint Sprint-12 --actor alice.admin --date 2026-12-07 --hours 9 --reason "office closed"
 ```
 
 `compute` persists `capacity_hours`, `capacity_status`, `capacity_basis`
@@ -129,6 +130,15 @@ Draft's record lock and appends `capacity.computed` to the audit. `declare` and
 `remove` audit the change and mark the snapshot `stale`; run `compute` again to
 refresh it. `draft show` returns a `capacity` view with capacity, planned hours,
 utilization, headroom, overload, and status once a snapshot exists.
+
+`capacity holiday add` is the admin-only write path for a team off day: today or
+later, a working day inside the sprint window, hours up to the capacity day, and
+a reason. It records the declarer and ISO timestamp in `calendar.yaml`, treats a
+duplicate date as a no-op warning, and never touches a task estimate; the next
+`compute` reads the calendar and recomputes. The declaration is announced in the
+team channel, and past two declared team-off days also in the management channel
+and the leadership digest. Delivery is best-effort: a transport failure is a
+warning, never a failed declaration.
 
 Warnings are machine codes in the helper result (`zero_capacity`,
 `ceremony_exceeds_workdays`, `declared_day_outside_window`,
@@ -213,7 +223,9 @@ python3 .../cli.py request create --sprint Sprint-12 --developer jane.doe --targ
 python3 .../cli.py request accept --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
 python3 .../cli.py request counter --sprint Sprint-12 --request-id jane.doe-R1 --hours 6 --actor john.smith
 python3 .../cli.py request accept-counter --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
-python3 .../cli.py request decline --sprint Sprint-12 --request-id jane.doe-R1 --actor john.smith
+python3 .../cli.py request decline --sprint Sprint-12 --request-id jane.doe-R1 --reason-code capacity --note "..." --actor john.smith
+python3 .../cli.py request contest --sprint Sprint-12 --request-id jane.doe-R1 --reason "..." --actor jane.doe
+python3 .../cli.py request uphold --sprint Sprint-12 --admin alice.admin --request-id jane.doe-R1 --reason "..."
 python3 .../cli.py request withdraw --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe --reason "..."
 python3 .../cli.py request status --sprint Sprint-12 --request-id jane.doe-R1 --actor jane.doe
 ```
@@ -237,11 +249,16 @@ two Draft writes reconciles to the existing task). Acceptance never implies
 overload consent, and a task accepted while the target has an open review batch
 stays outside that batch and unfrozen. `counter` is allowed once; the creator
 `accept-counter` (the task uses the countered hours/scope) or `withdraw`, and a
-creator timeout cancels the request with `creator_no_response`. `decline` is
-terminal, reveals no reason, and blocks the same content to the same target for
-the sprint. `status` lazily cancels open requests when the sprint closes or
-switches to Kanban, the target is exempted or unmapped, or a counter deadline
-passes.
+creator timeout cancels the request with `creator_no_response`. `decline`
+requires a catalogued `--reason-code`: the exact code and the optional note are
+written only to the target's `peer_declines[]`, the creator sees only the band
+and a one-working-day `contest_deadline`, and the same content cannot return
+through either door for that person this sprint. `contest` (creator or any
+admin, inside the window) reopens the existing escalation as
+`escalation_source: declined`; `uphold` finalises the decline, and `override`
+is refused for the `wrong_ask` band. `status` lazily cancels open requests when
+the sprint closes or switches to Kanban, the target is exempted or unmapped, or
+a counter deadline passes, and expires a contest left open at close.
 
 ## Jira writer
 
@@ -391,9 +408,17 @@ and covers only those tasks, so a later ad-hoc task never invalidates an earlier
 consent. `review accept` records the consent and then calls the same in-process
 writer immediately when the sprint is active and its Jira sprint exists; a
 missing or inactive sprint gates the write (`sprint_id_missing`,
-`sprint_not_active`) and the scheduler writes it later. There is no second write
-path. An undecided ad-hoc task expires at close with `consent_expired` and is
-neither written nor carried.
+`sprint_not_active`) and the sweep retries the writer (09:00/12:00/17:00 plus
+00:05). There is no second write path. An undecided ad-hoc task expires at close
+with `consent_expired`, is neither written nor carried, and the developer gets
+one plain notice.
+
+`adhoc request` commits the task and the batch, then posts one proposal notice
+to the management channel any hour and records its id/permalink/time in the
+review record. Each admin gets one attention DM inside their window on a working
+day, or a `pending` ledger row due at the next delivery slot; a deferral is
+never a drop. Over capacity the batch is created paused
+(`awaiting_consent`) and `consent overload` opens it automatically.
 
 ## Reminder sweep
 
@@ -412,28 +437,38 @@ python3 .../cli.py scheduler status
 ```
 
 The catalogue is intake T-2/T-1/day 1, pending-expiry re-ask, admin
-awaiting-consent nudges at 00:05 and 09:00, the day-2 admin escalation, and
-provisional-sprint nudges. Every reminder is a private DM; nothing is posted to
-the team channel. The sweep only reminds and retries: it never approves, sends
-back, cancels, overrides, records consent, or decides.
+awaiting-consent nudges (00:05/09:00 for a primary batch, 09:00/17:00 for a
+mid-sprint proposal), the last-working-day expiry warning to developers, the
+day-2 admin escalation, and provisional-sprint nudges. Every reminder is a
+private DM; the only management-channel post is the proposal notice a command
+writes. The sweep only reminds, retries stored first notices, and runs the
+idempotent writer: it never approves, sends back, cancels, overrides, records
+consent, or decides.
 
 `01_Sprints/<Sprint>/planning/notifications.yaml` is append-only, keyed
 `<sprint>:<recipient>:<kind>:<due-date>:<sequence>`. `sent` means Mattermost
 returned a post id; `sending` is written before the send. A DM carries
 `ref: <ref>`; a `sending` entry older than ten minutes is recovered by searching
-the recipient's DM for that ref and adopting the existing post. If the ledger
-cannot be written, nothing is sent. A second sweep while the global lock is held
-exits without sending.
+the recipient's DM for that ref and adopting the existing post. A row written by
+a command stores its exact `body`, so the sweep delivers a deferred or failed
+first notice without rebuilding copy, and marks a queued row `skipped: decided`
+once its batch is decided. If the ledger cannot be written, nothing is sent. A
+second sweep while the global lock is held exits without sending.
 
 ## The envelope
 
 Exactly one JSON document on stdout, nothing else:
 
 ```json
-{"ok": true, "code": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
+{"ok": true, "code": null, "reader": null, "message": "...", "details": {}, "warnings": [], "data": {}, "dry_run": false}
 ```
 
 * `code` is `null` on a plain success, a manifest code on a dry run or an error.
+* `reader` mirrors `code`: `null` on success, otherwise the audience the
+  failure is for — `person`, `operator` or `agent` (ADR 0004). The manifest
+  declares one reader per code; a raise overrides it only where one code serves
+  two audiences. Relay `person` as the agent's own speech, keep `operator`
+  English and say an admin must repair it, and never repeat `agent` to a person.
 * `details` explains a plan or a failure; `data` is the command's payload.
 * `warnings` never block a success.
 * Logs and tracebacks go to **stderr** only.
@@ -487,7 +522,9 @@ registry number, so `sprint-kickoff` can ask before it registers the sprint.
 
 1. Put the logic in a module (`tasklib/<concern>.py`) and the argument wiring in
    a thin entry point.
-2. Declare the command, its owning skill, and any new code in `manifest.json`.
+2. Declare the command, its owning skill, any new code in `manifest.json`, and
+   the code's `reader` (`person`, `operator` or `agent`, ADR 0004); the
+   structural test refuses a code or a class without one.
 3. Add a test under `tasklib/tests/` that drives the CLI as a subprocess against
    a temp vault and asserts the envelope, the exit code, and the files.
 

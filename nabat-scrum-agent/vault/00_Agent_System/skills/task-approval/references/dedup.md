@@ -23,3 +23,9 @@
 
 There is no timeout that resolves to `new`. An unresolved task stays escalated,
 is never written, and is not carried over.
+
+An admin who is the task's creator or assignee decides their own dedup question
+like any other. The task then carries `self_consented: true` and
+`consent_source: self_consent`, a distinct `dedup.self_consented` audit entry is
+recorded beside `dedup.decided`, and the daily digest gets one line. No second
+admin is required; nothing is decided automatically.

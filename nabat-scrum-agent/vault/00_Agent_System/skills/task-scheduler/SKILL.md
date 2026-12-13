@@ -2,7 +2,7 @@
 name: task-scheduler
 description: Cron-only scheduler for the per-user task flow. It runs the Jira writer, the 00:05 lifecycle tick, the global reminder sweep, and metrics replay. It never approves, edits, decides, or posts a reminder to a team channel. Load the reference for the named job only.
 trigger: cron-only
-schedule: "5 0 * * *; 0 9,12,17 * * *"   # lifecycle tick; reminder sweep
+schedule: config            # nabat.schedules.task-sweep
 ---
 
 # Task Scheduler
@@ -36,7 +36,7 @@ Always pass `--vault /workspace/vault` unless the container provides
 | `references/writer.md` | `tasks write` — the deterministic Jira writer, its preflight, and its retry state |
 | `references/tick.md` | `scheduler tick` / `scheduler catch-up` — the 00:05 lifecycle composition |
 | `references/sweep.md` | `scheduler sweep` — the global reminder sweep, catalogue, delivery, and ledger |
-| `references/metrics.md` | `metrics sync` — replaying a missed metrics append |
+| `references/metrics.md` | `metrics sync` and `metrics digest` — replaying a missed append, and the 12:00 town-square totals |
 
 Do not read the other jobs' references. The tick owns the writer; do not run
 `tasks write` separately for a sprint the tick already wrote.
@@ -51,6 +51,12 @@ Do not read the other jobs' references. The tick owns the writer; do not run
 | Reminder sweep | `scheduler sweep` | 09:00, 12:00, and 17:00, plus the 00:05 admin awaiting-consent nudge |
 | Tick + ledger summary | `scheduler status` | Read-only |
 | Metrics replay | `metrics sync` | Before the daily report and after any metrics append warning |
+| Town-square digest | `metrics digest` | 12:00 daily-report run, after the management report |
+| Cron reconcile | `cron reconcile [--dry-run]` | Operator-owned; container start only |
+
+`cron reconcile` makes the managed Hermes jobs match `nabat.schedules` (create,
+edit in place, remove only what it managed). It is idempotent and never for a
+chat turn: a schedule change is a config change plus a container recreate.
 
 If the cron prompt names one job, run only that job. Never run the writer from a
 reminder sweep, and never sweep from a write batch.

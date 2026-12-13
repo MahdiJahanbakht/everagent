@@ -25,7 +25,9 @@ sets a deadline two working days after delivery, and sends one private DM to
 ledger is manager-only, append-only at the history level, and never pruned.
 There is one open proposal per subject and type. If the subject is the only
 admin, the proposal expires undecided; there is no self-decision and no
-auto-record.
+auto-record. This asymmetry is deliberate: a peer request is an issue to
+resolve, so an admin decides one they are a party to, but a fault is a judgement
+on a person's record and its subject never decides it.
 
 **Decision.** `faults decide --proposal <id> --decision record|dismiss` is
 admin-only and first-wins. Severity defaults to `low` at the threshold, `medium`

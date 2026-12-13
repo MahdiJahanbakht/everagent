@@ -50,7 +50,10 @@ class IdAllocationTest(unittest.TestCase):
 
 class DerivedStateTableTest(unittest.TestCase):
     def assertState(self, tasks, expected):
-        self.assertEqual(model.derive_state(tasks)[0], expected, tasks)
+        state, reason = model.derive_state(tasks)
+        self.assertEqual(state, expected, tasks)
+        # The reason renders into the Draft body, so it is Persian speech.
+        self.assertRegex(reason, r"[\u0600-\u06FF]", tasks)
 
     def test_row_one_no_tasks(self):
         self.assertState([], "drafting")
@@ -143,6 +146,7 @@ class FreezeTest(unittest.TestCase):
         self.assertFalse(decision.allowed)
         self.assertTrue(decision.frozen)
         self.assertEqual(decision.code, "DRAFT_FROZEN")
+        self.assertRegex(decision.message, r"[\u0600-\u06FF]")
         self.assertEqual(decision.deferred["task_id"], "jane.doe-T1")
         self.assertEqual(decision.deferred["field"], "hours_needed")
         self.assertEqual(decision.deferred["value"], 4)

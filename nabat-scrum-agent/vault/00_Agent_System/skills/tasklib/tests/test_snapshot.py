@@ -323,6 +323,30 @@ class ManagerQueryTest(SnapshotCase):
                 for post in after
             )
         )
+        # The team renderer is never handed the snapshot's per-person rows; the
+        # aggregate whitelist refuses them before any formatting happens.
+        from tasklib import metrics as metrics_engine
+
+        with self.assertRaises(metrics_engine.MetricsError):
+            metrics_engine.render_team_digest(
+                {
+                    "sprint": OLD,
+                    "sprint_number": 11,
+                    "day": 1,
+                    "days": 1,
+                    "days_remaining": 0,
+                    "active_developers": 3,
+                    "committed_tasks": 1,
+                    "done_tasks": 1,
+                    "committed_hours": 1,
+                    "delivered_hours": 1,
+                    "remaining_hours": 0,
+                    "added_tasks": 1,
+                    "carried_tasks": 0,
+                    "focus": "",
+                    "developers": self.read_snapshot().get("developers"),
+                }
+            )
 
 
 class MetricsReportTest(SnapshotCase):
@@ -360,7 +384,7 @@ class MetricsReportTest(SnapshotCase):
         self.assertIn("_فقط ادمین._", text)
         self.assertIn("—", text)
 
-    def test_daily_report_lists_only_crossed_exception_rows(self):
+    def test_daily_report_lists_the_full_developer_table_and_crossed_signals(self):
         snapshot = {
             "schema_version": 1,
             "template_version": 1,
@@ -503,9 +527,20 @@ class MetricsReportTest(SnapshotCase):
         self.assertIn("## متریک‌های فرایند (مدیریتی)", section)
         self.assertIn("حرکت 48 ساعت گذشته", section)
         self.assertIn("| متریک | جمع تیم | Δ48h |", section)
+        # The leadership digest carries the full per-developer table, ordered by
+        # username, with no delta, no ranking and no "who improved" line.
+        self.assertIn("## متریک‌های تیم (مدیریتی)", section)
+        self.assertIn("| نام کاربری | برنامه‌ریزی‌شده | انجام‌شده | ساعت تعهد | ساعت تحویل | MR ادغام‌شده |", section)
+        self.assertLess(
+            section.index(f"| {DEVELOPER} |"), section.index(f"| {OTHER} |")
+        )
+        self.assertNotIn("Δ" + f"| {DEVELOPER}", section)
+        self.assertNotIn("بهبود", section)
+        tables = [line for line in section.splitlines() if line.startswith("| " + DEVELOPER + " |")]
+        self.assertEqual(len(tables), 1, tables)
+        # Crossed signals stay as a compact advisory list, still unranked.
         self.assertEqual([row["developer"] for row in data["exceptions"]], [OTHER])
         self.assertIn(OTHER, section)
-        self.assertNotIn(DEVELOPER, section)
         for signal in (
             "مهلت دریافت از دست رفته",
             "بازبینی ارجاع شده",

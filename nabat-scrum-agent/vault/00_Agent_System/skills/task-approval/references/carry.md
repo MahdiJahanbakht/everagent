@@ -50,10 +50,9 @@ first valid decision wins: a later decision returns `ALREADY_DECIDED` with
 returns `STALE_PROPOSAL`; re-read with `carry status` and decide the current
 version. `blocked` and `scope_changed` are reports, not estimate edits:
 `approve`/`modify` return `CARRY_NOT_ESTIMATE`, while `cancel` is the way to
-retire the work. An admin who is the task's assignee never decides their own
-estimate change: with another admin present the command returns
-`CARRY_SELF_DECISION`; if they are the only admin it returns `CARRY_DEADLOCK`
-and reports the deadlock, never an approval.
+retire the work. An admin who is the task's assignee decides their own estimate
+change like any other decision: no second admin is required, sole or not, and
+nothing is approved automatically.
 
 **Jira apply.** `carry apply` re-reads each issue with `jira_get_issue` before
 rewriting it. It updates only the managed description block: `Nabat-Estimate`

@@ -72,7 +72,6 @@ RESPONSE_EVENTS = frozenset(
 
 # The conflict-resolution order for an evidence count used to derive severity.
 DEFAULT_CONFIG: dict[str, Any] = {
-    "proposal_hour": 12,
     "decision_working_days": 2,
     "reproposal_cooldown_sprints": 2,
     "types": {
@@ -93,6 +92,16 @@ class FaultError(TaskError):
     """A handled fault failure carrying a manifest code."""
 
     code = "FAULT_LEDGER_INVALID"
+    reader = "operator"
+
+
+def _operator(problem: str) -> str:
+    """Frame an exact English operator diagnostic for the person who saw it."""
+    return language.failure(
+        problem,
+        "این خطا را به مدیر سیستم بگویید تا دفتر ایرادها و رویدادهای متریک را بررسی کند",
+        reader="operator",
+    )
 
 
 # ── Configuration and paths ─────────────────────────────────────────────────
@@ -112,25 +121,11 @@ def _now() -> str:
     return model.now_iso()
 
 
-def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
-    result = dict(base)
-    for key, value in override.items():
-        if isinstance(value, Mapping) and isinstance(result.get(key), Mapping):
-            result[key] = _merge(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
 def load_config(vault: Path) -> dict[str, Any]:
-    """Read the ``faults`` block; an absent block or file means the defaults."""
+    """Read ``nabat.faults`` through the one config reader."""
     from . import configfile
 
-    _path, raw = configfile.load(Path(vault))
-    block = raw.get("faults") if isinstance(raw.get("faults"), Mapping) else None
-    if not isinstance(block, Mapping):
-        return dict(DEFAULT_CONFIG)
-    return _merge(DEFAULT_CONFIG, dict(block))
+    return configfile.load_effective(Path(vault)).subtree("faults")
 
 
 def _int(value: Any, default: int) -> int:
@@ -170,19 +165,19 @@ def load_ledger(vault: Path) -> dict[str, Any]:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except OSError as exc:
         raise FaultError(
-            f"cannot read the fault ledger {path}: {type(exc).__name__}",
+            _operator(f"cannot read the fault ledger {path}: {type(exc).__name__}"),
             code="FAULT_LEDGER_INVALID",
             details={"path": str(path)},
         ) from exc
     except yaml.YAMLError as exc:
         raise FaultError(
-            f"the fault ledger {path} is not valid YAML",
+            _operator(f"the fault ledger {path} is not valid YAML"),
             code="FAULT_LEDGER_INVALID",
             details={"path": str(path)},
         ) from exc
     if not isinstance(raw, Mapping):
         raise FaultError(
-            f"the fault ledger {path} must be a mapping",
+            _operator(f"the fault ledger {path} must be a mapping"),
             code="FAULT_LEDGER_INVALID",
             details={"path": str(path)},
         )
@@ -193,7 +188,7 @@ def load_ledger(vault: Path) -> dict[str, Any]:
         not isinstance(item, Mapping) for item in proposals
     ):
         raise FaultError(
-            f"the fault ledger {path} has a malformed proposals list",
+            _operator(f"the fault ledger {path} has a malformed proposals list"),
             code="FAULT_LEDGER_INVALID",
             details={"path": str(path)},
         )
@@ -1014,8 +1009,8 @@ def propose(
         for admin in recipients:
             if not _within_window(vault, admin, now):
                 warnings.append(
-                    f"{proposal['proposal_id']}: the DM to {admin} waits for their "
-                    "preferred window"
+                    f"`{proposal['proposal_id']}`: پیام مستقیم به {admin} تا آغاز "
+                    "بازه دلخواه او در صف می‌ماند"
                 )
                 continue
             try:
@@ -1032,9 +1027,12 @@ def propose(
                 )
             except mattermost.MattermostUnavailable as exc:
                 warnings.append(
-                    f"{proposal['proposal_id']}: the DM to {admin} failed; the "
-                    f"proposal is stored and an admin can read it with faults "
-                    f"pending ({exc})"
+                    language.failure(
+                        f"{proposal['proposal_id']}: the DM to {admin} failed ({exc})",
+                        "پیشنهاد ذخیره شده است و ادمین می‌تواند آن را با `faults pending` "
+                        "ببیند؛ این خطا را به مدیر سیستم بگویید",
+                        reader="operator",
+                    )
                 )
 
     return {
@@ -1152,13 +1150,19 @@ def decide(
         )
     if severity is not None and severity not in SEVERITIES:
         raise FaultError(
-            f"--severity must be one of {', '.join(SEVERITIES)}",
+            language.failure(
+                f"مقدار `--severity` باید یکی از {', '.join(SEVERITIES)} باشد",
+                "یکی از این مقادیر را بفرستید",
+            ),
             code="FAULT_INVALID_SEVERITY",
             details={"severity": severity},
         )
     if decision == "dismiss" and reason_code is not None and reason_code not in REASON_CODES:
         raise FaultError(
-            f"--reason-code must be one of {', '.join(REASON_CODES)}",
+            language.failure(
+                f"مقدار `--reason-code` باید یکی از {', '.join(REASON_CODES)} باشد",
+                "یکی از این کدها را بفرستید",
+            ),
             code="FAULT_INVALID_REASON_CODE",
             details={"reason_code": reason_code},
         )
@@ -1178,7 +1182,10 @@ def decide(
         )
         if target is None:
             raise FaultError(
-                f"no fault proposal {proposal_id!r} exists",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` پیدا نشد",
+                    "شناسه پیشنهاد را بررسی کنید یا فهرست `faults pending` را ببینید",
+                ),
                 code="FAULT_PROPOSAL_NOT_FOUND",
                 details={"proposal_id": proposal_id},
             )
@@ -1190,19 +1197,28 @@ def decide(
             if state == "proposed":
                 _expire(target, at=at, by=actor)
             raise FaultError(
-                f"the fault proposal {proposal_id!r} expired; nothing was recorded",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` منقضی شده است",
+                    "پیشنهاد تازه‌ای بسازید؛ این پیشنهاد دیگر قابل تصمیم نیست",
+                ),
                 code="FAULT_PROPOSAL_EXPIRED",
                 details={"proposal_id": proposal_id},
             )
         if state != "proposed":
             raise FaultError(
-                f"the fault proposal {proposal_id!r} is already {state}",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` قبلاً `{state}` شده است",
+                    "تصمیم نخست معتبر است؛ برای تغییر، رکورد را اصلاح کنید",
+                ),
                 code="FAULT_ALREADY_DECIDED",
                 details={"proposal_id": proposal_id, "state": state},
             )
         if normalize_user(actor) == normalize_user(target.get("subject")):
             raise FaultError(
-                "an admin cannot decide a fault proposal about themselves",
+                language.failure(
+                    "شما موضوع این پیشنهاد ایراد هستید",
+                    "تصمیم درباره خودتان ممنوع است؛ از ادمین دیگری بخواهید تصمیم بگیرد",
+                ),
                 code="FAULT_SELF_DECISION",
                 details={"proposal_id": proposal_id, "actor": actor},
             )
@@ -1247,7 +1263,10 @@ def decide(
         proposal = find(vault, proposal_id)
         if proposal is None:
             raise FaultError(
-                f"no fault proposal {proposal_id!r} exists",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` پیدا نشد",
+                    "شناسه پیشنهاد را بررسی کنید یا فهرست `faults pending` را ببینید",
+                ),
                 code="FAULT_PROPOSAL_NOT_FOUND",
                 details={"proposal_id": proposal_id},
             )
@@ -1257,19 +1276,28 @@ def decide(
         )
         if state == "expired" or (state == "proposed" and stale):
             raise FaultError(
-                f"the fault proposal {proposal_id!r} expired; nothing would be recorded",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` منقضی شده است",
+                    "در حالت `--dry-run` چیزی ثبت نمی‌شود؛ برای اقدام واقعی پیشنهاد تازه بسازید",
+                ),
                 code="FAULT_PROPOSAL_EXPIRED",
                 details={"proposal_id": proposal_id},
             )
         if state != "proposed":
             raise FaultError(
-                f"the fault proposal {proposal_id!r} is already {state}",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` قبلاً `{state}` شده است",
+                    "تصمیم نخست معتبر است؛ برای تغییر، رکورد را اصلاح کنید",
+                ),
                 code="FAULT_ALREADY_DECIDED",
                 details={"proposal_id": proposal_id, "state": state},
             )
         if normalize_user(actor) == normalize_user(proposal.get("subject")):
             raise FaultError(
-                "an admin cannot decide a fault proposal about themselves",
+                language.failure(
+                    "شما موضوع این پیشنهاد ایراد هستید",
+                    "تصمیم درباره خودتان ممنوع است؛ از ادمین دیگری بخواهید تصمیم بگیرد",
+                ),
                 code="FAULT_SELF_DECISION",
                 details={"proposal_id": proposal_id, "actor": actor},
             )
@@ -1297,13 +1325,17 @@ def decide(
                 severity=str(proposal.get("current_severity")),
             )
         except Exception as exc:  # noqa: BLE001 - the ledger stands; sync replays
-            warnings.append(f"the fault log append failed and will retry on sync ({exc})")
+            warnings.append(
+                _operator(f"the fault log append failed and will retry on sync ({exc})")
+            )
         try:
             mattermost.transport_for().send_dm(
                 str(proposal["subject"]), recorded_dm(proposal)
             )
         except mattermost.MattermostUnavailable as exc:
-            warnings.append(f"the recorded-fault DM failed and will retry ({exc})")
+            warnings.append(
+                _operator(f"the recorded-fault DM failed and will retry ({exc})")
+            )
     outcome.update(
         {
             "proposal_id": proposal_id,
@@ -1345,13 +1377,19 @@ def correct(
         )
     if severity is not None and severity not in SEVERITIES:
         raise FaultError(
-            f"--severity must be one of {', '.join(SEVERITIES)}",
+            language.failure(
+                f"مقدار `--severity` باید یکی از {', '.join(SEVERITIES)} باشد",
+                "یکی از این مقادیر را بفرستید",
+            ),
             code="FAULT_INVALID_SEVERITY",
             details={"severity": severity},
         )
     if reason_code is not None and reason_code not in REASON_CODES:
         raise FaultError(
-            f"--reason-code must be one of {', '.join(REASON_CODES)}",
+            language.failure(
+                f"مقدار `--reason-code` باید یکی از {', '.join(REASON_CODES)} باشد",
+                "یکی از این کدها را بفرستید",
+            ),
             code="FAULT_INVALID_REASON_CODE",
             details={"reason_code": reason_code},
         )
@@ -1370,29 +1408,39 @@ def correct(
         )
         if target is None:
             raise FaultError(
-                f"no fault proposal {proposal_id!r} exists",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` پیدا نشد",
+                    "شناسه پیشنهاد را بررسی کنید یا فهرست `faults pending` را ببینید",
+                ),
                 code="FAULT_PROPOSAL_NOT_FOUND",
                 details={"proposal_id": proposal_id},
             )
         if normalize_user(actor) == normalize_user(target.get("subject")):
             raise FaultError(
-                "an admin cannot correct a fault about themselves",
+                language.failure(
+                    "شما موضوع این ایراد هستید",
+                    "اصلاح یا پس گرفتن ایراد درباره خودتان ممنوع است؛ از ادمین دیگری بخواهید",
+                ),
                 code="FAULT_SELF_DECISION",
                 details={"proposal_id": proposal_id, "actor": actor},
             )
         state = str(target.get("current_state"))
         if state not in ("recorded", "corrected"):
             raise FaultError(
-                f"the fault proposal {proposal_id!r} is {state}; there is nothing to "
-                "correct or retract",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` در وضعیت `{state}` است",
+                    "فقط ایراد ثبت‌شده یا اصلاح‌شده را می‌توان اصلاح یا پس گرفت",
+                ),
                 code="FAULT_CORRECTION_INVALID",
                 details={"proposal_id": proposal_id, "state": state},
             )
         latest = _fault_events(vault, proposal_id, str(target["subject"]))
         if not latest:
             raise FaultError(
-                f"the recorded fault event for {proposal_id!r} was not found in the "
-                "developer's log",
+                language.failure(
+                    f"رویداد ایراد ثبت‌شده برای `{proposal_id}` در دفتر توسعه‌دهنده پیدا نشد",
+                    "از ادمین بخواهید دفتر ایرادها و رویدادهای متریک را بررسی کند",
+                ),
                 code="FAULT_CORRECTION_INVALID",
                 details={"proposal_id": proposal_id},
             )
@@ -1430,28 +1478,38 @@ def correct(
         proposal = find(vault, proposal_id)
         if proposal is None:
             raise FaultError(
-                f"no fault proposal {proposal_id!r} exists",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` پیدا نشد",
+                    "شناسه پیشنهاد را بررسی کنید یا فهرست `faults pending` را ببینید",
+                ),
                 code="FAULT_PROPOSAL_NOT_FOUND",
                 details={"proposal_id": proposal_id},
             )
         if normalize_user(actor) == normalize_user(proposal.get("subject")):
             raise FaultError(
-                "an admin cannot correct a fault about themselves",
+                language.failure(
+                    "شما موضوع این ایراد هستید",
+                    "اصلاح یا پس گرفتن ایراد درباره خودتان ممنوع است؛ از ادمین دیگری بخواهید",
+                ),
                 code="FAULT_SELF_DECISION",
                 details={"proposal_id": proposal_id, "actor": actor},
             )
         state = str(proposal.get("current_state"))
         if state not in ("recorded", "corrected"):
             raise FaultError(
-                f"the fault proposal {proposal_id!r} is {state}; there is nothing to "
-                "correct or retract",
+                language.failure(
+                    f"پیشنهاد ایراد `{proposal_id}` در وضعیت `{state}` است",
+                    "فقط ایراد ثبت‌شده یا اصلاح‌شده را می‌توان اصلاح یا پس گرفت",
+                ),
                 code="FAULT_CORRECTION_INVALID",
                 details={"proposal_id": proposal_id, "state": state},
             )
         if not _fault_events(vault, proposal_id, str(proposal["subject"])):
             raise FaultError(
-                f"the recorded fault event for {proposal_id!r} was not found in the "
-                "developer's log",
+                language.failure(
+                    f"رویداد ایراد ثبت‌شده برای `{proposal_id}` در دفتر توسعه‌دهنده پیدا نشد",
+                    "از ادمین بخواهید دفتر ایرادها و رویدادهای متریک را بررسی کند",
+                ),
                 code="FAULT_CORRECTION_INVALID",
                 details={"proposal_id": proposal_id},
             )
@@ -1477,7 +1535,7 @@ def correct(
             corrects_event_id=str(outcome.get("corrects_event_id")),
         )
     except Exception as exc:  # noqa: BLE001 - history stands; sync replays
-        outcome["warning"] = f"the correction event failed to append ({exc})"
+        outcome["warning"] = _operator(f"the correction event failed to append ({exc})")
     outcome.update(
         {
             "proposal_id": proposal_id,
