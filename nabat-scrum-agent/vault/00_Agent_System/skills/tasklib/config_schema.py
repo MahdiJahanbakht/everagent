@@ -822,9 +822,12 @@ def render_reference() -> str:
         "|---|---|---|---|---|---|",
     ]
     for entry in FIELDS:
+        # Escape outside the f-string: Python 3.11 rejects a backslash inside
+        # an f-string expression, and the image still runs 3.11.
+        doc = entry.doc.replace("|", "\\|")
         lines.append(
             f"| `{entry.path}` | {_type_name(entry.kind)} | {_render_default(entry)} "
-            f"| {entry.reload} | `{entry.reader}` | {entry.doc.replace('|', '\\|')} |"
+            f"| {entry.reload} | `{entry.reader}` | {doc} |"
         )
     lines += [
         "",
