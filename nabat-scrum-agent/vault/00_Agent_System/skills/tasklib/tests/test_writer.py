@@ -1082,7 +1082,10 @@ class TransportShapeTest(unittest.TestCase):
         )
         name, arguments = transport.calls[0]
         self.assertEqual(name, "jira_create_issue")
-        self.assertEqual(arguments["additional_fields"], {"reporter": {"name": "alice.admin"}})
+        self.assertEqual(
+            json.loads(arguments["additional_fields"]),
+            {"reporter": {"name": "alice.admin"}},
+        )
         self.assertNotIn("reporter", arguments)
         self.assertNotIn("sprint", arguments)
         self.assertEqual(arguments["issue_type"], "Task")
