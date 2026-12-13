@@ -24,6 +24,7 @@ if str(_SKILLS_DIR) not in sys.path:
 
 from tasklib.transports import jira as jira_module  # noqa: E402
 from tasklib.transports.jira import JiraTransport, JiraUnavailable  # noqa: E402
+from tasklib.transports.jira_write import JiraWriteTransport  # noqa: E402
 
 from .support import ENVELOPE_FIELDS
 
@@ -294,6 +295,112 @@ class TransportTestCase(unittest.TestCase):
 
         self.assertEqual(raised.exception.code, "search_unavailable")
         self.assertNotIn(TOKEN, raised.exception.message)
+
+
+class WriteTransportTestCase(unittest.TestCase):
+    """The write surface shares the read handshake and accepts list tools."""
+
+    def test_a_list_tool_initializes_the_session_before_the_call(self):
+        sprints = [{"id": "125", "name": "Sprint-4", "state": "active"}]
+        session = FakeSession(
+            [
+                FakeResponse(200, {"mcp-session-id": SESSION_ID}, initialized()),
+                FakeResponse(202, {}, ""),
+                FakeResponse(200, {}, tool_result(sprints)),
+            ]
+        )
+        transport = JiraWriteTransport(url=URL, token=TOKEN, session=session)
+
+        values = transport.list_sprints("36")
+
+        self.assertEqual([sprint["id"] for sprint in values], ["125"])
+        initialize, notification, call = session.calls
+        self.assertEqual(initialize["json"]["method"], "initialize")
+        self.assertEqual(notification["headers"]["mcp-session-id"], SESSION_ID)
+        self.assertEqual(call["headers"]["mcp-session-id"], SESSION_ID)
+        self.assertEqual(
+            call["json"]["params"],
+            {"name": "jira_get_sprints_from_board", "arguments": {"board_id": "36"}},
+        )
+
+    def test_a_board_list_is_parsed_without_a_wrapping_object(self):
+        boards = [{"id": "36", "name": "NAB-Scrum", "type": "scrum"}]
+        session = FakeSession(
+            [
+                FakeResponse(200, {"mcp-session-id": SESSION_ID}, initialized()),
+                FakeResponse(202, {}, ""),
+                FakeResponse(200, {}, tool_result(boards)),
+            ]
+        )
+        transport = JiraWriteTransport(url=URL, token=TOKEN, session=session)
+
+        values = transport.list_boards()
+
+        self.assertEqual([board["id"] for board in values], ["36"])
+
+    def write_transport(self, payload=None):
+        session = FakeSession(
+            [
+                FakeResponse(200, {"mcp-session-id": SESSION_ID}, initialized()),
+                FakeResponse(202, {}, ""),
+                FakeResponse(
+                    200, {}, tool_result(payload if payload is not None else {"ok": True})
+                ),
+            ]
+        )
+        return JiraWriteTransport(url=URL, token=TOKEN, session=session), session
+
+    def arguments(self, session):
+        return session.calls[2]["json"]["params"]["arguments"]
+
+    def test_create_issue_sends_a_task_with_json_additional_fields(self):
+        transport, session = self.write_transport({"key": "NAB-1"})
+        with mock.patch("tasklib.feature.check_transport", return_value=None):
+            transport.create_issue(
+                project_key="NAB",
+                summary="One",
+                description="Body",
+                assignee="a.mehrabani",
+                reporter="a.mehrabani",
+            )
+
+        arguments = self.arguments(session)
+        self.assertEqual(arguments["issue_type"], "Task")
+        self.assertEqual(arguments["project_key"], "NAB")
+        self.assertEqual(arguments["assignee"], "a.mehrabani")
+        self.assertEqual(
+            json.loads(arguments["additional_fields"]),
+            {"reporter": {"name": "a.mehrabani"}},
+        )
+
+    def test_update_issue_sends_a_json_fields_string(self):
+        transport, session = self.write_transport({"key": "NAB-1"})
+        with mock.patch("tasklib.feature.check_transport", return_value=None):
+            transport.update_issue("NAB-1", {"summary": "New"})
+
+        arguments = self.arguments(session)
+        self.assertEqual(arguments["issue_key"], "NAB-1")
+        self.assertEqual(arguments["fields"], json.dumps({"summary": "New"}))
+
+    def test_add_to_sprint_sends_a_key_string(self):
+        transport, session = self.write_transport()
+        with mock.patch("tasklib.feature.check_transport", return_value=None):
+            transport.add_to_sprint("125", "NAB-1")
+
+        self.assertEqual(
+            self.arguments(session),
+            {"sprint_id": "125", "issue_keys": "NAB-1"},
+        )
+
+    def test_add_comment_uses_the_body_argument(self):
+        transport, session = self.write_transport()
+        with mock.patch("tasklib.feature.check_transport", return_value=None):
+            transport.add_comment("NAB-1", "hello")
+
+        self.assertEqual(
+            self.arguments(session),
+            {"issue_key": "NAB-1", "body": "hello"},
+        )
 
 
 class CliTestCase(unittest.TestCase):

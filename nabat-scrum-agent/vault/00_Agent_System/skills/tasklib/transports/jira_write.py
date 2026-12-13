@@ -15,6 +15,7 @@ inspects the returned document for ``isError``, ``operations_failed``, and an
 
 from __future__ import annotations
 
+import json
 from typing import Any, Mapping, Sequence
 
 from .jira import JiraTransport, JiraUnavailable
@@ -118,29 +119,34 @@ class JiraWriteTransport(JiraTransport):
             "assignee": str(assignee),
         }
         if reporter:
-            arguments["additional_fields"] = {"reporter": {"name": str(reporter)}}
+            arguments["additional_fields"] = json.dumps(
+                {"reporter": {"name": str(reporter)}}
+            )
         return self._call_tool("jira_create_issue", arguments)
 
     def update_issue(self, key: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         return self._call_tool(
-            "jira_update_issue", {"issue_key": str(key), "fields": dict(fields)}
+            "jira_update_issue",
+            {"issue_key": str(key), "fields": json.dumps(dict(fields))},
         )
 
     def add_to_sprint(self, sprint_id: str, key: str) -> dict[str, Any]:
         return self._call_tool(
             "jira_add_issues_to_sprint",
-            {"sprint_id": str(sprint_id), "issue_keys": [str(key)]},
+            {"sprint_id": str(sprint_id), "issue_keys": str(key)},
         )
 
     def list_boards(self) -> Sequence[Mapping[str, Any]]:
-        document = self._call_tool(
+        document = self._call_tool_data(
             "jira_get_agile_boards", {"limit": 50}
         )
-        values = document.get("boards")
-        if values is None:
-            values = document.get("values")
+        values = document
+        if isinstance(document, Mapping):
+            values = document.get("boards")
+            if values is None:
+                values = document.get("values")
         if not isinstance(values, list) or not all(
-            isinstance(item, dict) for item in values
+            isinstance(item, Mapping) for item in values
         ):
             from .jira import JiraUnavailable
 
@@ -188,15 +194,16 @@ class JiraWriteTransport(JiraTransport):
         )
 
     def list_sprints(self, board_id: str) -> Sequence[Mapping[str, Any]]:
-        document = self._call_tool(
-            "jira_get_sprints_from_board",
-            {"board_id": str(board_id), "state": "active,future,closed"},
+        document = self._call_tool_data(
+            "jira_get_sprints_from_board", {"board_id": str(board_id)}
         )
-        values = document.get("sprints")
-        if values is None:
-            values = document.get("values")
+        values = document
+        if isinstance(document, Mapping):
+            values = document.get("sprints")
+            if values is None:
+                values = document.get("values")
         if not isinstance(values, list) or not all(
-            isinstance(item, dict) for item in values
+            isinstance(item, Mapping) for item in values
         ):
             from .jira import JiraUnavailable
 
@@ -204,10 +211,12 @@ class JiraWriteTransport(JiraTransport):
         return values
 
     def get_transitions(self, key: str) -> Sequence[Mapping[str, Any]]:
-        document = self._call_tool("jira_get_transitions", {"issue_key": str(key)})
-        values = document.get("transitions")
+        document = self._call_tool_data("jira_get_transitions", {"issue_key": str(key)})
+        values = document
+        if isinstance(document, Mapping):
+            values = document.get("transitions")
         if not isinstance(values, list) or not all(
-            isinstance(item, dict) for item in values
+            isinstance(item, Mapping) for item in values
         ):
             from .jira import JiraUnavailable
 
@@ -222,7 +231,7 @@ class JiraWriteTransport(JiraTransport):
 
     def add_comment(self, key: str, text: str) -> dict[str, Any]:
         return self._call_tool(
-            "jira_add_comment", {"issue_key": str(key), "comment": str(text)}
+            "jira_add_comment", {"issue_key": str(key), "body": str(text)}
         )
 
 

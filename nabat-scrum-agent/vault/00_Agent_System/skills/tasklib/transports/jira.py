@@ -314,7 +314,14 @@ class JiraTransport:
         flush()
         return messages
 
-    def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def _call_tool_data(self, name: str, arguments: Mapping[str, Any]) -> Any:
+        """One initialized tool call, parsed as the server sent it.
+
+        Some tools answer with an object (a search page, a created issue) and
+        some with a list (boards, sprints, transitions). The caller decides
+        which shape it requires.
+        """
+        self._ensure_session()
         result = self._request("tools/call", {"name": name, "arguments": dict(arguments)})
         if not isinstance(result, dict):
             raise JiraUnavailable(f"Jira tool {name} returned an unstructured result")
@@ -340,6 +347,15 @@ class JiraTransport:
             raise JiraUnavailable(
                 f"Jira tool {name} returned unstructured content instead of JSON"
             ) from None
+        if not isinstance(document, (dict, list)):
+            raise JiraUnavailable(
+                f"Jira tool {name} returned unstructured content instead of JSON"
+            )
+        return document
+
+    def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """One tool call whose document must be an object."""
+        document = self._call_tool_data(name, arguments)
         if not isinstance(document, dict):
             raise JiraUnavailable(
                 f"Jira tool {name} returned unstructured content instead of JSON"
