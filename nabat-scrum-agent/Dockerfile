@@ -13,7 +13,7 @@
 #   gate     the offline suite, built on demand and never on a deploy path
 # =============================================================================
 
-ARG BASE_IMAGE=docker.arvancloud.ir/library/python:3.11-slim
+ARG BASE_IMAGE=docker.arvancloud.ir/library/python:3.13-slim
 FROM ${BASE_IMAGE} AS base
 
 # ── Build arguments ──────────────────────────────────────────────────────────
@@ -86,8 +86,9 @@ RUN chmod +x /app/entrypoint.sh /app/verify.sh /app/run_offline_gate.sh \
 # guard module is appended to the Mattermost adapter at build time. Rebuilds
 # re-apply it; the marker keeps the append idempotent.
 RUN python3 -c "\
+import sysconfig; \
 from pathlib import Path; \
-adapter = Path('/usr/local/lib/python3.11/site-packages/plugins/platforms/mattermost/adapter.py'); \
+adapter = Path(sysconfig.get_paths()['purelib']) / 'plugins/platforms/mattermost/adapter.py'; \
 src = adapter.read_text(); \
 marker = '# ===== NABAT SCOPE GUARD (appended at build) ====='; \
 src = src if marker in src else src.rstrip() + '\n\n' + marker + '\n' + Path('/app/mattermost_scope.py').read_text(); \
