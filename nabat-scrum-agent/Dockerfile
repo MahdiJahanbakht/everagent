@@ -125,4 +125,10 @@ ENTRYPOINT ["/app/entrypoint.sh"]
 FROM runtime AS gate
 
 ARG GATE_JOBS=8
+# The gate runs against the shipped /app/config.yaml, whose sprint timezone is
+# `${SPRINT_TIMEZONE}`. Compose supplies it in production; supply the
+# documented default here so the image-layout proof is not environment-blind.
+ARG SPRINT_TIMEZONE=Asia/Tehran
+ENV SPRINT_TIMEZONE=${SPRINT_TIMEZONE} \
+    TZ=${SPRINT_TIMEZONE}
 RUN /app/run_offline_gate.sh /workspace/vault /workspace/vault/00_Agent_System/skills "${GATE_JOBS}"
