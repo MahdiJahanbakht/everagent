@@ -10,9 +10,11 @@ ordered tool calls the fake recorded.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import frontmatter
 import yaml
@@ -23,7 +25,7 @@ SKILLS_DIR = Path(__file__).resolve().parents[2]
 if str(SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(SKILLS_DIR))
 
-from tasklib import model, plan as plan_engine  # noqa: E402
+from tasklib import model, plan as plan_engine, writer  # noqa: E402
 from tasklib.commands import review as review_commands  # noqa: E402
 
 DEVELOPER = "jane.doe"
@@ -280,6 +282,60 @@ class WriterHarness(CliTestCase):
 
     def task(self, number=1, **overrides):
         return ready_task(developer=DEVELOPER, number=number, **overrides)
+
+
+class ConfigResolutionTest(CliTestCase):
+    """The writer expands the deployment's whole ``${VAR}`` references."""
+
+    def write_config(self, jira):
+        (self.root / "config.yaml").write_text(
+            yaml.safe_dump(
+                {"config_version": 2, "nabat": {"jira": jira}}, sort_keys=False
+            ),
+            encoding="utf-8",
+        )
+
+    def test_a_whole_env_reference_is_resolved_for_the_writer(self):
+        self.write_config(
+            {
+                "project_keys": ["${JIRA_PROJECT_KEY}"],
+                "service_username": "${JIRA_SERVICE_USERNAME}",
+                "board_id": "${JIRA_BOARD_ID}",
+                "board_name": "${JIRA_BOARD_NAME}",
+                "board_aliases": "${JIRA_BOARD_ALIASES}",
+            }
+        )
+        env = {
+            "JIRA_PROJECT_KEY": "NAB",
+            "JIRA_SERVICE_USERNAME": "nabat-service",
+            "JIRA_BOARD_ID": "36",
+            "JIRA_BOARD_NAME": "NAB-Scrum",
+            "JIRA_BOARD_ALIASES": "nabat-scrum=NAB-Scrum",
+        }
+        with mock.patch.dict(os.environ, env):
+            config = writer.load_config(self.vault, self.root / "config.yaml")
+        self.assertEqual(config.project_keys, ("NAB",))
+        self.assertEqual(config.project, "NAB")
+        self.assertEqual(config.service_username, "nabat-service")
+        self.assertEqual(config.board_id, "36")
+        self.assertEqual(config.board_name, "NAB-Scrum")
+        self.assertEqual(config.board_aliases, "nabat-scrum=NAB-Scrum")
+
+    def test_an_unresolved_env_reference_reads_as_absent(self):
+        self.write_config(
+            {
+                "project_keys": ["${MISSING_PROJECT_KEY}"],
+                "board_id": "${MISSING_BOARD_ID}",
+            }
+        )
+        with mock.patch.dict(
+            os.environ,
+            {"MISSING_PROJECT_KEY": "", "MISSING_BOARD_ID": ""},
+        ):
+            config = writer.load_config(self.vault, self.root / "config.yaml")
+        self.assertEqual(config.project_keys, ())
+        self.assertIsNone(config.project)
+        self.assertIsNone(config.board_id)
 
 
 class DescriptionTest(WriterHarness):

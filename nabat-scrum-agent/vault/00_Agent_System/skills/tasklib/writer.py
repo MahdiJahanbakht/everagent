@@ -267,24 +267,38 @@ def load_config(vault: Path, config_path: str | Path | None = None) -> WriterCon
     from . import configfile
 
     effective = configfile.load_effective(Path(vault), config_path)
-    keys = tuple(str(part).strip() for part in (effective.get("jira.project_keys") or ())
-                 if str(part).strip())
-
-    def _text(value: Any) -> str | None:
-        if not isinstance(value, str):
-            return None
-        value = value.strip()
-        return value or None
-
+    keys = tuple(
+        key
+        for key in (_resolve_env(part) for part in (effective.get("jira.project_keys") or ()))
+        if key
+    )
     return WriterConfig(
         project_keys=keys,
-        service_username=_text(effective.get("jira.service_username")),
-        board_id=_text(effective.get("jira.board_id")),
-        board_name=_text(effective.get("jira.board_name")),
-        board_aliases=_text(effective.get("jira.board_aliases")),
-        cancel_status=_text(effective.get("jira.cancel_status")),
+        service_username=_resolve_env(effective.get("jira.service_username")),
+        board_id=_resolve_env(effective.get("jira.board_id")),
+        board_name=_resolve_env(effective.get("jira.board_name")),
+        board_aliases=_resolve_env(effective.get("jira.board_aliases")),
+        cancel_status=_resolve_env(effective.get("jira.cancel_status")),
         jira_logins=_team_logins(Path(vault)),
     )
+
+
+def _resolve_env(value: Any) -> str | None:
+    """Resolve one whole ``${VAR}`` reference; an unresolved one is absent.
+
+    The ``nabat.jira`` block names deployment identity through env references,
+    and the schema validates the reference without expanding it. The writer
+    must expand it here: a missing value reads as absent so preflight fails
+    closed, never as the literal ``${VAR}`` project or board id.
+    """
+    if not isinstance(value, str):
+        return None
+    from . import config_schema, configfile
+
+    text = configfile.expand_env(value).strip()
+    if not text or config_schema.env_reference(text):
+        return None
+    return text
 
 
 def _team_logins(vault: Path) -> dict[str, str]:
