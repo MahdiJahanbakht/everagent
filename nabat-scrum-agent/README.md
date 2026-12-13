@@ -159,6 +159,8 @@ unknown key inside `nabat:` fails closed and names the key.
 | `jira.board_name` | string (optional) | — | live | `tasklib.writer` | Preferred Scrum board name (case and separator insensitive). |
 | `jira.board_aliases` | string (optional) | — | live | `tasklib.writer` | Comma-separated board alias=target pairs. |
 | `jira.cancel_status` | string (optional) | — | live | `tasklib.writer` | Optional transition name used to cancel an issue. |
+| `gitlab.base_url` | string (optional) | — | live | `tasklib.metrics` | GitLab base URL; keep it in the environment and name it here. |
+| `gitlab.projects` | string or list |  | live | `tasklib.metrics` | GitLab projects whose merged MRs feed the close metrics: ids or group/project paths, a comma-separated string or a list. Absent means no read and a null count. |
 | `schedules.nightly-audit.job` | string | nightly-audit-and-ping | restart | `tasklib.cron` | Hermes cron job name (managed by `cron reconcile`). |
 | `schedules.nightly-audit.cron` | 5-field cron | 0 20 * * * | restart | `tasklib.cron` | Five-field cron expression. |
 | `schedules.nightly-audit.skill` | string | nightly-audit-and-ping | restart | `tasklib.cron` | Skill the job runs. |

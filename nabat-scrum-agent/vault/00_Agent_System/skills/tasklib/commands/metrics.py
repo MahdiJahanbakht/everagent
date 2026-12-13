@@ -214,7 +214,7 @@ def snapshot(
         transport=transport,
         dry_run=effective_dry_run,
     )
-    warnings = list(state.warnings)
+    warnings = list(state.warnings) + list(result.get("warnings") or [])
     if result.get("reason") == "zero_events":
         return envelope.ok(
             f"{name} رویداد متریکی ندارد، بنابراین تصویری نوشته نشد",
@@ -232,7 +232,8 @@ def snapshot(
         )
     return envelope.ok(
         f"تصویر تغییرناپذیر متریک {name} نوشته شد "
-        f"({result.get('event_count')} رویداد، jira {result.get('jira_read')})",
+        f"({result.get('event_count')} رویداد، jira {result.get('jira_read')}، "
+        f"gitlab {result.get('gitlab_read')})",
         data=result,
         warnings=warnings,
     )

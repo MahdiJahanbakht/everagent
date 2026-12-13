@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import config_schema, configfile, envelope
+from .. import config_schema, configfile, envelope, sprint_registry
 
 SKILL = "task-approval"
 
@@ -27,8 +27,17 @@ def check(
             "config_version": document.get("config_version"),
             "nabat": document.get("nabat") or {},
         }
+    warnings = list(effective.warnings)
+    drift = sprint_registry.config_drift(Path(vault), config_path=config_path)
+    data["capacity_drift"] = drift
+    if drift:
+        names = "، ".join(f"`{key}`" for key in drift["fields"])
+        warnings.append(
+            f"تنظیم ظرفیت ({names}) با مبنای اسپرینت فعال {drift['sprint']} تفاوت دارد؛ "
+            "تغییر از اسپرینت بعدی اعمال می‌شود و ظرفیت این اسپرینت تغییر نمی‌کند"
+        )
     message = (
         f"config is valid: {len(config_schema.FIELDS)} keys, "
         f"{len(config_schema.SCHEDULE_DEFAULTS)} cron jobs"
     )
-    return envelope.ok(message, data=data, warnings=list(effective.warnings))
+    return envelope.ok(message, data=data, warnings=warnings)

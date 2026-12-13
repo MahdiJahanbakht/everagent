@@ -15,7 +15,7 @@ import yaml
 
 from .. import atomic
 from .. import capacity as engine
-from .. import checkpoint, diagnostics, envelope, feature, intake, language, locking, model, rbac
+from .. import checkpoint, diagnostics, envelope, feature, intake, language, locking, model, rbac, sprint_registry
 from ..errors import TaskError, UsageError
 from ..transports import mattermost
 
@@ -171,9 +171,24 @@ def _inputs(
     config_path: str | Path | None,
     timezone_name: str,
     actor: str,
+    allow_pin: bool = True,
 ) -> tuple[engine.CapacityConfig, engine.CapacityResult]:
     path = engine.resolve_config_path(vault, config_path)
-    config = engine.load_config(path)
+    live = engine.load_config(path)
+    # The active sprint is computed from the baseline pinned at its start, not
+    # from whatever config says today. A sprint that predates the pin (or was
+    # already active when this shipped) records it on this first computation;
+    # a planned sprint stays on live config until it starts. A dry run reads
+    # only: it must not record the recovery pin.
+    block = sprint_registry.capacity_baseline(
+        vault,
+        str(sprint["name"]),
+        config_path=config_path,
+        actor=actor,
+        pin_active=allow_pin,
+    )
+    pinned = engine.baseline_config(block)
+    config = pinned or live
     calendar = engine.load_calendar(vault, str(sprint["name"]))
     result = engine.compute_capacity(
         sprint=engine.SprintWindow(
@@ -193,6 +208,15 @@ def _inputs(
         computed_at=model.now_iso(),
         computed_by=actor,
     )
+    drift = engine.baseline_drift(live, pinned)
+    if drift:
+        names = "، ".join(f"`{key}`" for key in drift)
+        message = (
+            f"تنظیم ظرفیت ({names}) پس از آغاز اسپرینت {sprint['name']} تغییر کرده است؛ "
+            "تغییر از اسپرینت بعدی اعمال می‌شود و ظرفیت این اسپرینت دست‌نخورده می‌ماند"
+        )
+        result.warnings.append(message)
+        result.warning_details.append({"code": "capacity_next_sprint", "message": message})
     return config, result
 
 
@@ -320,6 +344,7 @@ def compute(
             config_path=config_path,
             timezone_name=timezone_name,
             actor=actor_name,
+            allow_pin=False,
         )
         warnings.extend(_warning_messages(result))
         return envelope.ok(

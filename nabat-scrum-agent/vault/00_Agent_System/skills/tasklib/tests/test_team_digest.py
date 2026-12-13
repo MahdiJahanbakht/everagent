@@ -785,6 +785,106 @@ class SeriesRetentionTest(DigestHarness):
         self.assertEqual(metrics_engine.load_log(path)["series"], [])
 
 
+class _FakeGitLab:
+    """The close read's seam: one project, a fixed list of merged MRs."""
+
+    def __init__(self, projects):
+        self.projects = projects
+        self.calls: list[tuple[str, str]] = []
+
+    def merged_after(self, project, *, updated_after):
+        self.calls.append((project, updated_after))
+        if isinstance(self.projects, Exception):
+            raise self.projects
+        return list(self.projects.get(project, []))
+
+
+def _mr(login: str, merged_at: str) -> dict:
+    return {"author": {"username": login}, "merged_at": merged_at, "state": "merged"}
+
+
+class GitLabCloseReadTest(DigestHarness):
+    def test_in_window_mrs_are_counted_per_author_and_recorded(self):
+        self.seed((DEVELOPER, OTHER, THIRD))
+        transport = _FakeGitLab(
+            {
+                "group/repo": [
+                    _mr("jdoe", "2026-12-06T10:00:00Z"),   # inside
+                    _mr("jdoe", "2026-12-16T10:00:00Z"),   # end date is exclusive
+                    _mr("jdoe", "2026-12-04T10:00:00Z"),   # before the window
+                    _mr("jsmith", "2026-12-08T10:00:00Z"),  # inside
+                    _mr("stranger", "2026-12-08T10:00:00Z"),  # unmapped author
+                ]
+            }
+        )
+        result = metrics_engine.write_snapshot(
+            self.vault,
+            sprint=SPRINT,
+            now=MONDAY,
+            gitlab_transport=transport,
+            gitlab_projects=("group/repo",),
+        )
+
+        self.assertTrue(result["written"], result)
+        self.assertEqual(result["gitlab_read"], "ok")
+        self.assertEqual(
+            transport.calls, [("group/repo", "2026-12-05T00:00:00")]
+        )
+        self.assertEqual(self.log(DEVELOPER)["series"][0]["merged_mrs"], 1)
+        self.assertEqual(self.log(OTHER)["series"][0]["merged_mrs"], 1)
+        self.assertEqual(self.log(THIRD)["series"][0]["merged_mrs"], 0)
+        snapshot = yaml.safe_load(
+            (self.vault / SNAPSHOT_RELATIVE).read_text(encoding="utf-8")
+        )
+        self.assertEqual(snapshot["gitlab_read"], "ok")
+
+    def test_two_projects_sum_into_one_count(self):
+        self.seed((DEVELOPER,))
+        transport = _FakeGitLab(
+            {
+                "one": [_mr("jdoe", "2026-12-06T10:00:00Z")],
+                "two": [_mr("jdoe", "2026-12-07T10:00:00Z")],
+            }
+        )
+        metrics_engine.write_snapshot(
+            self.vault,
+            sprint=SPRINT,
+            now=MONDAY,
+            gitlab_transport=transport,
+            gitlab_projects=("one", "two"),
+        )
+        self.assertEqual(self.log(DEVELOPER)["series"][0]["merged_mrs"], 2)
+
+    def test_no_configured_scope_skips_the_read_and_keeps_the_count_unknown(self):
+        self.seed((DEVELOPER,))
+        transport = _FakeGitLab({})
+        result = metrics_engine.write_snapshot(
+            self.vault,
+            sprint=SPRINT,
+            now=MONDAY,
+            gitlab_transport=transport,
+        )
+        self.assertEqual(result["gitlab_read"], "skipped")
+        self.assertEqual(transport.calls, [])
+        self.assertIsNone(self.log(DEVELOPER)["series"][0]["merged_mrs"])
+
+    def test_an_unavailable_gitlab_never_blocks_the_close(self):
+        self.seed((DEVELOPER,))
+        transport = _FakeGitLab(RuntimeError("connection refused"))
+        result = metrics_engine.write_snapshot(
+            self.vault,
+            sprint=SPRINT,
+            now=MONDAY,
+            gitlab_transport=transport,
+            gitlab_projects=("group/repo",),
+        )
+        self.assertTrue(result["written"], result)
+        self.assertEqual(result["gitlab_read"], "failed")
+        self.assertTrue(result["warnings"], result)
+        self.assertIn("connection refused", result["warnings"][0])
+        self.assertIsNone(self.log(DEVELOPER)["series"][0]["merged_mrs"])
+
+
 class MergedMrCarryTest(DigestHarness):
     def test_a_close_time_merged_mr_read_reaches_the_series_and_the_row(self):
         # The close seam accepts the GitLab read when one runs; with no read the

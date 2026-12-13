@@ -1721,6 +1721,8 @@ def _run_locked(
                 transport=jira,
                 dry_run=dry_run,
             )
+            for warning in snapshot_result.get("warnings") or []:
+                warnings.append(f"{name}: {warning}")
             snapshots.append(snapshot_result)
         except TaskError as exc:
             if exc.code == "SNAPSHOT_ALREADY_WRITTEN":
