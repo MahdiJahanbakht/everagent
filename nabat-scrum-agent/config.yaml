@@ -256,6 +256,11 @@ nabat:
   # `nabat.schedules` is the only cron definition. `task cron reconcile` (run by
   # entrypoint.sh at start) creates, edits in place, or removes the managed Hermes
   # jobs; skill frontmatter carries `schedule: config`, never an expression.
+  # Entrypoint also passes `--model ${LITELLM_MODEL}`, so every managed job is
+  # pinned to the model in .env: a model change plus a container recreate repins
+  # all four jobs, and a reconcile that cannot pin aborts startup. The pin exists
+  # because an unpinned Hermes cron job fails closed when the global model
+  # changes ("global inference config drifted ... and this job is unpinned").
   # A schedule change rides a container recreate; there is no live reload.
   # Removing the sprint-lifecycle tick and the task sweep is the emergency stop.
   schedules:

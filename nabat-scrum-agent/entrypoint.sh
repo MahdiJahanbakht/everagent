@@ -408,12 +408,22 @@ fi
 # existing one in place on schedule/prompt/skill drift, and removes only the
 # jobs a previous run recorded as managed. Unmanaged jobs are never touched.
 # The four shipped jobs keep their names and expressions, so the first run on an
-# existing container writes nothing. A failure is fatal: never start drifted.
+# existing container writes nothing.
+#
+# Every managed job is pinned to LITELLM_MODEL. A Hermes cron job left unpinned
+# fails closed on the next fire when the global model changes ("global inference
+# config drifted ... and this job is unpinned"), so the pin is how a model change
+# in .env reaches the scheduler: change the model, recreate the container, and
+# this reconcile repins all four and reads the store back. A pin that does not
+# stick, or any CLI failure, is fatal: never start drifted.
 if [ -f "${TASKLIB_CLI}" ]; then
-    if ! python3 "${TASKLIB_CLI}" cron reconcile --vault "${VAULT_PATH}" >/dev/null; then
+    if ! reconcile_output="$(python3 "${TASKLIB_CLI}" cron reconcile \
+            --vault "${VAULT_PATH}" --model "${LITELLM_MODEL}" 2>&1)"; then
         log "ERROR: cron reconcile failed; refusing to start with drifted schedules"
+        log "${reconcile_output}"
         exit 1
     fi
+    log "Cron reconcile: ${reconcile_output}"
 fi
 
 # ── 5. Startup catch-up, then Hermes gateway ─────────────────────────────────

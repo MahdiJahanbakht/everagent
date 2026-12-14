@@ -189,6 +189,10 @@ def build_parser(skill: str | None = None) -> Parser:
     cron_reconcile.add_argument("--vault", default=None, help="vault root (default: $VAULT_PATH)")
     cron_reconcile.add_argument("--config", dest="config_path", default=None, help="path to config.yaml")
     cron_reconcile.add_argument("--dry-run", action="store_true", help="report the plan only")
+    cron_reconcile.add_argument(
+        "--model", default=None,
+        help="pin every managed job to this model (default: leave the per-job pin untouched)",
+    )
 
     draft = root.add_parser("draft", help="create, read, or validate a developer Draft")
     draft_verbs = draft.add_subparsers(dest="verb", required=True)
@@ -1434,6 +1438,7 @@ def dispatch(args: argparse.Namespace) -> envelope.Envelope:
             vault,
             config_path=args.config_path,
             dry_run=args.dry_run,
+            model=args.model,
         )
 
     if args.group == "feature" and args.verb == "show":

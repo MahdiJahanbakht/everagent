@@ -8,9 +8,18 @@ managed. Unmanaged jobs are never touched.
 The reconcile is idempotent: the four shipped jobs keep their names and
 expressions, so the first run on an existing container is a no-op. Managed job
 names live in ``$HERMES_HOME/nabat/managed-crons.json``; the job records
-themselves live in ``$HERMES_HOME/cron/jobs.json``. The gateway binary is the
-only writer (``hermes cron create/edit/remove``), so a failed edit leaves the
-old job intact and the next reconcile retries it.
+themselves live in ``$HERMES_HOME/cron/jobs.json``. The ``hermes`` binary is the
+writer for schedule, prompt and skill (``hermes cron create/edit/remove``), so a
+failed edit leaves the old job intact and the next reconcile retries it.
+
+A model change is a deliberate deploy, not drift: when ``--model`` names a
+model, every managed job is pinned to it through Hermes' store API. Pinning is
+required because an unpinned job fails closed when the global model changes
+(the spend guard reports "global inference config drifted ... and this job is
+unpinned"). ``hermes cron create/edit`` exposes no ``--model`` flag, so the pin
+uses ``cron.jobs.update_job`` — the same writer the CLI and the agent's
+``cronjob`` tool call. After the mutations the store is read back; a job whose
+pin did not stick aborts the reconcile instead of starting on a stale model.
 """
 
 from __future__ import annotations
@@ -19,7 +28,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from .errors import TaskError
 
@@ -74,6 +83,46 @@ def _job_skills(job: Mapping[str, Any]) -> tuple[str, ...]:
         return tuple(str(item).strip() for item in skills if str(item).strip())
     single = str(job.get("skill") or "").strip()
     return (single,) if single else ()
+
+
+def _job_model(job: Mapping[str, Any]) -> str:
+    return str(job.get("model") or "").strip()
+
+
+def _job_id_for(home: Path, name: str) -> str:
+    for job in read_jobs(home):
+        if _job_name(job) == name:
+            return _job_id(job)
+    return ""
+
+
+def store_pin_model(job_id: str, model: str) -> None:
+    """Pin one job to ``model`` through Hermes' own job-store API.
+
+    ``hermes cron create/edit`` has no ``--model`` flag, so this is the only
+    writer that can set the per-job pin the drift guard asks for. The call takes
+    the store lock and saves atomically, exactly like a CLI edit.
+    """
+    try:
+        from cron.jobs import update_job
+    except Exception as exc:  # pragma: no cover - only outside the image
+        raise CronError(
+            "the Hermes cron store API (cron.jobs) is unavailable; cannot pin a per-job model",
+            details={"job_id": job_id, "error": str(exc)},
+        ) from exc
+
+    try:
+        updated = update_job(job_id, {"model": model})
+    except Exception as exc:
+        raise CronError(
+            "the Hermes cron store rejected the model pin",
+            details={"job_id": job_id, "model": model, "error": str(exc)},
+        ) from exc
+    if not updated:
+        raise CronError(
+            "no Hermes cron job matched the model pin target",
+            details={"job_id": job_id, "model": model},
+        )
 
 
 def read_jobs(home: Path) -> list[dict[str, Any]]:
@@ -143,7 +192,7 @@ def _run(command: Sequence[str], *, env: Mapping[str, str] | None) -> subprocess
 
 def _plan(
     schedules: Sequence[Mapping[str, Any]], current: Mapping[str, Mapping[str, Any]],
-    managed: Sequence[str],
+    managed: Sequence[str], model: str | None = None,
 ) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
     desired_names = {str(schedule["job"]) for schedule in schedules}
@@ -165,6 +214,8 @@ def _plan(
             drift.append("prompt")
         if _job_skills(job) != (str(schedule["skill"]).strip(),):
             drift.append("skill")
+        if model is not None and _job_model(job) != model:
+            drift.append("model")
         if drift:
             actions.append({
                 "action": "update",
@@ -186,6 +237,21 @@ def _plan(
     return actions
 
 
+def _verify_model_pins(home: Path, names: Sequence[str], model: str) -> None:
+    """Fail closed when a managed job is not pinned to ``model`` after reconcile."""
+    current = {_job_name(job): job for job in read_jobs(home) if _job_name(job)}
+    wrong = [
+        {"job": name, "model": _job_model(current.get(name, {}))}
+        for name in names
+        if _job_model(current.get(name, {})) != model
+    ]
+    if wrong:
+        raise CronError(
+            f"the cron model pin did not reach every managed job (wanted {model})",
+            details={"model": model, "jobs": wrong},
+        )
+
+
 def reconcile(
     schedules: Sequence[Mapping[str, Any]],
     *,
@@ -193,13 +259,23 @@ def reconcile(
     hermes: str = "hermes",
     dry_run: bool = False,
     env: Mapping[str, str] | None = None,
+    model: str | None = None,
+    pin_job: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
-    """Bring the managed Hermes jobs in line with ``nabat.schedules``."""
+    """Bring the managed Hermes jobs in line with ``nabat.schedules``.
+
+    ``model`` (when set) is the model every managed job is pinned to; it comes
+    from the deploy environment, so changing the model means changing ``.env``
+    and recreating the container, and the next reconcile repins all four jobs.
+    Without ``model`` the per-job pin stays unmanaged and the plan is exactly
+    the historical one.
+    """
+    desired_model = (model or "").strip() or None
     home = Path(home) if home is not None else hermes_home(env)
     current_list = read_jobs(home)
     current = {_job_name(job): job for job in current_list if _job_name(job)}
     managed = read_managed(home)
-    actions = _plan(schedules, current, managed)
+    actions = _plan(schedules, current, managed, desired_model)
 
     if dry_run:
         return {
@@ -209,38 +285,58 @@ def reconcile(
             "removed": [a["job"] for a in actions if a["action"] == "remove"],
             "unchanged": [a["job"] for a in actions if a["action"] == "unchanged"],
             "managed": list(dict.fromkeys(managed)),
+            "model": desired_model,
             "home": str(home),
         }
 
+    pin = pin_job or store_pin_model
+    pinned: list[str] = []
     for action in actions:
         if action["action"] == "unchanged":
             continue
+        fields = action.get("fields", [])
         if action["action"] == "create":
             command = [
                 hermes, "cron", "create", "--name", action["job"],
                 action["cron"], _prompt_for(schedules, action["job"]),
                 "--skill", action["skill"],
             ]
-        elif action["action"] == "update":
+        elif action["action"] == "update" and set(fields) != {"model"}:
             command = [
                 hermes, "cron", "edit", str(action["id"]),
                 "--schedule", action["cron"],
                 "--prompt", _prompt_for(schedules, action["job"]),
                 "--skill", action["skill"],
             ]
+        elif action["action"] == "update":
+            command = None  # only the pin drifted; no CLI edit needed
         else:
             command = [hermes, "cron", "remove", str(action["id"])]
-        result = _run(command, env=env)
-        if result.returncode != 0:
-            raise CronError(
-                f"hermes cron {action['action']} failed for {action['job']}",
-                details={
-                    "action": action["action"],
-                    "job": action["job"],
-                    "returncode": result.returncode,
-                    "stderr": (result.stderr or "").strip()[:500],
-                },
-            )
+        if command is not None:
+            result = _run(command, env=env)
+            if result.returncode != 0:
+                raise CronError(
+                    f"hermes cron {action['action']} failed for {action['job']}",
+                    details={
+                        "action": action["action"],
+                        "job": action["job"],
+                        "returncode": result.returncode,
+                        "stderr": (result.stderr or "").strip()[:500],
+                    },
+                )
+
+        if desired_model and (action["action"] == "create" or "model" in fields):
+            pin_id = str(action.get("id") or "") or _job_id_for(home, action["job"])
+            if not pin_id:
+                raise CronError(
+                    f"cannot pin the model: no job id for {action['job']!r}",
+                    details={"job": action["job"], "model": desired_model},
+                )
+            pin(pin_id, desired_model)
+            pinned.append(action["job"])
+
+    if desired_model:
+        _verify_model_pins(home, [str(schedule["job"]) for schedule in schedules], desired_model)
 
     write_managed(home, [str(schedule["job"]) for schedule in schedules])
     return {
@@ -249,7 +345,9 @@ def reconcile(
         "updated": [a["job"] for a in actions if a["action"] == "update"],
         "removed": [a["job"] for a in actions if a["action"] == "remove"],
         "unchanged": [a["job"] for a in actions if a["action"] == "unchanged"],
+        "pinned": pinned,
         "managed": [str(schedule["job"]) for schedule in schedules],
+        "model": desired_model,
         "home": str(home),
     }
 
@@ -269,5 +367,6 @@ __all__ = (
     "read_jobs",
     "read_managed",
     "reconcile",
+    "store_pin_model",
     "write_managed",
 )

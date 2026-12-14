@@ -184,6 +184,13 @@ unknown key inside `nabat:` fails closed and names the key.
 creates, edits in place, or removes the managed Hermes jobs. Skill
 frontmatter carries `schedule: config`, never an expression.
 
+Entrypoint pins every managed job to `LITELLM_MODEL` (`cron reconcile
+--model "${LITELLM_MODEL}"`), because Hermes fails an unpinned job closed when
+the global model changes. Changing the model in `.env` and recreating the
+container repins all four jobs; a reconcile that cannot pin aborts startup.
+`hermes cron create/edit` has no `--model` flag, so the pin goes through
+Hermes' job-store API and is read back before the gateway starts.
+
 | Config key | Job | Cron | Skill | Reload |
 |---|---|---|---|---|
 | `schedules.nightly-audit` | `nightly-audit-and-ping` | `0 20 * * *` | `nightly-audit-and-ping` | restart |
@@ -212,7 +219,7 @@ owning skill's reference carries the full flag set.
 | Command | Owner | What it does |
 |---|---|---|
 | `config check [--json]` | `task-approval` | Validate `config.yaml` against the one schema and print every effective value, its source and its reload class. `--json` adds the raw document. |
-| `cron reconcile [--dry-run]` | `task-scheduler` | Make the managed Hermes jobs match `nabat.schedules`: create, edit in place, or remove only what a previous reconcile recorded. `--dry-run` prints the plan. |
+| `cron reconcile [--dry-run] [--model <model>]` | `task-scheduler` | Make the managed Hermes jobs match `nabat.schedules`: create, edit in place, or remove only what a previous reconcile recorded. `--dry-run` prints the plan; `--model` pins every managed job to that model (entrypoint passes `LITELLM_MODEL`). |
 | `request decline --reason-code <capacity\|conflict\|skills\|scope_unclear\|other> [--note "<private>"]` | `task-intake` | Terminal decline of a peer request. The exact code and note stay in the target's `peer_declines[]`; the creator sees only the coarse band and the one-working-day contest deadline. |
 | `request contest --reason "<why>"` | `task-intake` | Creator or admin reopens a decline as an escalation (`escalation_source: declined`) inside the one-working-day window. |
 | `request uphold --admin <admin> --reason "<why>"` | `task-approval` | Finalise the declined request. `request override` is refused for the `wrong_ask` band. |

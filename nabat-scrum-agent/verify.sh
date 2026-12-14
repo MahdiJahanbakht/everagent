@@ -751,13 +751,13 @@ if [[ "$SECTION" == "all" || "$SECTION" == "--section" && "${2:-}" == "config" ]
         fi
 
         cron_output=$("${CONFIG_PYTHON}" "${CONFIG_CLI}" cron reconcile --dry-run \
-            --vault "${CONFIG_VAULT}" 2>/dev/null || true)
+            --model "${LITELLM_MODEL:-}" --vault "${CONFIG_VAULT}" 2>/dev/null || true)
         cron_counts=$(printf '%s' "${cron_output}" | "${CONFIG_PYTHON}" -c \
             'import json,sys; d=json.load(sys.stdin).get("data", {}); print(len(d.get("created",[])), len(d.get("updated",[])), len(d.get("removed",[])))' 2>/dev/null || true)
         if [ -z "${cron_counts}" ]; then
             fail "cron reconcile --dry-run produced no plan"
         elif [ "${cron_counts}" = "0 0 0" ]; then
-            pass "live Hermes cron jobs match nabat.schedules (no drift)"
+            pass "live Hermes cron jobs match nabat.schedules (schedule, prompt, skill, model pin)"
         else
             fail "cron drift: created/updated/removed = ${cron_counts}"
         fi

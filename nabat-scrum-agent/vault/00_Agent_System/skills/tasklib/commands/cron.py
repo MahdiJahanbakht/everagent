@@ -14,10 +14,11 @@ def reconcile(
     *,
     config_path: str | None = None,
     dry_run: bool = False,
+    model: str | None = None,
     env: dict[str, str] | None = None,
 ) -> envelope.Envelope:
     effective = configfile.load_effective(Path(vault), config_path)
-    result = cron.reconcile(effective.schedules(), dry_run=dry_run, env=env)
+    result = cron.reconcile(effective.schedules(), dry_run=dry_run, env=env, model=model)
     warnings = list(effective.warnings)
     data = dict(result, warnings=warnings)
     if dry_run:
@@ -34,4 +35,6 @@ def reconcile(
         f"{len(result['updated'])} updated, {len(result['removed'])} removed, "
         f"{len(result['unchanged'])} unchanged"
     )
+    if result.get("model"):
+        message += f", {len(result.get('pinned', []))} pinned to {result['model']}"
     return envelope.ok(message, data=data, warnings=warnings)

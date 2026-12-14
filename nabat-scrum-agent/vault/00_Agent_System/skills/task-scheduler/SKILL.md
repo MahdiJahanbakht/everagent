@@ -52,11 +52,13 @@ Do not read the other jobs' references. The tick owns the writer; do not run
 | Tick + ledger summary | `scheduler status` | Read-only |
 | Metrics replay | `metrics sync` | Before the daily report and after any metrics append warning |
 | Town-square digest | `metrics digest` | 12:00 daily-report run, after the management report |
-| Cron reconcile | `cron reconcile [--dry-run]` | Operator-owned; container start only |
+| Cron reconcile | `cron reconcile [--dry-run] [--model M]` | Operator-owned; container start only |
 
 `cron reconcile` makes the managed Hermes jobs match `nabat.schedules` (create,
 edit in place, remove only what it managed). It is idempotent and never for a
 chat turn: a schedule change is a config change plus a container recreate.
+Entrypoint passes `--model ${LITELLM_MODEL}` so every managed job is pinned to
+the deploy model; a model change is also a config change plus a recreate.
 
 If the cron prompt names one job, run only that job. Never run the writer from a
 reminder sweep, and never sweep from a write batch.
