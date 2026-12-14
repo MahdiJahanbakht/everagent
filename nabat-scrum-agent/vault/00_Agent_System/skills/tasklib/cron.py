@@ -96,6 +96,37 @@ def _job_id_for(home: Path, name: str) -> str:
     return ""
 
 
+def _hermes_update_job() -> Callable[..., Any]:
+    """Import Hermes' cron store writer without the sibling-module shadowing.
+
+    ``tasklib/cron.py`` shares its basename with Hermes' ``cron`` package. When
+    this CLI runs, ``sys.path[0]`` is the ``tasklib`` directory, so a plain
+    ``from cron.jobs import update_job`` loads *this* module as top-level ``cron``
+    and dies on the relative import. Site-packages goes first for the duration of
+    the import, then the path is restored.
+    """
+    import sys
+    import sysconfig
+
+    purelib = str(sysconfig.get_paths().get("purelib") or "")
+    inserted = bool(purelib) and sys.path[0:1] != [purelib]
+    if inserted:
+        sys.path.insert(0, purelib)
+    try:
+        shadow = sys.modules.get("cron")
+        if shadow is not None and not hasattr(shadow, "__path__"):
+            del sys.modules["cron"]
+        from cron.jobs import update_job
+
+        return update_job
+    finally:
+        if inserted:
+            try:
+                sys.path.remove(purelib)
+            except ValueError:
+                pass
+
+
 def store_pin_model(job_id: str, model: str) -> None:
     """Pin one job to ``model`` through Hermes' own job-store API.
 
@@ -104,7 +135,7 @@ def store_pin_model(job_id: str, model: str) -> None:
     the store lock and saves atomically, exactly like a CLI edit.
     """
     try:
-        from cron.jobs import update_job
+        update_job = _hermes_update_job()
     except Exception as exc:  # pragma: no cover - only outside the image
         raise CronError(
             "the Hermes cron store API (cron.jobs) is unavailable; cannot pin a per-job model",
