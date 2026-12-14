@@ -1,0 +1,57 @@
+# Per-sprint notification ledger — written only by the task-scheduler sweep.
+# Append-only; `sent` means Mattermost returned a post id.
+schema_version: 1
+sprint: Sprint-4
+entries:
+- key: Sprint-4:m.jahanbakht:carry_open:2026-12-14:1
+  flow: carry
+  kind: carry_open
+  recipient: m.jahanbakht
+  due_at: '2026-12-14T09:00:00+03:30'
+  deadline: '2026-12-14T17:00:00+03:30'
+  window: 09:00-17:00
+  sequence: '1'
+  state: pending
+  attempts: 0
+  first_attempt_at: null
+  last_attempt_at: null
+  sent_at: null
+  message_id: null
+  channel_id: null
+  ref: nabat-reminder/Sprint-4:m.jahanbakht:carry_open:2026-12-14:1
+  skip_reason: null
+  last_error: null
+  body: "# بازبینی انتقال — Sprint-4\n\nm.jahanbakht، دو روز کاری تا بستن اسپرینت\
+    \ مانده. برای هر تسک پاسخ بده:\n`remain <hours> <valid|reduced|extend> [; done\
+    \ <note>] [; blocked <reason>] [; scope <note>]`\n\n- m.jahanbakht-T1 · NAB-480\
+    \ · ساخت ربات Scrum Master تیم نوات\n  اصلی 70h · آخرین مقدار 70h · unknown\n\n\
+    تا 2026-12-14 (۲۳ آذر) 17:00 پاسخ بده.\nانتقال در Jira خودکار است؛ تخمین کاهش‌یافته\
+    \ یا افزایش‌یافته تأیید مدیر می‌خواهد."
+  payload:
+    action: carry_open
+    sprint: Sprint-4
+- key: Sprint-4:m.jahanbakht:escalation:2026-12-12:1
+  flow: escalation
+  kind: escalation
+  recipient: m.jahanbakht
+  due_at: '2026-12-12T09:00:00+03:30'
+  deadline: '2026-12-12T23:59:59+03:30'
+  window: 09:00-17:00
+  sequence: '1'
+  state: skipped
+  attempts: 0
+  first_attempt_at: null
+  last_attempt_at: null
+  sent_at: null
+  message_id: null
+  channel_id: null
+  ref: nabat-reminder/Sprint-4:m.jahanbakht:escalation:2026-12-12:1
+  skip_reason: deadline_passed
+  last_error: null
+  body: ''
+  payload:
+    action: day2_escalation
+    no_submission:
+    - developer: m.jahanbakht
+      detail: هیچ تسکی برای بازبینی مدیر آماده نیست
+    awaiting_consent: []

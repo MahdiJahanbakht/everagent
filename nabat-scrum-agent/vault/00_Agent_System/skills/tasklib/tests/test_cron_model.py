@@ -24,6 +24,8 @@ from tasklib import cron  # noqa: E402
 
 MODEL = "qwen3.8-27b"
 OLD_MODEL = "qwen4-35b"
+PROVIDER = "custom"
+OLD_PROVIDER = "openrouter"
 
 SCHEDULES = [{
     "job": "nightly-audit-and-ping",
@@ -108,7 +110,7 @@ class CronModelPinTest(unittest.TestCase):
         path = cron.jobs_path(self.home)
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def seed(self, *, model: str | None) -> None:
+    def seed(self, *, model: str | None, provider: str | None = None) -> None:
         path = cron.jobs_path(self.home)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"jobs": [{
@@ -118,6 +120,7 @@ class CronModelPinTest(unittest.TestCase):
             "skill": SCHEDULES[0]["skill"],
             "skills": [SCHEDULES[0]["skill"]],
             "model": model,
+            "provider": provider,
             "schedule": {
                 "kind": "cron",
                 "expr": SCHEDULES[0]["cron"],
@@ -125,11 +128,12 @@ class CronModelPinTest(unittest.TestCase):
             },
         }]}), encoding="utf-8")
 
-    def pin_into_store(self, job_id: str, model: str) -> None:
+    def pin_into_store(self, job_id: str, *, model: str, provider: str) -> None:
         raw = self.store()
         for job in raw["jobs"]:
             if job.get("id") == job_id:
                 job["model"] = model
+                job["provider"] = provider
         cron.jobs_path(self.home).write_text(json.dumps(raw), encoding="utf-8")
 
     def cli_calls(self) -> list[str]:
@@ -141,48 +145,75 @@ class CronModelPinTest(unittest.TestCase):
     def test_a_new_job_is_created_and_pinned(self) -> None:
         result = cron.reconcile(
             SCHEDULES, home=self.home, hermes=str(self.hermes),
-            env=self.env, model=MODEL, pin_job=self.pin_into_store,
+            env=self.env, model=MODEL, provider=PROVIDER,
+            pin_job=self.pin_into_store,
         )
         self.assertEqual(result["created"], [SCHEDULES[0]["job"]])
         self.assertEqual(result["pinned"], [SCHEDULES[0]["job"]])
         self.assertEqual(self.store()["jobs"][0]["model"], MODEL)
+        self.assertEqual(self.store()["jobs"][0]["provider"], PROVIDER)
 
     def test_a_model_change_repins_without_a_cli_edit(self) -> None:
-        self.seed(model=OLD_MODEL)
+        self.seed(model=OLD_MODEL, provider=PROVIDER)
         result = cron.reconcile(
             SCHEDULES, home=self.home, hermes=str(self.hermes),
-            env=self.env, model=MODEL, pin_job=self.pin_into_store,
+            env=self.env, model=MODEL, provider=PROVIDER,
+            pin_job=self.pin_into_store,
         )
         self.assertEqual(result["updated"], [SCHEDULES[0]["job"]])
         self.assertEqual(result["actions"][0]["fields"], ["model"])
         self.assertEqual(self.cli_calls(), [])
         self.assertEqual(self.store()["jobs"][0]["model"], MODEL)
+        self.assertEqual(self.store()["jobs"][0]["provider"], PROVIDER)
 
     def test_a_pin_that_does_not_stick_aborts_the_reconcile(self) -> None:
         self.seed(model=OLD_MODEL)
         with self.assertRaises(cron.CronError):
             cron.reconcile(
                 SCHEDULES, home=self.home, hermes=str(self.hermes),
-                env=self.env, model=MODEL, pin_job=lambda job_id, model: None,
+                env=self.env, model=MODEL, provider=PROVIDER,
+                pin_job=lambda job_id, **kwargs: None,
             )
         self.assertEqual(self.store()["jobs"][0]["model"], OLD_MODEL)
+        self.assertIsNone(self.store()["jobs"][0]["provider"])
+
+    def test_a_provider_change_repins_without_a_cli_edit(self) -> None:
+        self.seed(model=MODEL, provider=OLD_PROVIDER)
+        result = cron.reconcile(
+            SCHEDULES, home=self.home, hermes=str(self.hermes),
+            env=self.env, model=MODEL, provider=PROVIDER,
+            pin_job=self.pin_into_store,
+        )
+        self.assertEqual(result["actions"][0]["fields"], ["provider"])
+        self.assertEqual(self.cli_calls(), [])
+        self.assertEqual(self.store()["jobs"][0]["provider"], PROVIDER)
+
+    def test_the_provider_is_resolved_when_not_named(self) -> None:
+        self.seed(model=MODEL, provider=PROVIDER)
+        result = cron.reconcile(
+            SCHEDULES, home=self.home, hermes=str(self.hermes),
+            env=self.env, model=MODEL, resolve_provider=lambda: PROVIDER,
+            pin_job=lambda job_id, **kwargs: self.fail("no pin expected"),
+        )
+        self.assertEqual(result["provider"], PROVIDER)
+        self.assertEqual(result["unchanged"], [SCHEDULES[0]["job"]])
 
     def test_without_a_model_the_pin_lands_in_drift(self) -> None:
         self.seed(model=MODEL)
         result = cron.reconcile(
             SCHEDULES, home=self.home, hermes=str(self.hermes),
-            env=self.env, pin_job=lambda job_id, model: self.fail("no pin expected"),
+            env=self.env, pin_job=lambda job_id, **kwargs: self.fail("no pin expected"),
         )
         self.assertEqual(result["unchanged"], [SCHEDULES[0]["job"]])
         self.assertEqual(result["pinned"], [])
         self.assertIsNone(result["model"])
 
     def test_a_dry_run_plans_the_repin_and_writes_nothing(self) -> None:
-        self.seed(model=OLD_MODEL)
+        self.seed(model=OLD_MODEL, provider=PROVIDER)
         result = cron.reconcile(
             SCHEDULES, home=self.home, hermes=str(self.hermes),
-            env=self.env, model=MODEL, dry_run=True,
-            pin_job=lambda job_id, model: self.fail("dry run must not pin"),
+            env=self.env, model=MODEL, provider=PROVIDER, dry_run=True,
+            pin_job=lambda job_id, **kwargs: self.fail("dry run must not pin"),
         )
         self.assertEqual(result["actions"][0]["fields"], ["model"])
         self.assertEqual(self.store()["jobs"][0]["model"], OLD_MODEL)

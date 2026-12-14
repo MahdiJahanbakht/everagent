@@ -36,5 +36,8 @@ def reconcile(
         f"{len(result['unchanged'])} unchanged"
     )
     if result.get("model"):
-        message += f", {len(result.get('pinned', []))} pinned to {result['model']}"
+        target = result["model"]
+        if result.get("provider"):
+            target += f"/{result['provider']}"
+        message += f", {len(result.get('pinned', []))} pinned to {target}"
     return envelope.ok(message, data=data, warnings=warnings)

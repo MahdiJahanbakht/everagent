@@ -191,7 +191,8 @@ def build_parser(skill: str | None = None) -> Parser:
     cron_reconcile.add_argument("--dry-run", action="store_true", help="report the plan only")
     cron_reconcile.add_argument(
         "--model", default=None,
-        help="pin every managed job to this model (default: leave the per-job pin untouched)",
+        help="pin every managed job to this model and the resolved provider "
+             "(default: leave the per-job pin untouched)",
     )
 
     draft = root.add_parser("draft", help="create, read, or validate a developer Draft")

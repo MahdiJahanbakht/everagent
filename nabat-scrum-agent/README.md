@@ -184,12 +184,13 @@ unknown key inside `nabat:` fails closed and names the key.
 creates, edits in place, or removes the managed Hermes jobs. Skill
 frontmatter carries `schedule: config`, never an expression.
 
-Entrypoint pins every managed job to `LITELLM_MODEL` (`cron reconcile
---model "${LITELLM_MODEL}"`), because Hermes fails an unpinned job closed when
-the global model changes. Changing the model in `.env` and recreating the
-container repins all four jobs; a reconcile that cannot pin aborts startup.
-`hermes cron create/edit` has no `--model` flag, so the pin goes through
-Hermes' job-store API and is read back before the gateway starts.
+Entrypoint pins every managed job to `LITELLM_MODEL` and to the provider
+Hermes resolves from the live config (`cron reconcile --model
+"${LITELLM_MODEL}"`), because Hermes fails an unpinned job closed when the
+global model or provider changes. Changing either and recreating the container
+repins all four jobs; a reconcile that cannot pin aborts startup.
+`hermes cron create/edit` has no `--model`/`--provider` flag, so the pin goes
+through Hermes' job-store API and is read back before the gateway starts.
 
 | Config key | Job | Cron | Skill | Reload |
 |---|---|---|---|---|
